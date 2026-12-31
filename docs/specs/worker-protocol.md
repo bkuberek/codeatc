@@ -644,7 +644,7 @@ A work `refresh` frame may carry `branches`, at most 2,000 `{item_id, branch, re
 }
 ```
 
-`tier` is the tier the session was launched at, absent when it has none ([coordinators.md](./coordinators.md#tiers)); `atc sessions` shows it in a `TIER` column.
+`tier` is the tier the session was launched at, absent when it has none ([coordinators.md](./coordinators.md#tiers)); `atc sessions` shows it in a `TIER` column. `escalated_from` is the handle (else the lane ID) of the failed attempt the session escalated, absent for every other session ([coordinators.md](./coordinators.md#escalation)); `atc sessions` shows it in the `TIER` column ("deep, escalated from <handle>").
 
 It lists the live sessions of every machine. `state_reason` is why the session is in its state, when discovery says (`awaiting_input` or `awaiting_permission` for `waiting_for_input`), so a coordinator tells a question from a permission prompt before it answers with `atc_answer`, and is left out when none. `context_pct` is how full a session's context window is, from its newest usage snapshot ([metrics.md](./metrics.md)), and is left out when none says. `self` is the daemon's: `atcd` marks the session that asked, and the console never does. `atcd` also reports every step of a message it delivers as a `message.report` event ([Event upload](#event-upload)): `at_worker` when it has the message, `handed_off` with `delivered_via`, `admitted` with it again, and `refused` with a `reason` (`attachment_unavailable` when it could not fetch the message's files).
 

@@ -48,14 +48,17 @@ const (
 
 // LedgerSessionView is one session of an item.
 type LedgerSessionView struct {
-	LaneID              string   `json:"lane_id"`
-	Handle              string   `json:"handle"`
-	Part                string   `json:"part"`
-	Role                string   `json:"role"`
-	Kind                string   `json:"kind"`
-	Provider            string   `json:"provider"`
-	Model               string   `json:"model"`
-	Effort              string   `json:"effort"`
+	LaneID   string `json:"lane_id"`
+	Handle   string `json:"handle"`
+	Part     string `json:"part"`
+	Role     string `json:"role"`
+	Kind     string `json:"kind"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	// EscalatedFrom is the lane of the failed attempt this attempt escalated to a higher tier (coordinators.md,
+	// "Escalation"), or nil.
+	EscalatedFrom       *string  `json:"escalated_from_lane_id,omitempty"`
 	Tier                string   `json:"tier"`
 	State               string   `json:"state"`
 	WorkState           *string  `json:"work_state"`
@@ -296,7 +299,7 @@ func buildTasks(rows []store.LedgerSession, rates []WindowRateView) []TaskView {
 		if !ok {
 			v = &LedgerSessionView{
 				LaneID: row.LaneID, Handle: row.Handle, Role: row.Role, Kind: row.Kind, Provider: row.Provider,
-				Model: derefStr(row.Model), Effort: derefStr(row.Effort), Tier: row.Tier, State: row.State, WorkState: row.WorkState,
+				Model: derefStr(row.Model), Effort: derefStr(row.Effort), Tier: row.Tier, State: row.State, WorkState: row.WorkState, EscalatedFrom: row.EscalatedFromLaneID,
 				ForLane: row.ForLane, StartedAt: cmp.Or(derefInt(row.StartedAt), row.CreatedAt), EndedAt: row.EndedAt,
 				bySubscription: map[string]float64{},
 			}
@@ -401,12 +404,16 @@ func buildTasks(rows []store.LedgerSession, rates []WindowRateView) []TaskView {
 			if s.Part != PartAttempt {
 				continue
 			}
+			switch {
+			case s.EscalatedFrom != nil:
+				// A launch with escalates, which the console let through only at a higher tier.
+				t.Escalations++
+			case seen[s.Tier] > 0:
+				// A later attempt at a tier the item already ran at, without escalates: a same-tier retry.
+				t.SameTierRetries++
+			}
 			if seen[s.Tier] == 0 {
 				t.Tiers = append(t.Tiers, s.Tier)
-			} else {
-				// A second attempt at a tier it already ran at, with no escalation: E3 gives a launch `escalates`, until
-				// then every later attempt at the same tier is a retry.
-				t.SameTierRetries++
 			}
 			seen[s.Tier]++
 		}

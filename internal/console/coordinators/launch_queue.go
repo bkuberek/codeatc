@@ -130,7 +130,7 @@ func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := m.gate(ctx, p); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		if err := checkTierChoice(p, in.Tier); err != nil {
+		if err := checkTierChoice(p, in.Tier, in.Escalates); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 	}

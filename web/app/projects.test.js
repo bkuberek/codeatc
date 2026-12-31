@@ -115,6 +115,13 @@ test('the Economy group patches only the economy settings that changed', () => {
   assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
 });
 
+test('the Escalation group patches only the escalation keys that changed', () => {
+  const current = { escalation: 'coordinator', escalate_after_review_rounds: 2 };
+  assert.equal(P.escalationPatch(current, { escalation: 'coordinator', escalate_after_review_rounds: '2' }), null);
+  assert.deepEqual(P.escalationPatch(current, { escalation: 'owner', escalate_after_review_rounds: '2' }), { escalation: 'owner' });
+  assert.deepEqual(P.escalationPatch(current, { escalation: 'coordinator', escalate_after_review_rounds: '3' }), { escalate_after_review_rounds: 3 });
+});
+
 test('a blank Economy field saves its default, never 0', () => {
   const all = ['peer_notice', 'launch_started', 'approval_granted', 'cancellation', 'confirmation', 'console_notice'];
   const defaults = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all };
@@ -158,4 +165,11 @@ test('the Budget guard group patches only the guard settings that changed, an em
   assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { daily_spend_cap_usd: ' 12.5 ' })), { daily_spend_cap_usd: 12.5 });
   assert.deepEqual(P.guardPatch(Object.assign({}, current, { daily_spend_cap_usd: 12.5 }), same), { daily_spend_cap_usd: null });
   assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { pace: false, provider_by_headroom: false })), { pace: false, provider_by_headroom: false });
+});
+
+test('a blank Escalation rounds field saves its default, never 0', () => {
+  const defaults = { escalation: 'coordinator', escalate_after_review_rounds: 2 };
+  assert.deepEqual(P.escalationPatch({ escalation: 'coordinator', escalate_after_review_rounds: 4 }, { escalation: 'coordinator', escalate_after_review_rounds: ' ' }, defaults),
+    { escalate_after_review_rounds: null });
+  assert.equal(P.escalationPatch(defaults, { escalation: 'coordinator', escalate_after_review_rounds: '' }, defaults), null);
 });

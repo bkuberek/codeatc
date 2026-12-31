@@ -188,6 +188,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
 		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders, Stream: in.Stream, Tier: in.Tier, TierReason: in.TierReason,
+		Escalates: in.Escalates, Findings: in.Findings,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -210,7 +211,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if err := m.gate(ctx, p); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := checkTierChoice(p, in.Tier); err != nil {
+	if err := checkTierChoice(p, in.Tier, in.Escalates); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if in.Role != "" {
@@ -286,6 +287,7 @@ func workerRequest(p store.Project, target store.Machine, coordinatorLane string
 		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
 		Folder: in.Folder, Folders: in.Folders, Stream: in.Stream, Tier: in.Tier, TierReason: in.TierReason,
+		Escalates: in.Escalates, Findings: in.Findings,
 	}
 }
 

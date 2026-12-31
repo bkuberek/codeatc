@@ -354,6 +354,9 @@ type DirectorySession struct {
 	Addresses []string `json:"addresses"`
 	// Tier is the tier the session was launched at (coordinators.md, "Tiers"); empty when it named or resolved none.
 	Tier string `json:"tier,omitempty"`
+	// EscalatedFrom is the handle (else the lane ID) of the failed attempt this session escalated to a higher tier
+	// (coordinators.md, "Escalation"); empty for every other session.
+	EscalatedFrom string `json:"escalated_from,omitempty"`
 	// Self is true for the session that asks. The daemon sets it; the console never does.
 	Self bool `json:"self,omitempty"`
 }

@@ -216,13 +216,16 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
-	parentIDs := make([]string, 0)
+	linkedIDs := make([]string, 0)
 	for _, s := range sessions {
 		if s.ParentLaneID != nil {
-			parentIDs = append(parentIDs, *s.ParentLaneID)
+			linkedIDs = append(linkedIDs, *s.ParentLaneID)
+		}
+		if s.EscalatedFromLaneID != nil {
+			linkedIDs = append(linkedIDs, *s.EscalatedFromLaneID)
 		}
 	}
-	parents, err := c.st.SessionHandles(r.Context(), parentIDs)
+	handles, err := c.st.SessionHandles(r.Context(), linkedIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -231,9 +234,12 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	for _, s := range sessions {
 		v := sessionView(s, byID[s.MachineID], now)
 		if s.ParentLaneID != nil {
-			if handle, ok := parents[*s.ParentLaneID]; ok {
+			if handle, ok := handles[*s.ParentLaneID]; ok {
 				v.ParentHandle = &handle
 			}
+		}
+		if s.EscalatedFromLaneID != nil {
+			v.EscalatedFrom = handles[*s.EscalatedFromLaneID]
 		}
 		use, ok := contexts[s.LaneID]
 		v.withContext(use, ok)
@@ -312,6 +318,11 @@ func (c *Console) getSessionDetail(w http.ResponseWriter, r *http.Request, _ Own
 			return err
 		}
 		views[0].ParentHandle = &parent.Handle
+	}
+	if s.EscalatedFromLaneID != nil {
+		if failed, err := c.st.GetSession(r.Context(), *s.EscalatedFromLaneID); err == nil {
+			views[0].EscalatedFrom = failed.Handle
+		}
 	}
 	use, ok := contexts[s.LaneID]
 	views[0].withContext(use, ok)

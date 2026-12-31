@@ -164,6 +164,20 @@
     return any ? patch : null;
   }
 
+  // escalationPatch is the merge patch of the escalation settings (coordinators.md, "Escalation"): only the keys that
+  // differ from the settings in effect, or null when none does; a blank rounds field takes the default back.
+  function escalationPatch(current, values, defaults) {
+    var patch = {}, any = false, k = 'escalate_after_review_rounds';
+    if (values.escalation !== current.escalation) { patch.escalation = values.escalation; any = true; }
+    if (String(values[k] == null ? '' : values[k]).trim() === '') {
+      // A blank field saves its default, never 0.
+      if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
+    } else if (Number(values[k]) !== Number(current[k])) {
+      patch.escalate_after_review_rounds = Number(values.escalate_after_review_rounds); any = true;
+    }
+    return any ? patch : null;
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
@@ -204,7 +218,7 @@
     };
   }
 
-  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, riskLabels: riskLabels, labelList: labelList, guardPatch: guardPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, escalationPatch: escalationPatch, riskLabels: riskLabels, labelList: labelList, guardPatch: guardPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -1098,6 +1112,33 @@
     };
   }
 
+  // escalationField is the Escalation group of the Economy section (coordinators.md, "Escalation"): who picks the
+  // higher tier of a failed attempt, and the review rounds that fail one, each with its default.
+  function escalationField(p) {
+    var e = p.economy || {}, d = p.economy_defaults || { escalation: 'coordinator', escalate_after_review_rounds: 2 };
+    function pick(k) { return e[k] === undefined ? d[k] : e[k]; }
+    function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
+    var rule = h('select', { id: 'economy-escalation' },
+      [['coordinator', 'The coordinator picks a higher tier'], ['owner', 'Ask me which higher tier'], ['off', 'Off: no escalation rule in the brief']].map(function (o) {
+        return h('option', { value: o[0], text: o[1], selected: o[0] === pick('escalation') });
+      }));
+    var rounds = h('input', { type: 'number', id: 'economy-escalate-rounds', min: '1', max: '10', value: String(pick('escalate_after_review_rounds')) });
+    function values() { return { escalation: rule.value, escalate_after_review_rounds: rounds.value }; }
+    var current = values();
+    return {
+      name: 'economy_escalation', label: '', type: 'custom',
+      node: h('div', { class: 'economy-field', 'data-economy-escalation': '' },
+        h('h4', { text: 'Escalation' }),
+        h('span', { class: 'help', text: 'A failed attempt (blocked, failed acceptance checks, or too many review rounds on one point) runs again at a higher tier, never the same one. A crash, a limit or an expired login is relaunched at the same tier.' }),
+        h('div', { class: 'field' }, h('label', { for: 'economy-escalation', text: 'Who picks the higher tier' }), rule, defaultText('the coordinator picks'),
+          h('span', { class: 'help', text: 'A failed deep attempt always comes to you. Off: the brief carries neither this rule nor the task card\u2019s shape.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-escalate-rounds', text: 'Review rounds on the same point before an attempt has failed' }), rounds, defaultText(d.escalate_after_review_rounds))),
+      get: values,
+      // After the Tiers group: these keys join the same economy patch.
+      update: function (patch) { var x = escalationPatch(current, values(), d); if (x) patch.economy = Object.assign(patch.economy || {}, x); },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -1165,6 +1206,7 @@
       economyField(p),
       tiersField(p),
       budgetGuardField(p),
+      escalationField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -1205,7 +1247,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers', 'economy_guard']],
+      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers', 'economy_guard', 'economy_escalation']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],

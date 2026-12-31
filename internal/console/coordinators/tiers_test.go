@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -400,5 +401,132 @@ func TestFixedTiersLetTheOwnerApproveARoleAtItsBinding(t *testing.T) {
 	}
 	if ev := r.lastLaunchRequested(s.LaneID); len(ev.TierOverride) != 0 {
 		t.Errorf("the role at its own binding recorded an override: %v", ev.TierOverride)
+	}
+}
+
+// A launch that escalates a failed attempt must name a tier above the one that attempt ran at: then it is linked to
+// that lane, takes its issue, and carries the findings at the end of its prompt; the same or a lower tier is 400, an
+// unknown lane 404, and another project's lane 400 (coordinators.md, "Escalation").
+func TestAnEscalationRaisesTheTier(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureLaunchEffort)
+	repos := []map[string]any{{"repo_url": "https://github.com/example/repo"}}
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": repos,
+		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": alpha.id, "max_workers": 9, "launches_per_hour": 0})
+	coord := r.coordinator(alpha, p.ID)
+	launch := func(in protocol.LabLaunch) (store.Session, error) {
+		t.Helper()
+		in.Machine, in.Provider = "alpha", protocol.ProviderClaude
+		in.Prompt = cmp.Or(in.Prompt, "Fix the bug.")
+		got, err := alpha.launch(coord.LaneID, in)
+		if err != nil {
+			return store.Session{}, err
+		}
+		return r.st.GetSession(t.Context(), got.LaneID)
+	}
+	failed, err := launch(protocol.LabLaunch{Tier: protocol.TierStandard, IssueRef: "example-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The failed attempt must have ended: a live lane is no failed attempt.
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "still live") {
+		t.Errorf("a live lane: %v", err)
+	}
+	r.end(failed.LaneID)
+	for _, tier := range []string{protocol.TierStandard, protocol.TierLight, ""} {
+		_, err := launch(protocol.LabLaunch{Tier: tier, Escalates: failed.Handle, Findings: "x"})
+		if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "an escalation raises the tier; "+failed.Handle+" ran at standard") {
+			t.Errorf("escalation at %q: %v", tier, err)
+		}
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: "01JF3ZZZZZZZZZZZZZZZZZZZZZ"}); codeOf(err) != protocol.CodeNotFound {
+		t.Errorf("an unknown lane: %v", err)
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Findings: "x"}); codeOf(err) != protocol.CodeInvalid {
+		t.Errorf("findings without escalates: %v", err)
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle, Findings: strings.Repeat("x", protocol.MaxFindings+1)}); codeOf(err) != protocol.CodeInvalid {
+		t.Errorf("findings over 3 KB: %v", err)
+	}
+
+	// A launch for another item is no escalation of it.
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle, IssueRef: "example-2"}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "example-1") {
+		t.Errorf("a lane of another item: %v", err)
+	}
+
+	up, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.LaneID, Findings: "Tried the cache; the race stays.", Prompt: "Task: fix the race."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.EscalatedFromLaneID == nil || *up.EscalatedFromLaneID != failed.LaneID || deref(up.IssueRef) != "example-1" {
+		t.Fatalf("escalation: from %v, issue %v", up.EscalatedFromLaneID, up.IssueRef)
+	}
+	if prompt := itemOf(t, up).Prompt; !strings.HasSuffix(prompt, "Task: fix the race.\n\nFindings: this task escalates the failed attempt "+failed.Handle+", at standard.\n\nTried the cache; the race stays.") {
+		t.Errorf("prompt = %q", prompt)
+	}
+	if ev := r.lastLaunchRequested(up.LaneID); ev.Escalates != failed.LaneID {
+		t.Errorf("session.launch_requested escalates = %q", ev.Escalates)
+	}
+	type sessionRow struct {
+		LaneID        string `json:"lane_id"`
+		EscalatedFrom string `json:"escalated_from"`
+		EscalatedLane string `json:"escalated_from_lane_id"`
+	}
+	var one struct {
+		Sessions []sessionRow `json:"sessions"`
+	}
+	r.do(http.MethodGet, "/v1/sessions", nil).json(t, &one)
+	if i := slices.IndexFunc(one.Sessions, func(s sessionRow) bool { return s.LaneID == up.LaneID }); i < 0 || one.Sessions[i].EscalatedFrom != failed.Handle || one.Sessions[i].EscalatedLane != failed.LaneID {
+		t.Errorf("the session view of the escalation = %+v", one.Sessions)
+	}
+	// tier_choice fixed leaves an escalation free to raise the tier.
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed"})
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle}); err != nil {
+		t.Errorf("an escalation under tier_choice fixed: %v", err)
+	}
+
+	// The owner's launch of another project cannot escalate this one's lane.
+	r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/other"}}})
+	_, err = alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
+		LabLaunch: protocol.LabLaunch{Project: "zeta", Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout, Tier: protocol.TierDeep, Escalates: failed.LaneID}})
+	if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "another project") {
+		t.Errorf("another project's lane: %v", err)
+	}
+}
+
+// With escalation off a launch that names escalates is refused, even under tier_choice fixed: the setting restores the
+// behaviour from before slice E3, and a field the brief never mentions must not lift the owner's fixed tier
+// (coordinators.md, "Escalation").
+func TestEscalatesIsRefusedWhenEscalationIsOff(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureLaunchEffort)
+	repos := []map[string]any{{"repo_url": "https://github.com/example/repo"}}
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": repos,
+		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": alpha.id, "max_workers": 9, "launches_per_hour": 0})
+	coord := r.coordinator(alpha, p.ID)
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed", "default_tier": "light", "escalation": "off"})
+	launch := func(in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+		in.Machine, in.Provider, in.Prompt = "alpha", protocol.ProviderClaude, "Fix the bug."
+		return alpha.launch(coord.LaneID, in)
+	}
+	light, err := launch(protocol.LabLaunch{IssueRef: "example-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.end(light.LaneID)
+	for _, tier := range []string{protocol.TierDeep, protocol.TierStandard} {
+		_, err := launch(protocol.LabLaunch{Tier: tier, IssueRef: "example-1", Escalates: light.LaneID})
+		if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "escalation is off") {
+			t.Errorf("escalates at %s with escalation off: %v", tier, err)
+		}
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, IssueRef: "example-1"}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "tier_choice is fixed") {
+		t.Errorf("a deep launch under fixed: %v", err)
+	}
+	// The owner's launch is refused too: the rule is off for the project.
+	_, err = alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
+		LabLaunch: protocol.LabLaunch{Project: "example", Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout, Tier: protocol.TierDeep, Escalates: light.LaneID}})
+	if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "escalation is off") {
+		t.Errorf("the owner's escalates with escalation off: %v", err)
 	}
 }

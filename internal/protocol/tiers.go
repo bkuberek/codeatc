@@ -56,3 +56,23 @@ type ProjectTiers struct {
 	BugsFirst  bool              `json:"bugs_first"`
 	BugLabels  []string          `json:"bug_labels"`
 }
+
+// MaxFindings bounds the findings an escalation carries into its card (coordinators.md, "Escalation").
+const MaxFindings = 3072
+
+// TierRank orders the launch tiers: light 1, standard 2, deep 3; any other tier, such as none, is 0.
+func TierRank(tier string) int { return slices.Index(LaunchTiers, tier) + 1 }
+
+// CheckEscalation refuses findings without escalates, findings over MaxFindings, and an escalation of a role's launch:
+// an escalation is a worker's attempt at a higher tier.
+func CheckEscalation(escalates, findings, role string) error {
+	switch {
+	case escalates == "" && findings != "":
+		return Invalid("findings go with escalates: name the lane of the failed attempt")
+	case len(findings) > MaxFindings:
+		return Invalid("findings are at most %d bytes", MaxFindings)
+	case escalates != "" && role != "" && role != RoleWorker:
+		return Invalid("escalates is for a worker's launch, not a role's")
+	}
+	return nil
+}

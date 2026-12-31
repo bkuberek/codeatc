@@ -107,6 +107,8 @@ type SessionLaunchRequested struct {
 	TierReason        string   `json:"tier_reason,omitempty"`
 	TierOverride      []string `json:"tier_override,omitempty"`
 	TierEffortDropped bool     `json:"tier_effort_dropped,omitempty"`
+	// Escalates is the lane of the failed attempt the launch escalates to a higher tier (coordinators.md, "Escalation").
+	Escalates string `json:"escalates,omitempty"`
 }
 
 // LaunchStarted is the data of session.launch_started, uploaded by atcd when the tmux session exists.
