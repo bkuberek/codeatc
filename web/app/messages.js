@@ -355,7 +355,7 @@
     };
     host.appendChild(h('div', { class: 'page-head' }, title,
       h('div', { class: 'btn-row wrap' },
-        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', onchange: function (e) { waiting = e.target.checked; draw(); } }), ' Only what waits for me'),
+        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', onchange: function (e) { waiting = e.target.checked; draw(); markShown(); } }), ' Only what waits for me'),
         UI.link('#/broadcasts', 'Broadcasts', 'btn'),
         h('button', { class: 'btn', type: 'button', text: 'Mark all read', onclick: function () { UI.run(API.markRead(null, true)).then(read).then(load); } }),
         h('button', { class: 'btn primary', type: 'button', text: 'New message', onclick: function () { composeDialog().then(function (r) { if (r) load(); }); } }))));
@@ -370,10 +370,11 @@
     function params(cursor, limit) { return Object.assign({ limit: limit || PAGE, cursor: cursor || '' }, filter); }
     function read() { root.dispatchEvent(new root.Event('atc:inbox-read')); }
 
-    // markShown marks what the view shows read. Under "Unread only" it does not, or the list would empty itself on the
-    // next refresh: the button "Mark all read" is the way there.
+    // markShown marks what the view shows read, and only that: under "Only what waits for me" a message the view hides
+    // stays unread until the owner turns the filter off and sees it. Under "Unread only" it marks nothing, or the list
+    // would empty itself on the next refresh: the button "Mark all read" is the way there.
     function markShown() {
-      var ids = loaded.filter(function (m) { return m.unread; }).map(function (m) { fresh[m.id] = true; return m.id; });
+      var ids = shown().filter(function (m) { return m.unread; }).map(function (m) { fresh[m.id] = true; return m.id; });
       if (!ids.length || filter.unread) return;
       API.markRead(ids).then(read, function () { /* stays unread, and is tried again on the next refresh */ });
     }

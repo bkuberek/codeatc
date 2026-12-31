@@ -86,10 +86,14 @@ func TestDesiredStateIsReadAtStartAndOnEveryHint(t *testing.T) {
 		return ok && beat.DesiredRev == rev
 	})
 	// An unchanged answer reaches the handler never: atcd holds the revision.
-	before := len(handler.all())
-	time.Sleep(200 * time.Millisecond)
+	// Each heartbeat brings the console's revision: five more of them, with no new one, read nothing again.
+	before, reads, beats := len(handler.all()), r.console.Calls(fakeconsole.RouteDesired), len(r.console.Heartbeats())
+	eventually(t, "five more heartbeats", func() bool { return len(r.console.Heartbeats()) >= beats+5 })
 	if after := len(handler.all()); after != before {
 		t.Fatalf("the handler was called %d more times with no new revision", after-before)
+	}
+	if after := r.console.Calls(fakeconsole.RouteDesired); after != reads {
+		t.Fatalf("atcd read desired state %d more times with no new revision", after-reads)
 	}
 }
 
@@ -238,17 +242,28 @@ func TestWakeFromSleepReconnectsWatchAndHeartbeatsAtOnce(t *testing.T) {
 
 func TestWakeResetsTheBackoffOfAnAbsentConsole(t *testing.T) {
 	r := newRig(t)
+	clock := newFakeClock()
 	r.console.SetDown(true)
-	r.start()
-	// Let the backoff grow to its cap of 600 ms (60 s of the spec).
-	time.Sleep(1200 * time.Millisecond)
-	r.console.SetDown(false)
-	before := time.Now()
-	r.wake <- struct{}{}
-	eventually(t, "a session", func() bool { return len(r.console.Sessions()) == 1 })
-	if took := time.Since(before); took > 400*time.Millisecond {
-		t.Fatalf("atcd reconnected %v after the wake, the backoff was not reset", took)
+	r.start(func(c *daemon.Config) { c.Timing = c.Timing.WithTimer(clock.timer) })
+	// Let the backoff grow to its cap of 60 s of the spec.
+	capLow, _ := backoffStep(100)
+	failures := 1
+	for wait := clock.timerMade(t, failures); wait < capLow; wait = clock.timerMade(t, failures) {
+		clock.Advance(wait)
+		failures++
 	}
+	// The machine wakes while atcd waits the longest: it tries again at once, and the wait after that starts over.
+	r.wake <- struct{}{}
+	reset := clock.timerMade(t, failures+1)
+	if calls := r.console.Calls(fakeconsole.RouteSessions); calls != failures+1 {
+		t.Fatalf("atcd tried %d times, want %d: the wake did not end the wait", calls, failures+1)
+	}
+	if low, high := backoffStep(1); reset < low || reset > high {
+		t.Fatalf("the wait after the wake is %v, want %v to %v: the backoff was not reset", reset, low, high)
+	}
+	r.console.SetDown(false)
+	clock.Advance(reset)
+	eventually(t, "a session", func() bool { return len(r.console.Sessions()) == 1 })
 }
 
 func TestRetryAfterReplacesTheBackoff(t *testing.T) {
