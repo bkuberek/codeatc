@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/store"
@@ -12,32 +11,15 @@ import (
 // owner can reply to it, and leaves every other message, and a notice whose worker is gone, without a session.
 func TestMigration0042LinksUnrequestedEndNoticesToTheirWorker(t *testing.T) {
 	clock := storetest.NewClock(t0)
-	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := 0
-	for i, m := range migrations {
-		if m.Version() == 42 {
-			split = i
-			break
-		}
-	}
-	if split == 0 {
-		t.Fatal("migration 0042 missing")
-	}
-	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.OpenAt(t, 42, store.WithClock(clock.Now))
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN worktree_root TEXT"); err != nil {
 		t.Fatal(err)
 	}
 	// The columns later migrations add, which the project queries read (0049, 0051).
 	addLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions ADD COLUMN subagent_list JSONB NOT NULL DEFAULT '[]'"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -76,6 +58,9 @@ VALUES ($1, 1, 1, 1, 1, 1, $2)`, worker.LaneID, rows[4].id); err != nil {
 		t.Fatal(err)
 	}
 	dropLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions DROP COLUMN subagent_list"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

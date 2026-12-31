@@ -280,7 +280,32 @@
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
-  function radarCard(s, ctx) {
+  // activeSubagents are the subagents of a live session that are at work now (session-discovery.md, "Subagents"): the
+  // radar's moons.
+  function activeSubagents(s) {
+    if (s.state === 'ended' || !Array.isArray(s.subagent_list)) return [];
+    return s.subagent_list.filter(function (a) { return a && a.active; });
+  }
+
+  // subagentList is the card's list of a session's subagents, active ones first, read only: each its type, its task and
+  // how long it has run, or done once it finished.
+  function subagentList(s, now) {
+    var list = Array.isArray(s.subagent_list) ? s.subagent_list.filter(Boolean) : [];
+    if (!list.length) return null;
+    var live = s.state !== 'ended', active = live ? list.filter(function (a) { return a.active; }).length : 0;
+    return h('section', { class: 'rc-subagents', 'aria-label': 'Subagents' },
+      h('h3', null, 'Subagents', h('span', { class: 'rc-subagents-count', text: active + ' active' })),
+      h('ul', null, list.map(function (a) {
+        var running = live && a.active;
+        var since = running && a.started_at ? U.ago(a.started_at, now) : '';
+        return h('li', { class: running ? 'active' : 'done', 'data-subagent': a.id },
+          h('span', { class: 'rc-subagent-type', text: a.type || 'subagent' }),
+          a.task ? h('span', { class: 'rc-subagent-task', text: a.task }) : null,
+          h('span', { class: running ? 'rc-subagent-time radar-relative-time' : 'rc-subagent-time', text: running ? (since ? 'running ' + since : 'running') : 'done' }));
+      })));
+  }
+
+  function radarCard(s, ctx, showSubagents) {
     var R = root.LabRadar;
     var st = R.steps(s);
     var now = Date.now();
@@ -304,6 +329,7 @@
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
       s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
+      showSubagents ? subagentList(s, now) : null,
       h('dl', { class: 'rc-facts' },
         h('dt', { text: 'Machine' }), h('dd', { text: s.machine_name }),
         h('dt', { text: 'Project' }), h('dd', null, s.project_id ? UI.projectChip(ctx.projectsById[s.project_id] || { id: s.project_id, slug: U.shortId(s.project_id) }) : 'None'),
@@ -365,7 +391,8 @@
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         actionKey: JSON.stringify([s.lane_id, s.generation, s.pane_id]),
-        card: function () { return radarCard(s, ctx); },
+        subagents: activeSubagents(s).length,
+        card: function (shown) { return radarCard(s, ctx, !!(shown && shown.subagents)); },
         actions: function () { return radarActions(s); },
       });
     });
@@ -405,6 +432,7 @@
         key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
         key({ tone: 'ok', roleInfo: { role: 'worker' } }, 'Worker'),
         key({ tone: 'ok', satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent'),
+        key({ tone: 'ok', moons: 3 }, 'Subagents at work: moons round their session, with Subagents on'),
         key({ tone: 'idle', group: 12, marks: [], ring: '' }, 'A group: blips with no free place of their own; hover over it or tap it for the list')),
       h('h3', { text: 'How it is doing' }),
       h('ul', { class: 'rl-keys' },
@@ -598,7 +626,7 @@
           } });
           sectorControl.appendChild(sectorButtons[mode]);
         });
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, coordinators: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, coordinators: true, subagents: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
           command: {
             conversation: function (blip, o) {
               var session = sessions.filter(function (s) { return s.lane_id === blip.id; })[0] || { lane_id: blip.id, handle: blip.label };
@@ -733,11 +761,21 @@
         UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
     }
 
+    // load reads the sessions again. Only the server applies the machine filter and Show ended, so an answer is applied
+    // only if no read started after it: a slower, older answer (another machine's, or with the ended sessions) never
+    // comes back over the answer to the owner's latest choice.
+    var reads = 0;
     function load() {
       var params = { limit: 1000, live: opts.ended ? '0' : '1' };
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
-      return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; staleRead = false; }, function (e) {
+      var mine = ++reads;
+      function latest() { return mine === reads; }
+      return API.sessions(params).then(function (r) {
+        if (!latest()) return;
+        sessions = r.sessions || []; failure = null; staleRead = false;
+      }, function (e) {
+        if (!latest()) return;
         // A radar that shows sessions keeps them, and the composer with its text, through a read that fails (offline, a
         // restart): the error shows as a toast, once for each run of failures.
         if (loaded && view === 'radar' && !failure) {
@@ -745,8 +783,8 @@
           staleRead = true;
         } else failure = e;
       })
-        .then(function () { return cfg.views ? upkeepChosen() : null; })
-        .then(function () { loaded = true; draw(); });
+        .then(function () { return cfg.views && latest() ? upkeepChosen() : null; })
+        .then(function () { if (latest()) { loaded = true; draw(); } });
     }
 
     var stop = null, stopRadio = null, gone = false;
