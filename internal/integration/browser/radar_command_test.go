@@ -510,7 +510,7 @@ func (r *commandRun) focusField(selector string) {
 }
 
 // pressAndWait presses an element once and waits for what it does to show.
-func (r *commandRun) pressAndWait(selector, what, done string, mods ...chromedp.Modifier) {
+func (r *commandRun) pressAndWait(selector, _, done string, mods ...chromedp.Modifier) {
 	r.t.Helper()
 	r.press(selector, mods...)
 	r.p.waitFor(done)

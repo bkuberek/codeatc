@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
+
 	"github.com/bkuberek/codeatc/internal/console/work"
 	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/chromedp/cdproto/network"
 )
 
 func TestWorkShowsASilentTrackersFailure(t *testing.T) {
