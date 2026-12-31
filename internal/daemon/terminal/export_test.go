@@ -76,3 +76,12 @@ func (h *Handler) CleanupLockUsers(laneID string) int {
 
 // FinishCleanup runs finishCleanup: the retry of a pending child cleanup, with the entry as the caller read it.
 func (h *Handler) FinishCleanup(e LedgerEntry) bool { return h.finishCleanup(h.ctx, e) }
+
+// OnRemovalLocking sets a function an owner's worktree removal runs before it takes the removal locks.
+func (h *Handler) OnRemovalLocking(hook func(laneID string)) { h.removalLocking = hook }
+
+// OnWorktreeReused sets a function a launch runs once it decided to reuse the worktree it found.
+func (h *Handler) OnWorktreeReused(hook func(laneID string)) { h.worktreeReused = hook }
+
+// OnStopClosing sets a function a stop runs before ("close") and after ("closed") it closes the stopped launch's entry.
+func (h *Handler) OnStopClosing(hook func(laneID, phase string)) { h.stopClosing = hook }

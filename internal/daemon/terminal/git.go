@@ -176,8 +176,16 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 			return ws, failed
 		}
 	}
-	// A retried launch finds its worktree already there, on the same branch.
-	if h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch) {
+	// A retried launch, or a relaunch, finds its worktree already there, on the same branch. A removal of the worktree
+	// under way finishes first, so the launch never reuses a worktree that is being deleted; a removal the owner asks
+	// for later is refused while the launch is in progress (terminal.md, "Worktrees").
+	unlockPath := h.lockWorktreePath(spec.Path)
+	reuse := h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch)
+	unlockPath()
+	if reuse {
+		if h.worktreeReused != nil {
+			h.worktreeReused(item.LaneID)
+		}
 		return ws, nil
 	}
 
@@ -191,8 +199,7 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 		return ws, fail(protocol.LaunchWorktreeFailed, "the parent of %s cannot be made: %v", spec.Path, err)
 	}
 	// A removal of the worktree at this path waits until the add is over, so it never finds the add half done.
-	unlockPath := h.lockWorktreePath(spec.Path)
-	defer unlockPath()
+	defer h.lockWorktreePath(spec.Path)()
 	args := []string{"worktree", "add", spec.Path, spec.Branch}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+spec.Branch); err != nil {
 		args = []string{"worktree", "add", "-b", spec.Branch, spec.Path, base}

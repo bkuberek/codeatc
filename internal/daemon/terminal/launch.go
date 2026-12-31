@@ -18,6 +18,8 @@ const maxScreenTailLines = 40
 // session.launch_failed, and every outcome is recorded in the journal so that the item is never started twice.
 func (h *Handler) launch(item protocol.LaunchItem) {
 	ctx := h.ctx
+	// An owner's removal of the lane's worktree is refused until the launch is over (terminal.md, "Worktrees").
+	defer h.beginLaunch(item.LaneID)()
 	if h.cfg.Now().UnixMilli() >= item.ExpiresAt {
 		h.failLaunch(item, fail(protocol.LaunchExpired, "the launch expired before atcd started it"))
 		return

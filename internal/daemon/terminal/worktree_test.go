@@ -452,14 +452,17 @@ func TestAnInterruptedWorktreeOfALaneThatHasNotEndedIsLeftAlone(t *testing.T) {
 }
 
 func TestTheInitializingLockIsLiftedOnlyForAnEndedLaneWithAWorktreeOnRecord(t *testing.T) {
-	// A live lane's removal is refused before any check (in_use, terminal.md "Worktrees"); one with no worktree on
-	// record reaches Git, which refuses the locked worktree.
+	// A live lane's removal is refused before any check (in_use, terminal.md "Worktrees"), so the unlock's own guard on
+	// a live entry is not reached by an owner's removal any more; one with no worktree on record, or a record of another
+	// path, reaches Git, which refuses the locked worktree.
 	cases := map[string]struct {
 		change func(e *terminal.LedgerEntry)
 		reason string
 	}{
 		"a live lane":                       {func(e *terminal.LedgerEntry) { e.State = "live" }, protocol.KeptInUse},
 		"a lane with no worktree on record": {func(e *terminal.LedgerEntry) { e.Worktree = "" }, protocol.KeptRemoveFailed},
+		// The guard on the unlock itself, with the lane ended: the record names another path than the one removed.
+		"a record of another path": {func(e *terminal.LedgerEntry) { e.WorktreePath += "-elsewhere" }, protocol.KeptRemoveFailed},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

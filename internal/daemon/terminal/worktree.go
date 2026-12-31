@@ -33,17 +33,34 @@ type removal struct {
 
 // removeRequested applies a worktree_removals item of desired state: the owner asked for it, with force after
 // confirming. What atcd knows of the lane's worktree from its own ledger fills in what the item leaves out. A removal
-// never applies to a lane that runs again: one whose entry is live, or of a later generation than the item's (the lane
-// was relaunched, into the same worktree, after the owner asked), is answered session.worktree_kept, reason in_use,
-// and nothing is removed (terminal.md, "Worktrees").
+// never applies to a lane that runs again: one with a launch in progress, whose entry is live, or of a later
+// generation than the item's (the lane was relaunched, into the same worktree, after the owner asked), is answered
+// session.worktree_kept, reason in_use, and nothing is removed (terminal.md, "Worktrees"). The check runs under the
+// removal locks, which a launch that reuses the worktree takes too: a launch either is in progress when the check
+// runs, or finds the worktree gone once the removal is over.
 func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
+	if h.removalLocking != nil {
+		h.removalLocking(item.LaneID)
+	}
+	if h.removeRequestedLocked(item) {
+		h.markApplied(removalKey(item), "refused")
+		return
+	}
+	h.markApplied(removalKey(item), "done")
+}
+
+// removeRequestedLocked is removeRequested under the removal locks. It says whether the removal was refused.
+func (h *Handler) removeRequestedLocked(item protocol.WorktreeRemoval) (refused bool) {
 	r := removal{laneID: item.LaneID, generation: item.Generation, path: item.Path, force: item.Force}
-	if e, ok := h.ledger.get(item.LaneID); ok {
-		if detail := relaunchedDetail(e, item); detail != "" {
-			h.refuseRemoval(r, detail)
-			h.markApplied(removalKey(item), "refused")
-			return
-		}
+	h.worktreeMu.Lock()
+	defer h.worktreeMu.Unlock()
+	defer h.lockWorktreePath(r.path)()
+	e, ok := h.ledger.get(item.LaneID)
+	if detail := relaunchedDetail(e, ok, item, h.launchInProgress(item.LaneID)); detail != "" {
+		h.refuseRemoval(r, detail)
+		return true
+	}
+	if ok {
 		r.launchID, r.branch, r.checkout = e.LaunchID, e.Branch, e.Checkout
 		if r.generation < 1 {
 			r.generation = e.Generation
@@ -52,16 +69,23 @@ func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
 	if r.generation < 1 {
 		r.generation = 1
 	}
-	h.removeWorktree(h.ctx, r)
-	h.markApplied(removalKey(item), "done")
+	h.removeWorktreeLocked(h.ctx, r)
+	return false
 }
 
 // relaunchedDetail says why a removal the owner asked for must not touch the lane's worktree now, or is empty when it
-// may: the lane's entry is live, or belongs to a later generation than the one the removal was asked for.
-func relaunchedDetail(e entry, item protocol.WorktreeRemoval) string {
+// may: a launch of the lane is in progress, the lane's entry is live, or it belongs to a later generation than the
+// one the removal was asked for.
+func relaunchedDetail(e entry, found bool, item protocol.WorktreeRemoval, launching bool) string {
 	switch {
-	case e.State == stateLive:
+	case launching:
+		return "the lane is being launched again: a worktree is not removed under a starting session"
+	case !found:
+		return ""
+	case e.State == stateLive && item.Generation >= 1 && e.Generation > item.Generation:
 		return fmt.Sprintf("the lane runs again (generation %d): a worktree is not removed under a running session", e.Generation)
+	case e.State == stateLive:
+		return fmt.Sprintf("the lane's process (generation %d) is not seen to end yet: a worktree is not removed under a running session", e.Generation)
 	case item.Generation >= 1 && e.Generation > item.Generation:
 		return fmt.Sprintf("the removal was asked for generation %d and the lane was relaunched since (generation %d)", item.Generation, e.Generation)
 	}
@@ -98,10 +122,15 @@ func (h *Handler) cleanWorktree(ctx context.Context, laneID, launchID string) *p
 
 // removeWorktree runs the checks (unless the removal is forced), removes the worktree, reports
 // session.worktree_removed or session.worktree_kept, and returns which of the two it was.
-func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.WorktreeOutcome) {
+func (h *Handler) removeWorktree(ctx context.Context, r removal) protocol.WorktreeOutcome {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
 	defer h.lockWorktreePath(r.path)()
+	return h.removeWorktreeLocked(ctx, r)
+}
+
+// removeWorktreeLocked is removeWorktree for a caller that holds worktreeMu and the lock of the worktree's path.
+func (h *Handler) removeWorktreeLocked(ctx context.Context, r removal) (out protocol.WorktreeOutcome) {
 	env := h.cfg.Environ()
 	out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeRemoved}
 

@@ -35,5 +35,26 @@ The hunt's findings 3 and 4 (an orphan worktree after a spawn failure, and reten
 ## Not done
 
 - A relaunch's `ledger.put` still replaces an earlier entry that holds a pending child cleanup (`CleanupPending`, `Scope`, `Children`). Only `PendingExit` is carried over, so those children are never cleaned. The hunt reported this as a variant of finding 1. Fixing it means either carrying them over or keying the ledger by launch.
-- `atcd` checks the ledger, not the console's tmux server. A removal that arrives while a relaunch is between making its worktree and recording its live entry is not refused by this check. The console's drop on relaunch keeps such a removal out of the snapshots sent after the relaunch.
-- The console records the refusal's `session.worktree_kept` on the lane's row (`worktree_state` `kept`) while the relaunch runs. The relaunch's own end reports the worktree's outcome again.
+- The console records the refusal's `session.worktree_kept` on the lane's row (`worktree_state` `kept`) while the relaunch runs, because `store.WorktreeOutcome` is not scoped to a generation. The relaunch's own end reports the worktree's outcome again. Scoping it is not a small change: the worktree is shared by the lane's generations, and a later sweep reports an earlier generation's worktree as removed, which a scoped update would drop.
+- The daily sweep and atcd's start sweep are not refused while a launch of the lane is in progress; only the owner's removals are. The sweep removes only a worktree that passes all three checks, and a relaunch that reuses it takes the path's lock first, so it either reuses it before the sweep or adds it again after.
+
+## Review fix
+
+A review (`artifacts/X81/review.md` in the workspace) asked for changes. Main (X80's per-lane cleanup lock) was merged first: `reportDeadAtStartLocked` now calls `finishCleanupLocked` and then `cleanWorktree(..., e.LaunchID)`.
+
+- **The stale-upkeep test was flaky (MUST).** It killed the relaunch's process while the relaunch could still be in its start watch, which the spec reports as `session.launch_failed` `exited_at_start`, not as an exit report, and it checked with two bare `Reap()` calls. It now waits for the relaunch's start watch to end (`r.settled`) and then waits on the condition: `Reap` until a `session.process_exited` is reported.
+- **A forced removal checked the lane before it took its locks (SHOULD).** A removal that waited on the removal lock could delete the worktree of a relaunch that started meanwhile and reused it, because that reuse takes no lock and the live entry is written only once the CLI started. Now:
+  - `removeRequested` reads the entry and checks it under `worktreeMu` and the path's lock (`removeRequestedLocked`, then `removeWorktreeLocked`).
+  - It also refuses while a launch of the lane is in progress: `h.launch` counts its lane in `launching` from start to end.
+  - A launch that finds its worktree already there decides to reuse it under the path's lock. So a launch is either in progress when the removal checks, or waits for the removal and finds the worktree gone, and adds it again.
+- **A stop closed whatever entry the lane had after its event (SHOULD).** `stopManaged` now records the launch it ended, read under the lane's cleanup lock, in `stopResult.launchID`, and `stop` closes the entry only while it is still that launch's.
+- **Nits.** A live entry of the same generation is refused with a detail that says its process is not seen to end yet, not that the lane runs again. The unlock's guard is covered again through an owner's removal by a new case, a record that names another path. Its live-entry guard is no longer reached by an owner's removal, which the refusal answers first. The store outcome stays lane-scoped (see Not done).
+
+Tests, each failing without its fix (checked by reverting the fix locally):
+
+- `TestAForcedRemovalWaitingForItsLocksSparesARelaunch` holds a forced removal before its locks, relaunches the lane into the worktree, then lets the removal go on: the worktree stays and the removal is answered `in_use`.
+- `TestAForcedRemovalDuringARelaunchsStartIsRefused` holds a relaunch just after it decided to reuse its worktree, before its entry is live, and applies a forced removal: it is refused. With the re-check alone, without the in-progress guard, it fails.
+- `TestAStopLeavesARelaunchsLiveEntry` holds a stop after it reported the end and closed the tmux session, relaunches the lane, then lets the stop close: the relaunch's entry stays live and its own end is reported.
+- `TestTheInitializingLockIsLiftedOnlyForAnEndedLaneWithAWorktreeOnRecord`, new case "a record of another path": it fails when the unlock's path guard is removed.
+
+Spec: terminal.md, "Worktrees" (the check under the locks, the launch in progress, a reuse under the path's lock) and "Launch flow" (a stop's close).
