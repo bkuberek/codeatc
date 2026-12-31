@@ -17,6 +17,30 @@ const hitArea = `((b) => { const r = b.getBoundingClientRect(), a = getComputedS
  if (a.content !== 'none' && a.position === 'absolute') { w = Math.max(w, parseFloat(a.width) || 0); h = Math.max(h, parseFloat(a.height) || 0); }
  return {w, h}; })`
 
+// hitEdges presses, as elementFromPoint finds, 1 px inside each edge of the hit area of every shown radar control and count
+// (its own box, at least 32 px square or 44 px for a coarse pointer, centred on it) and checks that each press lands on that
+// target, not on a neighbour: neighbouring hit areas meet and never overlap. A point outside the window, or outside the scroll
+// box that clips a count of a row or a rail, is skipped. It answers the presses that land elsewhere, or "".
+const hitEdges = `(() => {
+ const coarse = matchMedia('(pointer: coarse)').matches, floor = coarse ? 44 : 32, bad = [];
+ const name = (b) => b.getAttribute('aria-label') || b.className;
+ const targets = [...document.querySelectorAll('.radar-actions button, .radar-zoom button, .radar-hud-item, .radar-hud-attention, .radar-hud-more')]
+   .filter((b) => !b.hidden && b.getClientRects().length && !b.classList.contains('radar-hud-out') && getComputedStyle(b).visibility === 'visible');
+ for (const b of targets) {
+   const r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+   const hw = Math.max(r.width, floor) / 2 - 1, hh = Math.max(r.height, floor) / 2 - 1;
+   const box = b.parentElement, cs = getComputedStyle(box), scroll = cs.overflowX !== 'visible' || cs.overflowY !== 'visible';
+   const k = box.getBoundingClientRect(), c = {l: k.left + box.clientLeft, t: k.top + box.clientTop, r: k.left + box.clientLeft + box.clientWidth, b: k.top + box.clientTop + box.clientHeight};
+   for (const [x, y] of [[cx - hw, cy], [cx + hw, cy], [cx, cy - hh], [cx, cy + hh]]) {
+     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+     if (scroll && (x < c.l || x > c.r || y < c.t || y > c.b)) continue;
+     const at = document.elementFromPoint(x, y), got = at && at.closest('button');
+     if (got !== b) bad.push(name(b) + ' at ' + Math.round(x - cx) + ',' + Math.round(y - cy) + ' lands on ' + (got ? name(got) : at ? at.className : 'nothing'));
+   }
+ }
+ return bad.slice(0, 6).join('; ');
+})()`
+
 // buttonScale checks the buttons on the page: every shown button of the scale (buttons, segmented buttons, chips, icon buttons
 // and the radar's controls and counts) has a hit area at least 32 px square, or 44 px for a coarse pointer; the page head's
 // buttons and view toggles are --btn-h high (34 px, or 40 px for a coarse pointer; the phone's floating Launch keeps its own
@@ -81,6 +105,11 @@ func TestButtonScale(t *testing.T) {
 					p.shoot(page.name)
 					if got := p.read(buttonScale); got != "" {
 						t.Errorf("%s: %s", page.name, got)
+					}
+					if page.name == "radar" {
+						if got := p.read(hitEdges); got != "" {
+							t.Errorf("radar: %s", got)
+						}
 					}
 				}
 				if errs := p.errs(); len(errs) > 0 {

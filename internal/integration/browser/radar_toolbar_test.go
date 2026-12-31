@@ -282,8 +282,8 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 			// Four sectors put the names of two at the diagonals, where the corners' groups are: the wide probe's names must keep clear.
 			probeWidth, keyCount := "356", "8"
 			if size == "wide" {
-				probeWidth, keyCount = "1200", "4"
-				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(1400, 1600)); err != nil {
+				probeWidth, keyCount = "1300", "4"
+				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(1500, 1700)); err != nil {
 					t.Fatal(err)
 				}
 			}

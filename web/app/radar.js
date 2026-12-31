@@ -392,17 +392,22 @@
   // pointer; the model's rail is the column of the attention count and every state's count. The attention count leads the
   // readout: its glyph (the waiting blip's dot with its ping rings, 16 px) and its number, with no word, so it is narrower
   // than a state's count, and on a rail its glyph above its number makes it 16 + 3 + 13 + 8 + 2 = 42 px high. A readout
-  // that scrolls (a row's or a rail's) has HUD_PAD px of padding round its counts, which holds their focus outlines whole.
-  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2, RAIL_ATTENTION = 16 + 3 + 13 + 8 + 2, HUD_PAD = 3;
+  // that scrolls (a row's or a rail's) has hudPad px of padding round its counts (3 px, or 4 px for a coarse pointer, half the
+  // gap between counts), which holds their focus outlines and the edge counts' hit areas whole.
+  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2, RAIL_ATTENTION = 16 + 3 + 13 + 8 + 2;
+  function hudPad(coarse) { return coarse ? 4 : 3; }
+  // countHit is a count's hit area, 32 px or 44 px for a coarse pointer: the counts lie its height less theirs apart (4 px,
+  // or 8 px), so that the hit areas of neighbouring counts meet and never overlap.
+  function countHit(coarse) { return coarse ? 44 : 32; }
   function barModel(coarse, words, controls) {
-    var count = coarse ? 36 : 28, button = coarse ? 40 : 32, gap = coarse ? 4 : 2, longest = 0, n = (words || []).length;
+    var count = coarse ? 36 : 28, button = coarse ? 40 : 32, gap = coarse ? 4 : 2, between = countHit(coarse) - count, longest = 0, n = (words || []).length;
     (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
     return {
       // dot, number and word with their gaps and padding, one above another with no gap
-      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (n + 1) * count },
+      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (n + 1) * count + n * between },
       // the buttons with their gap, 3 px of padding and a 1 px border
       controls: { w: controls * button + Math.max(0, controls - 1) * gap + 8, h: button + 8 },
-      rail: n * Math.max(count, RAIL_COUNT) + Math.max(count, RAIL_ATTENTION) + 2 * HUD_PAD,
+      rail: n * Math.max(count, RAIL_COUNT) + Math.max(count, RAIL_ATTENTION) + n * between + 2 * hudPad(coarse),
     };
   }
 
@@ -2795,17 +2800,18 @@
       syncMore();
     }
     hud.addEventListener('scroll', function () { syncMore(); }, { passive: true });
-    // A count the focus reaches comes wholly into view with its focus outline, HUD_PAD px inside the readout's scroll box: the
+    // A count the focus reaches comes wholly into view with its focus outline, the readout's padding inside its scroll box: the
     // browser scrolls a count that is partly in view no further than its edge, or not at all.
     hud.addEventListener('focusin', function (e) {
       var item = e.target;
       if (item.parentNode !== hud || frameEl.classList.contains('radar-dock-over')) return;
       var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect(), r = item.getBoundingClientRect();
+      var pad = parseFloat(root.getComputedStyle(hud).paddingTop) || 0;
       if (down) {
-        if (r.top < box.top + HUD_PAD) hud.scrollTop -= box.top + HUD_PAD - r.top;
-        else if (r.bottom > box.bottom - HUD_PAD) hud.scrollTop += r.bottom - box.bottom + HUD_PAD;
-      } else if (r.left < box.left + HUD_PAD) hud.scrollLeft -= box.left + HUD_PAD - r.left;
-      else if (r.right > box.right - HUD_PAD) hud.scrollLeft += r.right - box.right + HUD_PAD;
+        if (r.top < box.top + pad) hud.scrollTop -= box.top + pad - r.top;
+        else if (r.bottom > box.bottom - pad) hud.scrollTop += r.bottom - box.bottom + pad;
+      } else if (r.left < box.left + pad) hud.scrollLeft -= box.left + pad - r.left;
+      else if (r.right > box.right - pad) hud.scrollLeft += r.right - box.right + pad;
       syncMore();
     });
 

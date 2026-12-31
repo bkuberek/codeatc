@@ -680,7 +680,7 @@ test('the bar is 44 px thick, or 48 px for a coarse pointer', () => {
 
 test('the corners hold the bar clear only on a large square, and the place never depends on the counts', () => {
   const model = R.barModel(false, SESSION_WORDS, 4);
-  assert.strictEqual(model.readout.h, 8 * 28, 'a full column of counts, the attention count and every state, each 28 px');
+  assert.strictEqual(model.readout.h, 8 * 28 + 7 * 4, 'a full column of counts, the attention count and every state, each 28 px, 4 px apart so that their 32 px hit areas meet');
   assert.strictEqual(model.controls.w, 4 * 32 + 3 * 2 + 8);
   const clear = [];
   for (let side = 240; side <= 2400; side++) clear.push(R.cornersHold(side, model));
@@ -705,7 +705,7 @@ test('the corners hold the bar clear only on a large square, and the place never
 
 test('a coarse pointer has larger controls and counts in the model', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 4);
-  assert.strictEqual(coarse.readout.h, 8 * 36);
+  assert.strictEqual(coarse.readout.h, 8 * 36 + 7 * 8, 'counts 36 px, 8 px apart for 44 px hit areas');
   assert.strictEqual(coarse.controls.w, 4 * 40 + 3 * 4 + 8, 'a coarse pointer has 40 px controls 4 px apart, whose 44 px hit areas meet');
   assert.ok(coarse.controls.h > fine.controls.h);
   assert.ok(R.barModel(false, SESSION_WORDS, 3).controls.w < fine.controls.w, 'Work has no Message sessions control');
@@ -741,8 +741,8 @@ test('an upright window is Below whatever room is left under the frame, so an up
 
 test('a rail is one column where it holds the controls and every count, else two where the width spares the second', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 5);
-  assert.strictEqual(fine.rail, 42 + 7 * 35 + 6, 'the attention count is its glyph above its number, 42 px; a state count its dot above its number, 35 px; and the readout has 3 px of padding at each end');
-  assert.strictEqual(coarse.rail, 42 + 7 * 36 + 6, 'a state count is 36 px for a coarse pointer');
+  assert.strictEqual(fine.rail, 42 + 7 * 35 + 7 * 4 + 6, 'the attention count is its glyph above its number, 42 px; a state count its dot above its number, 35 px; and the readout has 3 px of padding at each end');
+  assert.strictEqual(coarse.rail, 42 + 7 * 36 + 7 * 8 + 8, 'a state count is 36 px for a coarse pointer');
   // One column holds 6 + the controls + 6 + every count + 6.
   const need = 6 + coarse.controls.w + 6 + coarse.rail + 6;
   assert.strictEqual(R.railHolds(need, coarse), true);
@@ -762,7 +762,7 @@ test('a rail is one column where it holds the controls and every count, else two
   const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
   assert.deepStrictEqual([drawer.layout, drawer.columns, drawer.rail, drawer.size], ['drawer', 2, 88, 400]);
   // Over the corners and in a row there are no columns.
-  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1200 })).columns, 0);
+  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1300 })).columns, 0);
   assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700 })).columns, 0);
 });
 
@@ -788,8 +788,8 @@ test('Beside with a very large square holds the bar over the corners, and the ra
   const wide = R.layoutFrame(frame({ width: 2500, height: 1300 }));
   assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1300, 0]);
   // With the bar over the corners the panel takes the width, and no rail takes any: the square is min(H, W - P).
-  const limited = R.layoutFrame(frame({ width: 1600, height: 1300 }));
-  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1600 - 22 * 16 - 16]);
+  const limited = R.layoutFrame(frame({ width: 1700, height: 1400 }));
+  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1700 - 22 * 16 - 16]);
   // The same frame a little narrower cannot hold it over the corners, so the bar is a rail, which takes its width from the square.
   const railed = R.layoutFrame(frame({ width: 1400, height: 1150 }));
   assert.deepStrictEqual([railed.layout, railed.dock, railed.size], ['beside', 'side', 1400 - 44 - 22 * 16 - 16]);

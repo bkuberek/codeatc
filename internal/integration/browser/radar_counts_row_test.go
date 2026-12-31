@@ -53,7 +53,8 @@ const focusRingWhole = `(() => {
 // The radar's counts row (console-api.md, "The bar", "The readout"): on a phone upright (360 to 480 px wide, Android's 480x860
 // and 480x990 among them) the bar is one row B tall, the counts at its left and the controls at its right; the attention count
 // leads the readout with the waiting blip's glyph, and is no longer a control. At every size, a phone's row, a desk's rail and a
-// desk's corners, Tab from the scope runs through the attention count, the state counts and the more cue, then the controls (on a
+// desk's corners, and phones on their side (844x390, 1040x420), a press 1 px inside each edge of a control's or a count's hit
+// area lands on it and never on a neighbour; Tab from the scope runs through the attention count, the state counts and the more cue, then the controls (on a
 // rail the controls first), and each focus outline shows whole: no scrolling readout and no edge of the stage cuts it. With
 // ATC_BROWSER_SHOTS set it keeps a screenshot of each, light and dark.
 func TestRadarCountsRow(t *testing.T) {
@@ -67,6 +68,7 @@ func TestRadarCountsRow(t *testing.T) {
 		dock          string
 	}{
 		{width: 360, height: 740, dock: "top"}, {width: 412, height: 915, dock: "top"}, {width: 480, height: 860, dock: "top"}, {width: 480, height: 990, dock: "top"},
+		{width: 844, height: 390, dock: "side"}, {width: 1040, height: 420, dock: "side"},
 		{width: 1440, height: 900, desk: true, dock: "side"}, {width: 2560, height: 1440, desk: true, dock: "over"},
 	} {
 		for _, scheme := range []string{"light", "dark"} {
@@ -88,6 +90,10 @@ func TestRadarCountsRow(t *testing.T) {
 				p.waitFor(barClearOfCircle + `.length === 0`)
 				if size.dock == "top" {
 					p.waitFor(countsRow + ` === ''`)
+				}
+				// A press anywhere in a control's or a count's hit area lands on it, never on a neighbour.
+				if got := p.read(hitEdges); got != "" {
+					t.Errorf("hit areas: %s", got)
 				}
 				p.read(`scrollTo(0, 0), ''`)
 				p.shoot("bar")
