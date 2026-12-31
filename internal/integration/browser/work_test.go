@@ -539,8 +539,16 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
 			waitFor(`document.querySelector('.radar-items').open && document.querySelector('.radar-reading').open && (document.querySelector('.radar-panel-wide') ? getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2 : getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length !== 2)`)
 
-			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
+			// Row hover selects the corresponding blip in a two-column panel; in a one-column panel, where the card would move
+			// the row from under the pointer, it selects nothing and the click does. Arrow-key selection highlights its row.
 			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+			if hovered, err := chromedp.Run(ctx, evaluate[string](`(document.querySelector('.radar-panel-wide') ? 'wide ' : 'narrow ') + String(!!document.querySelector('.radar-item[aria-pressed=true]'))`)); err != nil {
+				t.Fatal(err)
+			} else if hovered == "narrow true" {
+				t.Error("a hover over a row of a one-column panel selected it")
+			} else if hovered == "narrow false" {
+				eval(`document.querySelector('.radar-item').click()`)
+			}
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
 			eval(`document.querySelector('.radar-scope').focus()`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
@@ -732,8 +740,8 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`window.originalWatch = LabLive.watch; LabLive.watch = function(opts, fn){
 			if (opts.types.length === 1 && opts.types[0] === 'project.') window.settingsRefresh = fn;
 			return window.originalWatch(opts, fn); };
-			window.originalFetch = fetch; window.settingsPatches = [];
-			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
+			window.originalFetch = fetch; window.settingsPatches = []; window.projectReads = 0;
+			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); if(String(url).endsWith('/v1/projects/` + w.project.ID + `') && !(options && options.method && options.method !== 'GET')) window.projectReads++; return window.originalFetch(url, options); };`)
 			eval(`__browserClick([].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0])`)
 			wait(".tracker-field")
 			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); __browserClick(b); })()`)
@@ -742,6 +750,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err != nil || !strings.Contains(result, "9 items on alpha") {
 				t.Errorf("Test connection = %q, %v", result, err)
 			}
+			// A refresh that reads nothing new keeps the form, and with it the result just shown.
+			eval(`window.testNode = document.querySelector('.tracker-test'); window.readsBefore = window.projectReads; window.settingsRefresh()`)
+			bindPoll(ctx, t)(`window.projectReads > window.readsBefore`)
+			bindPoll(ctx, t)(`document.querySelector('.tracker-test') === window.testNode && window.testNode.textContent.indexOf('9 items on alpha') >= 0`)
 			eval(`document.querySelector('.tracker-test').scrollIntoView({block: 'center'})`)
 			if shots != "" {
 				settle()
@@ -788,7 +800,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait(".color-field + .field-error")
 			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			layoutOK, err := chromedp.Run(ctx, evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 11 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			layoutOK, err := chromedp.Run(ctx, evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 12 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}
@@ -809,6 +821,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			// a panel, not at its top, a refresh that went back to the linked section would move the page. The page has
 			// settled from the last rebuild when a section of its navigation is current.
 			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
+			// The refresh rebuilds only when the project changed, so change it, and put it back after the rebuild.
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
+				t.Fatal(err)
+			}
 			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
 			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form');
 			window.refreshFonts = new Promise(function(resolve){window.releaseRefreshFonts=resolve;});
@@ -820,6 +836,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			poll(`document.querySelector('.settings-nav a[aria-current]') === null`)
 			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseRefreshFonts()`)
 			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
+				t.Fatal(err)
+			}
 			checkPoll(ctx, t, `Math.abs(scrollY - window.keptScroll) <= 1`, `document.querySelector('.settings-nav a[aria-current]') !== null`)
 			eval(`delete document.fonts.ready; document.querySelector('#settings-coordinator').style.removeProperty('padding-bottom')`)
 			eval(`window.scrollTo(0, 0)`)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // fireAt sets the clock to the schedule's next run and fires it, answering the run of that slot.
@@ -281,12 +282,8 @@ func TestCoordinatorRefusals(t *testing.T) {
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testwait.Until(5*time.Second, 5*time.Millisecond, cond) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
 }
 

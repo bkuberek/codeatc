@@ -67,3 +67,40 @@ test('clearing the goal sends an empty string while clearing the custom opening 
     { name: 'coordinator_prompt', type: 'custom', value: 'Coordinate the project.' },
   ], { coordinator_brief: '  ', coordinator_prompt: '' }), { coordinator_brief: '', coordinator_prompt: null });
 });
+
+test('the Settings signature ignores what the form does not show, and sees what it does', () => {
+  const project = { id: 'P1', name: 'alpha', autonomy: 'manual', coordinator_state: 'idle' };
+  const base = P.settingsSignature(project, machines);
+  const busy = machines.map((m) => ({ ...m, last_seen: 99, load: 3 }));
+  assert.equal(P.settingsSignature({ ...project, coordinator_state: 'working' }, busy), base, 'live state and heartbeats change nothing');
+  assert.notEqual(P.settingsSignature({ ...project, autonomy: 'supervised' }, machines), base, 'a project field');
+  assert.notEqual(P.settingsSignature(project, machines.map((m, i) => (i ? m : { ...m, name: 'renamed' }))), base, 'a machine name');
+  assert.notEqual(P.settingsSignature(project, machines.map((m, i) => (i ? m : { ...m, allow_workers: false }))), base, 'a machine marked for workers');
+  assert.notEqual(P.settingsSignature(project, machines.slice(1)), base, 'a machine gone');
+});
+
+test('a project read that fails (a 502) is tried again until it resolves, and a 404 is final', async () => {
+  const calls = [], seen = [];
+  const answers = [{ status: 502 }, { status: 502 }, { project: { id: 'P1', slug: 'site' } }];
+  const attempt = P.projectResolver(() => { calls.push(1); const a = answers.shift(); return a.project ? Promise.resolve(a) : Promise.reject(a); }, {
+    found: (p) => seen.push('found ' + p.id),
+    failed: (e) => seen.push('failed ' + e.status),
+  });
+  await attempt(); await attempt(); await attempt(); await attempt();
+  assert.deepEqual(seen, ['failed 502', 'failed 502', 'found P1']);
+  assert.equal(calls.length, 3, 'a resolved project is not read again');
+
+  const gone = [];
+  const missing = P.projectResolver(() => { gone.push(1); return Promise.reject({ status: 404 }); }, { found: () => seen.push('wrong'), failed: (e) => seen.push('failed ' + e.status) });
+  await missing(); await missing();
+  assert.equal(gone.length, 1, 'a 404 is final: no more reads');
+  assert.equal(seen[seen.length - 1], 'failed 404');
+});
+
+test('reads of a project do not overlap', async () => {
+  let release, reads = 0;
+  const attempt = P.projectResolver(() => { reads++; return new Promise((r) => { release = r; }); }, { found() {}, failed() {} });
+  const first = attempt(); await attempt();
+  assert.equal(reads, 1);
+  release({ id: 'P1' }); await first;
+});

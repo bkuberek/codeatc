@@ -57,6 +57,19 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
 
+// Reap runs one upkeep pass synchronously.
+func (h *Handler) Reap() { h.reap(h.ctx) }
+
+// WorktreeAddedKey is the journal key that records a launch added its worktree.
+func WorktreeAddedKey(launchID string) string { return worktreeAddedKey(launchID) }
+
+// HoldDirectory takes the Codex launch lock of a directory, so a Codex launch in it waits after its worktree is
+// added, until the returned function is called or the handler stops.
+func (h *Handler) HoldDirectory(dir string) func() {
+	release, _ := h.lockDirectory(h.ctx, dir)
+	return release
+}
+
 // OnWatchLocked sets a function a start watch that found the pane dead runs once it holds the lane's cleanup lock,
 // before it checks whether the launch is still its to report. Set it before the launch.
 func (h *Handler) OnWatchLocked(hook func(laneID string)) { h.watchLocked = hook }
@@ -73,3 +86,19 @@ func (h *Handler) CleanupLockUsers(laneID string) int {
 
 // FinishCleanup runs finishCleanup: the retry of a pending child cleanup, with the entry as the caller read it.
 func (h *Handler) FinishCleanup(e LedgerEntry) bool { return h.finishCleanup(h.ctx, e) }
+
+// OnWatchReports sets a function a start watch runs once it holds the lane's cleanup lock and has found the launch
+// still its to report, right before it reports the CLI dead. Set it before the launch.
+func (h *Handler) OnWatchReports(hook func(laneID string)) { h.watchReports = hook }
+
+// StopKey is the journal key a stop of the lane's generation is applied under.
+func StopKey(laneID string, generation int) string { return stopKey(laneID, generation) }
+
+// OnRemovalLocking sets a function an owner's worktree removal runs before it takes the removal locks.
+func (h *Handler) OnRemovalLocking(hook func(laneID string)) { h.removalLocking = hook }
+
+// OnWorktreeReused sets a function a launch runs once it decided to reuse the worktree it found.
+func (h *Handler) OnWorktreeReused(hook func(laneID string)) { h.worktreeReused = hook }
+
+// OnStopClosing sets a function a stop runs before ("close") and after ("closed") it closes the stopped launch's entry.
+func (h *Handler) OnStopClosing(hook func(laneID, phase string)) { h.stopClosing = hook }

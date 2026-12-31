@@ -218,7 +218,7 @@ func (e *Engine) compose(ctx context.Context, claudes []merge.ClaudeInput, codex
 			sid = c.TranscriptSessionID
 		}
 		if t := e.transcripts[sid]; t != nil && t.tail.primed && sid != "" {
-			c.Tail, c.Subagents = &t.state, len(t.subs)
+			c.Tail, c.Subagents, c.SubagentList = &t.state, len(t.subs), e.claudeSubagents(t)
 		}
 	}
 	live := map[string]bool{}
@@ -680,7 +680,7 @@ func (e *Engine) buildRow(r *record, s merge.Session) protocol.SessionRow {
 		CWD: s.CWD, Branch: s.Branch, TerminalKind: s.TerminalKind, TTY: s.TTY,
 		Title: s.Title, Model: s.Model, Effort: s.Effort, CLIVersion: r.version, Entrypoint: s.Entrypoint,
 		State: r.state, StateReason: r.reason, StateSource: r.source, StateAt: r.stateAt.UnixMilli(),
-		StartedAt: s.Proc.StartedAt(), LastActivityAt: r.activity.UnixMilli(), Subagents: s.Subagents,
+		StartedAt: s.Proc.StartedAt(), LastActivityAt: r.activity.UnixMilli(), Subagents: s.Subagents, SubagentList: s.SubagentList,
 		Warnings: e.warnings(r, s), Messaging: s.Messaging,
 	}
 	if parent := r.laneEnvironment.LaneID; r.kind == protocol.KindObserved && protocol.ValidULID(parent) && parent != r.laneID {
@@ -718,8 +718,10 @@ func (e *Engine) emitRow(r *record, row protocol.SessionRow) {
 		return
 	}
 	a, b := row, r.sentRow
-	activityChanged := a.LastActivityAt != b.LastActivityAt
+	activityChanged := a.LastActivityAt != b.LastActivityAt || !reflect.DeepEqual(a.SubagentList, b.SubagentList)
 	a.LastActivityAt, b.LastActivityAt = 0, 0
+	// A subagent's last activity is compared as the row's own is (session-discovery.md, "Subagents").
+	a.SubagentList, b.SubagentList = merge.SubagentsQuiet(a.SubagentList), merge.SubagentsQuiet(b.SubagentList)
 	switch {
 	case !reflect.DeepEqual(a, b):
 		if e.now.Sub(r.rowAt) >= e.iv.RowMinGap {
@@ -757,18 +759,20 @@ func (e *Engine) usageDue(u, sent usageSnap, sentSet bool, sentAt time.Time, fin
 // emitUsage reports the cumulative counters of the session's generation: at most once per minute while they
 // change, and once more when the generation ends. Totals that are still being scanned are not reported.
 func (e *Engine) emitUsage(r *record, final bool) {
-	if !e.usageDue(r.usageNow, r.usageSent, r.usageSentSet, r.usageSentAt, final) {
+	u := e.withCost(r.provider, r.psid, r.usageNow)
+	if !e.usageDue(u, r.usageSent, r.usageSentSet, r.usageSentAt, final) {
 		return
 	}
-	e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), r.generation, e.usagePayload(r.provider, r.psid, r.usageNow, r.generation))
-	r.usageSent, r.usageSentAt, r.usageSentSet = r.usageNow, e.now, true
+	e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), r.generation, usagePayload(r.provider, u, r.generation))
+	r.usageSent, r.usageSentAt, r.usageSentSet = u, e.now, true
 }
 
 // emitRetired reports the final usage of each generation that ended.
 func (e *Engine) emitRetired(r *record) {
 	for _, rt := range r.retired {
-		if e.usageDue(rt.usage, rt.sent, rt.sentSet, time.Time{}, true) {
-			e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), rt.generation, e.usagePayload(r.provider, rt.psid, rt.usage, rt.generation))
+		u := e.withCost(r.provider, rt.psid, rt.usage)
+		if e.usageDue(u, rt.sent, rt.sentSet, time.Time{}, true) {
+			e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), rt.generation, usagePayload(r.provider, u, rt.generation))
 		}
 	}
 	r.retired = nil
@@ -790,6 +794,7 @@ func (e *Engine) end(r *record, evidence string) {
 	row := r.cur
 	row.LaneID = protocol.NullString(r.laneID)
 	row.ReplacesProcess = nil
+	row.SubagentList = merge.FinishedSubagents(row.SubagentList)
 	row.State, row.StateReason, row.StateSource, row.StateAt = protocol.StateEnded, merge.ReasonProcessExited, protocol.SourceProcess, e.now.UnixMilli()
 	e.emit(protocol.EventSessionEnded, e.now.UnixMilli(), r.laneID, laneGen(r), protocol.SessionEnded{
 		SessionRow: row, SessionEndInfo: protocol.SessionEndInfo{EndReason: reason},

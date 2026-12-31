@@ -21,7 +21,7 @@ type Timing interface {
 type cronTiming struct {
 	lib libSchedule
 	loc *time.Location
-	// hourStar is true when the hour field is literally *: the schedule follows real time in a fall-back hour.
+	// hourStar is true when the hour field is literally *: the schedule follows real time in a fall-back interval.
 	hourStar bool
 }
 
@@ -83,24 +83,56 @@ func hourField(expr string) string {
 	return ""
 }
 
-// Next is the library's next slot, except that in a fall-back hour a schedule whose hour field is not literally *
-// runs a repeated wall time once, at its first occurrence: a candidate whose wall time equals that of the instant an
-// hour before it is skipped.
+// Next is the library's next slot, except that after a fall-back a schedule whose hour field is not literally * runs
+// a repeated wall time once, at its first occurrence: a candidate in the repeated interval, whatever its length (an
+// hour, or half an hour in Australia/Lord_Howe), is a second occurrence, so the search resumes at the interval's end.
+// Each pass either returns or moves past one offset change, and the library gives up after a bounded span, so the
+// loop ends; a schedule with slots after the interval never loses them to it.
 func (c cronTiming) Next(after time.Time) time.Time {
 	t := after.In(c.loc)
-	for range 4 {
+	for {
 		n := c.lib.next(t)
-		if n.IsZero() || c.hourStar || !repeatsWallTime(n) {
+		if n.IsZero() || c.hourStar {
 			return n
 		}
-		t = n
+		end, repeated := repeatEnd(n)
+		if !repeated {
+			return n
+		}
+		t = end.Add(-time.Nanosecond).In(c.loc)
 	}
-	return time.Time{}
 }
 
-// repeatsWallTime says t's wall time occurred an hour earlier too: t is the second occurrence in a fall-back hour.
+// repeatEnd says t is the second occurrence of its wall time, after a fall-back, and answers the end of the repeated
+// interval: the first instant whose wall time did not occur before. The interval starts at the offset change and is
+// as long as the offset went back.
+func repeatEnd(t time.Time) (time.Time, bool) {
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return time.Time{}, false
+	}
+	_, off := t.Zone()
+	_, before := start.Add(-time.Nanosecond).Zone()
+	back := time.Duration(before-off) * time.Second
+	if back <= 0 || !t.Before(start.Add(back)) {
+		return time.Time{}, false
+	}
+	return start.Add(back), true
+}
+
+// repeatsWallTime says t's wall time occurred earlier too: t is a second occurrence after a fall-back.
 func repeatsWallTime(t time.Time) bool {
-	return wallTime(t.Add(-time.Hour)) == wallTime(t)
+	_, repeated := repeatEnd(t)
+	return repeated
+}
+
+// firstOccurrence is the earlier instant of t's wall time when t is its second occurrence, and t otherwise.
+func firstOccurrence(t time.Time) time.Time {
+	start, _ := t.ZoneBounds()
+	if end, repeated := repeatEnd(t); repeated {
+		return t.Add(-end.Sub(start))
+	}
+	return t
 }
 
 func wallTime(t time.Time) [6]int {
@@ -163,10 +195,8 @@ func localInstant(wall time.Time, loc *time.Location) (time.Time, error) {
 	if wallTime(t) != want {
 		return time.Time{}, protocol.Invalid("at %s does not exist in %s: %s", wall.Format("2006-01-02T15:04"), loc, gapText(t, loc))
 	}
-	if earlier := t.Add(-time.Hour); wallTime(earlier) == want {
-		t = earlier
-	}
-	return t, nil
+	// time.Date may pick either occurrence of a repeated wall time (it picks the second in Australia/Lord_Howe).
+	return firstOccurrence(t), nil
 }
 
 // gapText names the spring-forward gap around t: "the clocks go from 02:00 to 03:00".

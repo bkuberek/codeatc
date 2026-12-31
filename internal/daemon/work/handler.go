@@ -218,10 +218,12 @@ func (h *Handler) knownFolder(p protocol.ProjectRef, path string) bool {
 	return false
 }
 
-// Timing is a relay's clock and interval.
+// Timing is a relay's clock and interval. Every and Now default to ReadEvery and time.Now, and After, the wait
+// before a refresh that comes within RefreshAtMost of the last read, to time.After.
 type Timing struct {
 	Every time.Duration
 	Now   func() time.Time
+	After func(time.Duration) <-chan time.Time
 }
 
 // Serve runs one work relay on an open socket (work.md, "The work relay"): it reads at once and then every interval,
@@ -234,6 +236,9 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 	}
 	if timing.Now == nil {
 		timing.Now = time.Now
+	}
+	if timing.After == nil {
+		timing.After = time.After
 	}
 	s := &server{conn: conn, build: build, now: timing.Now}
 	refresh := make(chan struct{}, 1)
@@ -256,12 +261,9 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 			switch f := frame.(type) {
 			case protocol.Refresh:
 				if f.Branches != nil {
-					s.mu.Lock()
-					s.branches = f.Branches
-					if reader, ok := s.reader.(*headsReader); ok {
-						reader.setBranches(f.Branches)
-					}
-					s.mu.Unlock()
+					// Never s.mu here: a read holds it for up to ReadTimeout, and this goroutine must keep answering
+					// pings. The next read or item read hands the hints to the reader.
+					s.setHints(f.Branches)
 				}
 				select {
 				case refresh <- struct{}{}:
@@ -291,7 +293,7 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(wait):
+				case <-timing.After(wait):
 				}
 			}
 			ticker.Reset(timing.Every)
@@ -306,28 +308,44 @@ type server struct {
 	now   func() time.Time
 
 	mu       sync.Mutex // one read at a time, and the reader with it
-	branches []protocol.WorkBranch
 	reader   Reader
 	lastHash [32]byte
 	sent     bool
 	lastErr  string
 	writeMu  sync.Mutex
+
+	hintsMu sync.Mutex // the latest branch hints; the socket reader takes only this lock
+	hints   []protocol.WorkBranch
 }
 
-// reader returns the reader, building it when there is none. The caller holds mu.
+// branchHinter is a reader that takes the console's branch hints: the heads reader.
+type branchHinter interface {
+	setBranches([]protocol.WorkBranch)
+}
+
+// setHints keeps the latest branch hints of a refresh.
+func (s *server) setHints(branches []protocol.WorkBranch) {
+	s.hintsMu.Lock()
+	s.hints = branches
+	s.hintsMu.Unlock()
+}
+
+// readerLocked returns the reader, building it when there is none, with the latest branch hints. The caller holds mu.
 func (s *server) readerLocked() (Reader, error) {
-	if s.reader != nil {
-		return s.reader, nil
+	if s.reader == nil {
+		r, err := s.build()
+		if err != nil {
+			return nil, err
+		}
+		s.reader = r
 	}
-	r, err := s.build()
-	if err != nil {
-		return nil, err
+	if reader, ok := s.reader.(branchHinter); ok {
+		s.hintsMu.Lock()
+		hints := s.hints
+		s.hintsMu.Unlock()
+		reader.setBranches(hints)
 	}
-	if reader, ok := r.(*headsReader); ok {
-		reader.setBranches(s.branches)
-	}
-	s.reader = r
-	return r, nil
+	return s.reader, nil
 }
 
 // read reads the tracker once and sends what changed. It says whether the read is settled: a snapshot or an error. An
@@ -362,10 +380,11 @@ func (s *server) read(ctx context.Context) bool {
 	}
 	s.lastErr = ""
 	hashed, _ := json.Marshal(struct {
-		Items   []protocol.WorkItem
-		Dropped int
-		States  []protocol.WorkStateSeen
-	}{frame.Items, frame.Dropped, frame.States})
+		Items      []protocol.WorkItem
+		Dropped    int
+		LowerBound bool
+		States     []protocol.WorkStateSeen
+	}{frame.Items, frame.Dropped, frame.DroppedLowerBound, frame.States})
 	sum := sha256.Sum256(hashed)
 	if s.sent && sum == s.lastHash {
 		return true

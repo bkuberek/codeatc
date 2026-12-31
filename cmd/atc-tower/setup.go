@@ -127,6 +127,9 @@ func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
 	} else if !protocol.ValidMachineName(o.machine) {
 		return o, setup.Usagef("--machine %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens", o.machine)
 	}
+	if protocol.ReservedMachineName(o.machine) {
+		return o, setup.Usagef("--machine %q: %s", o.machine, protocol.ReservedMachineNameMessage)
+	}
 	if o.dataDir != "" {
 		abs, err := filepath.Abs(o.dataDir)
 		if err != nil {
@@ -207,10 +210,11 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	if err := in.composeEnv(); err != nil {
 		return err
 	}
+	tokenSaved := false
 	// A token this run made is printed even when a later step fails, because its digest is written in step 3 and
 	// a run that finishes the work makes no new one.
 	defer func() {
-		if in.token != "" && err != nil && in.secrets.Exists() {
+		if in.token != "" && err != nil && tokenSaved {
 			in.printToken()
 		}
 	}()
@@ -232,6 +236,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	if err != nil {
 		return err
 	}
+	tokenSaved = true
 	envChanged, err := in.env.Save()
 	if err != nil {
 		return err

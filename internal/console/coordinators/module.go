@@ -40,6 +40,8 @@ type Module struct {
 	// clones gives the repository views the newest Clone here of each checkout (WithClones).
 	clones CloneSource
 	work   WorkSource
+	// placed, when set, is told each machine an automatic placement chooses, before the launch is made (the tests).
+	placed func(store.Machine)
 
 	st    *store.Store
 	log   *slog.Logger
@@ -66,6 +68,8 @@ type Module struct {
 	commandArmedAt int64
 	commandFire    chan struct{}
 	commandReads   atomic.Int64
+	sweeps         atomic.Int64 // finished passes of superviseAll, for the tests
+	commandFires   atomic.Int64 // handled firings of the commands' timer, for the tests
 	// warned is the last failure logged for each project, so a failure that repeats every tick is logged once.
 	warned map[string]string
 	// resumes is whether the console's restart of each coordinator lane resumes its last generation, worked out
@@ -137,6 +141,12 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+PathRoleStart, m.startRole)
 	r.Owner("PUT "+PathRoleSession, m.adoptRole)
 	r.Owner("DELETE "+PathRoleSession, m.releaseRole)
+	r.Owner("GET "+PathStreams, m.listStreams)
+	r.Owner("POST "+PathStreams, m.createStream)
+	r.Owner("GET "+PathStream, m.getStream)
+	r.Owner("PATCH "+PathStream, m.updateStream)
+	r.Owner("DELETE "+PathStream, m.removeStream)
+	r.Owner("POST "+PathStreamSkip, m.skipTrackerProject)
 	r.Owner("GET "+PathProject+"/brief", m.getBrief)
 	r.Owner("POST "+PathProject+"/coordinator", m.restartCoordinator)
 	r.Owner("PUT "+PathProject+"/coordinator", m.adoptCoordinator)

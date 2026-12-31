@@ -61,7 +61,41 @@
       : 'the other provider';
   }
 
-  var X = { settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  // settingsSignature is what the project Settings form shows, read from the project and the machines: a refresh whose
+  // signature is unchanged leaves the form alone. It leaves out what changes without the form's showing it: the
+  // coordinator's live state, and each machine's report (load, memory, last seen) apart from its home.
+  function settingsSignature(project, machines) {
+    var p = {};
+    Object.keys(project || {}).sort().forEach(function (k) { if (k !== 'coordinator_state') p[k] = project[k]; });
+    var rows = (machines || []).map(function (m) {
+      return [m.id, m.name, m.status, m.allow_workers, machineHome(m)];
+    });
+    return JSON.stringify([p, rows]);
+  }
+
+  // projectResolver answers a function that reads a project until it resolves: found(project, reply) on the read's
+  // answer, failed(error) on a 404 (final: it reads no more) or on any other failure (each call reads again). One read
+  // at a time.
+  function projectResolver(read, on) {
+    var done = false, busy = false;
+    return function () {
+      if (done || busy) return Promise.resolve();
+      busy = true;
+      return read().then(function (r) {
+        busy = false;
+        if (done) return;
+        done = true;
+        on.found(r.project || r, r);
+      }, function (e) {
+        busy = false;
+        if (done) return;
+        if (e && e.status === 404) done = true;
+        on.failed(e);
+      });
+    };
+  }
+
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -661,11 +695,15 @@
           owner_heading: columns.owner_heading.value.trim() },
         stateMap: stateMap(), machine: machine.value, apiConfig: apiGroups[kind.value] ? apiGroups[kind.value].config() : {} };
     }
+    // Only the latest test's answer is shown: an earlier, slower one would report settings the form no longer holds.
+    var testSeq = 0;
     function test() {
+      var mine = ++testSeq;
       var f = form();
       var whole = W.trackerPatch({ tracker_kind: 'none' }, f);
       U.clear(result).appendChild(h('p', { class: 'note', text: 'Reading the tracker on its machine…' }));
       API.workTest(p.id, { tracker_kind: f.kind, tracker_ref: whole.tracker_ref || '', tracker_config: whole.tracker_config || {}, tracker_machine_id: f.machine }).then(function (r) {
+        if (mine !== testSeq) return;
         U.clear(result);
         if (!r.ok) {
           var e = r.error || {};
@@ -681,7 +719,7 @@
               h('button', { class: 'btn small', type: 'button', text: 'Map', onclick: function () { addMapping(st.label.toLowerCase(), st.state === 'unknown' ? 'todo' : st.state); } }));
           })));
         }
-      }, function (e) { U.clear(result).appendChild(UI.errorBox(e)); });
+      }, function (e) { if (mine === testSeq) U.clear(result).appendChild(UI.errorBox(e)); });
     }
     var testBtn = h('button', { class: 'btn small', type: 'button', text: 'Test connection', onclick: test });
     var details = h('div', { class: 'tracker-details' }, beads, files, Object.keys(apiGroups).map(function (k) { return apiGroups[k].node; }), h('label', null, 'Tracker machine', machine), states, h('div', { class: 'btn-row' }, testBtn), result);
@@ -851,6 +889,9 @@
         help: 'Days from when an item was closed (or last changed). Older done items are archived: left out of Columns, List and Radar until you show them. 0: archive every done item. Nothing changes in the tracker or the task files.' },
       { name: 'done_max_items', label: 'Show at most this many done items', type: 'number', min: 0, max: 1000, value: p.done_max_items === undefined ? 20 : p.done_max_items,
         help: 'The newest first, in each lane of Columns and List, and in total on the radar. The rest are archived as well.' },
+      { name: 'streams_from_tracker', label: 'Linear projects without a stream', type: 'select', value: p.streams_from_tracker || 'propose',
+        options: [['propose', 'Propose them: the Work page shows Make a stream'], ['create', 'Make a stream for each automatically']],
+        help: 'What happens to a Linear project among the Work page’s items that no stream claims. The tracker is never changed.' },
       colorField(p),
     ]);
     return fields;
@@ -885,11 +926,12 @@
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
+      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
-    var positioning = true, positionFrame = null;
+    var positioning = true, positionFrame = null, shown = null;
     // pendingSection is the section the owner asked for, by opening a deep link or a section link, until the page is
     // positioned there. A rebuild before that positions it; a later one (a live event, the fallback poll, Save, Discard)
     // keeps the owner's scroll and highlighted section.
@@ -1008,6 +1050,11 @@
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
+        // A refresh that reads what is already on the page (a reconnect, the poll, an event for another field) leaves
+        // the form alone, so a Test connection result, focus and scroll survive; Discard and Save always rebuild.
+        var signature = settingsSignature(p, r[1].machines);
+        if (!force && signature === shown && form && form.isConnected) return;
+        shown = signature;
         positioning = true;
         var keptScroll = root.scrollY;
         sectionScrollVersion += 1;
@@ -1035,6 +1082,8 @@
           if (section[0] === 'notifications' && root.LabNotifications) {
             panel = root.LabNotifications.render(form, p.id, { help: section[2] });
             ready.push(panel.atcReady);
+          } else if (section[0] === 'streams' && root.LabStreams) {
+            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p)));
           } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
@@ -1186,7 +1235,37 @@
     return Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
   }
 
+  // projectView is a project's page. Its address names the project by ID or by slug (the Files tab, a Work item's file
+  // link and Open in Files write the slug), but the sessions, approvals, events, messages and launch queue it reads
+  // are filtered by the project's ID: it reads the project first, and builds the page on its ID.
   function projectView(host, params) {
+    var page = null, gone = false, stopWatch = null;
+    var wait = h('div', null, UI.loading());
+    host.appendChild(wait);
+    function show(e) {
+      U.clear(wait);
+      wait.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Project' })));
+      wait.appendChild(UI.errorBox(e && e.status === 404 ? 'This project is not known to the console.' : e));
+    }
+    // A failed read other than a 404 (a 502 while atc-tower restarts, a network not yet up) is tried again with the
+    // page's other reads: on the feed's events, when it reconnects, and every 30 seconds. A 404 is final.
+    var attempt = projectResolver(function () { return API.project(params.id); }, {
+      found: function (p, r) {
+        if (stopWatch) stopWatch();
+        stopWatch = null;
+        if (gone) return;
+        host.removeChild(wait);
+        page = projectPage(host, { id: p.id, query: params.query, project: r });
+      },
+      failed: function (e) { if (!gone) show(e); },
+    });
+    stopWatch = Live.watch({ types: ['project.'], every: 30000 }, attempt);
+    attempt();
+    return function () { gone = true; if (stopWatch) stopWatch(); if (page) page(); };
+  }
+
+  // projectPage draws the page of the project whose ID is params.id.
+  function projectPage(host, params) {
     var id = params.id;
     var head = h('div', { class: 'page-head' });
     var body = h('div', null, UI.loading());
@@ -1243,14 +1322,20 @@
       }).then(function (res) { if (res) UI.toast('Workers are being stopped.'); return res; });
     }
 
+    // The first read is the one projectView made to resolve the address; later refreshes read the project again.
+    var first = params.project || null;
     function load() {
+      var fresh = first ? Promise.resolve(first) : API.project(id);
+      first = null;
       return Promise.all([
-        API.project(id), S.context(),
+        fresh, S.context(),
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
         API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
       ]).then(function (r) {
+        // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
+        if (gone) return;
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
         var restore = UI.captureState(host);
@@ -1308,14 +1393,16 @@
         ], events.slice(-20).reverse(), { empty: 'No events.' })));
         restore();
       }, function (e) {
+        if (gone) return;
         U.clear(body); U.clear(head);
         head.appendChild(h('h1', { text: 'Project' }));
         body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
       });
     }
+    var gone = false;
     load();
     var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
-    return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
+    return function () { gone = true; stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 
   // workView is a project's Work page (work.md, "The Work view"): its tracker as a list, columns or a radar, at the
@@ -1326,7 +1413,7 @@
     var body = h('div', null, UI.loading());
     host.appendChild(head);
     host.appendChild(body);
-    var work = null, gone = false;
+    var work = null, gone = false, stopWatch = null;
     Promise.all([API.project(id), S.context()]).then(function (r) {
       if (gone) return;
       var p = r[0].project || r[0];
@@ -1340,11 +1427,15 @@
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));
       work.show();
+      // The page reads the project again when it changes elsewhere: its archive limits and its autonomy reach the panel.
+      stopWatch = Live.watch({ types: ['project.'], every: 30000 }, function () {
+        API.project(id).then(function (again) { if (!gone && work) work.update(again.project || again); }, function () { /* the next change reads again */ });
+      });
     }, function (e) {
       U.clear(body);
       body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
     });
-    return function () { gone = true; if (work) work.stop(); };
+    return function () { gone = true; if (stopWatch) stopWatch(); if (work) work.stop(); };
   }
 
   root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView };

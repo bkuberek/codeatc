@@ -20,12 +20,14 @@ import (
 // and the owner's kill switches.
 const coordinateUsage = `usage:
   atc hosts [--json]                                          the machines, their state and subscription headroom
-  atc launch --machine <m> --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
+  atc launch [--machine <m>|auto] --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
              [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
              [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
-                                                              project's home repository, by default); --folder runs it
+                                                              project's home repository, by default) on the machine
+                                                              named, or with --machine auto or none on the allowed
+                                                              machine with the most room; --folder runs it
                                                               in a folder of the project, --folders gives it one,
                                                               --add-dir gives the CLI an extra directory, --codex-config
                                                               an allowlisted Codex setting (project_root_markers=.git,go.mod),
@@ -170,6 +172,12 @@ func hostsText(h protocol.Hosts) string {
 			fmt.Fprintf(&b, "%s takes no worker: %s\n", host.Name, strings.Join(host.Blocked, "; "))
 		}
 	}
+	for _, host := range h.Hosts {
+		if host.OverFairShare {
+			fmt.Fprintf(&b, "%s is over its fair share: %d sessions against a share of %.1f; launch with --machine auto\n",
+				host.Name, host.CapCounted, host.FairShare)
+		}
+	}
 	return b.String()
 }
 
@@ -193,7 +201,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	var req protocol.LabLaunch
 	flags.BoolVar(&req.Queue, "queue", false, "queue if temporarily blocked")
 	flags.StringVar(&req.TTL, "ttl", "", "with --queue: 1m to 24h, default 30m")
-	flags.StringVar(&req.Machine, "machine", "", "the machine; omit for automatic selection when the role lets the coordinator choose (hosts shows capacity, sign-in and windows)")
+	flags.StringVar(&req.Machine, "machine", "", "the machine, or auto (the default) for the allowed machine with the most room; a role keeps its own machine unless named (hosts shows capacity, sign-in and windows)")
 	flags.StringVar(&req.Provider, "provider", "", "claude or codex")
 	flags.StringVar(&req.Project, "project", "", "the project's slug")
 	flags.StringVar(&req.Repository, "repository", "", "the repository's slug; the project's home repository when absent")

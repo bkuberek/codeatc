@@ -13,6 +13,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // testModule stands for the features that come after the core: it adds routes of both kinds, contributes to
@@ -226,17 +227,15 @@ func TestARequestItsCallerAbandonsIsNoConsoleFailure(t *testing.T) {
 	}
 
 	line := ""
-	deadline := time.Now().Add(10 * time.Second)
-	for line == "" {
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
 		for l := range strings.SplitSeq(h.log.String(), "\n") {
 			if strings.Contains(l, "msg=request ") && strings.Contains(l, `route="GET /v1/x/wait"`) {
 				line = l
 			}
 		}
-		if line == "" && time.Now().After(deadline) {
-			t.Fatalf("the console never logged the request:\n%s", h.log.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+		return line != ""
+	}) {
+		t.Fatalf("the console never logged the request:\n%s", h.log.String())
 	}
 	if !strings.Contains(line, "level=DEBUG") || !strings.Contains(line, "status=0") {
 		t.Errorf("the abandoned request was logged as %s", line)

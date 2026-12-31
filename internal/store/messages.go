@@ -528,15 +528,33 @@ func (q *Queries) ListOpenMessages(ctx context.Context, laneID string) ([]Messag
 // "Kill switches": a coordinator, worker or role session of a paused project, and a coordinator or a standing role's
 // session while hands-off is on, roles.md, "Autonomy and kill switches"), and
 // while its project has already had ProjectMessageLimit messages in the last ProjectMessageWindow (messaging.md,
-// "Guards"): the messages past the limit wait, oldest first, until the window has room.
+// "Guards"): the messages past the limit wait, oldest first, until the window has room. The console's own notices
+// (from_kind system) are held by neither: they bypass message holds (messaging.md, "What the recipient sees"), so a
+// notice reaches a session of a saturated project, though it still counts toward the project's limit.
 func (q *Queries) DesiredMessages(ctx context.Context, machineID string) ([]Message, error) {
 	handsOff, err := q.HandsOff(ctx)
 	if err != nil {
 		return nil, err
 	}
 	now := q.nowMs()
+	// The project hold is decided once per project, not once per message: a message waits when the project has a
+	// ProjectMessageLimit+1-th message in the window and the message does not rank before it. That is the same as
+	// counting, for each message, the project's messages of the window up to it and holding it past the limit, but
+	// its cost does not grow with the square of the messages a looping project keeps storing (X121).
 	return queryAll[Message](ctx, q.db, `
+WITH cut AS MATERIALIZED (
+  SELECT p.project_id,
+    (SELECT m2.created_at FROM messages m2 JOIN sessions s2 ON s2.lane_id = m2.to_lane_id
+     WHERE s2.project_id = p.project_id AND m2.created_at >= $4
+     ORDER BY m2.created_at, m2.id LIMIT 1 OFFSET $5) AS cut_at,
+    (SELECT m2.id FROM messages m2 JOIN sessions s2 ON s2.lane_id = m2.to_lane_id
+     WHERE s2.project_id = p.project_id AND m2.created_at >= $4
+     ORDER BY m2.created_at, m2.id LIMIT 1 OFFSET $5) AS cut_id
+  FROM (SELECT DISTINCT project_id FROM sessions
+        WHERE machine_id = $1 AND state <> 'ended' AND project_id IS NOT NULL) p
+)
 SELECT `+prefixed("m", messageCols)+` FROM messages m JOIN sessions s ON s.lane_id = m.to_lane_id
+  LEFT JOIN cut c ON c.project_id = s.project_id
 WHERE s.machine_id = $1 AND s.state <> 'ended'
   AND (m.state = 'at_worker' OR (m.state = 'queued'
     AND NOT EXISTS (SELECT 1 FROM sessions f LEFT JOIN projects fp ON fp.id = f.project_id
@@ -544,9 +562,7 @@ WHERE s.machine_id = $1 AND s.state <> 'ended'
                       AND (coalesce(fp.paused, false) OR ($3::boolean AND (f.role = 'coordinator'
                         OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = f.project_id AND r.slug = f.role
                                      AND r.lifecycle = 'standing')))))
-    AND (s.project_id IS NULL OR (SELECT count(*) FROM messages m2 JOIN sessions s2 ON s2.lane_id = m2.to_lane_id
-                                  WHERE s2.project_id = s.project_id AND m2.created_at >= $4
-                                    AND (m2.created_at, m2.id) <= (m.created_at, m.id)) <= $5)))
+    AND (m.from_kind = 'system' OR c.cut_at IS NULL OR (m.created_at, m.id) < (c.cut_at, c.cut_id))))
 ORDER BY m.created_at, m.id LIMIT $2`,
 		machineID, DesiredMessageLimit, handsOff, now-ProjectMessageWindow.Milliseconds(), ProjectMessageLimit)
 }

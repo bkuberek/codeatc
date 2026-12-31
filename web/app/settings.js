@@ -22,12 +22,16 @@
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Settings' })));
     host.appendChild(body);
     var editing = false;
+    // drafts say, for each form on the page, whether it holds an edit that is not saved: a refresh leaves such a page
+    // alone, so a value typed and refused (and the refusal's message) is not wiped by the next poll.
+    var drafts = [];
 
     function load() {
-      if (editing || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
+      if (editing || drafts.some(function (unsaved) { return unsaved(); }) || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
         var restore = UI.captureState(body);
         U.clear(body);
+        drafts = [];
         var live = (r[1].machines || []).filter(function (m) { return !m.revoked_at; });
         body.appendChild(consolePanel(r[0], live));
         body.appendChild(machinesPanel(r[0], live));
@@ -76,6 +80,7 @@
       showFloorNote();
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
       var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
+      var autoPlacement = h('input', { type: 'checkbox', checked: s.auto_placement !== false, 'aria-label': 'Place launches without a machine automatically', 'data-focus-key': 'auto-placement' });
       var current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
       var coordinator = h('select', { 'data-focus-key': 'coordinator' },
         [h('option', { value: '', text: 'None', selected: current === '' })].concat(machines.map(function (m) {
@@ -85,7 +90,7 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
+      [zone, cap, floor, runs, autoPlacement, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
@@ -105,6 +110,7 @@
         if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
         if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
+        if (autoPlacement.checked !== (s.auto_placement !== false)) patch.auto_placement = autoPlacement.checked;
         return patch;
       }
 
@@ -130,6 +136,7 @@
         });
       }
 
+      drafts.push(function () { return Object.keys(changes()).length > 0; });
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
@@ -137,6 +144,7 @@
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
+        row('auto_placement', 'Place launches without a machine automatically', autoPlacement, h('p', { class: 'note', text: 'A worker launch that names no machine, or auto, goes to the allowed machine with the fewest workers against its cap, then the most free memory. Off: such a launch is refused. A launch that names a machine always goes there.' })),
         row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
         row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
@@ -159,11 +167,15 @@
           var input = h('input', { type: 'number', min: '0', max: '100', step: '1', class: 'narrow', placeholder: String(defaultCap),
             'aria-label': 'Worker cap of ' + m.name, 'data-focus-key': 'cap-' + m.id });
           input.value = m.worker_cap === null || m.worker_cap === undefined ? '' : m.worker_cap;
+          var saved = input.value;
+          drafts.push(function () { return input.value !== saved; });
           input.addEventListener('focus', function () { editing = true; });
           input.addEventListener('blur', function () { editing = false; });
           var saveButton = h('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+            // A number field holding text it cannot parse reads as empty, which would clear the cap: refuse it instead.
+            if (input.validity && input.validity.badInput) { UI.toast('The cap is a whole number from 0 to 100, or empty for the default.', 'error'); return; }
             var value = input.value === '' ? null : Number(input.value);
-            UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(function () { editing = false; load(); });
+            UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(function (done) { editing = false; if (done !== null) saved = input.value; load(); });
           } });
           return h('span', { class: 'btn-row' }, input, h('span', { class: 'note', text: 'effective ' + m.effective_worker_cap }), saveButton);
         } },

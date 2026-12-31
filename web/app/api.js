@@ -58,6 +58,7 @@
   function repositoryPath(project, repo) { return '/v1/projects/' + enc(project) + '/repositories/' + enc(repo); }
   function folderPath(project, folder) { return '/v1/projects/' + enc(project) + '/folders/' + enc(folder); }
   function rolePath(project, role) { return '/v1/projects/' + enc(project) + '/roles/' + enc(role); }
+  function streamPath(project, stream) { return '/v1/projects/' + enc(project) + '/streams/' + enc(stream); }
 
   var consoleInfo = null;
 
@@ -274,6 +275,12 @@
     startRole: function (id, role, body) { return post(rolePath(id, role) + '/start', body || {}); }, // {"lane_id", "handle", ...}
     adoptRole: function (id, role, lane, brief) { return request('PUT', rolePath(id, role) + '/session', { lane_id: lane, brief: brief || '' }); },
     releaseRole: function (id, role) { return request('DELETE', rolePath(id, role) + '/session'); },
+    // A project's workstreams (work.md, "Owner routes"); stream is a stream's ID or slug.
+    streams: function (id) { return get('/v1/projects/' + enc(id) + '/streams'); },             // {"streams": [...]}
+    addStream: function (id, s) { return post('/v1/projects/' + enc(id) + '/streams', s); },       // {"stream": ...}
+    updateStream: function (id, stream, patch) { return request('PATCH', streamPath(id, stream), patch); },
+    removeStream: function (id, stream) { return request('DELETE', streamPath(id, stream)); },  // {"id"}
+    skipTrackerProject: function (id, trackerProject) { return post('/v1/projects/' + enc(id) + '/stream-skip', { id: trackerProject }); }, // {"stream_skip"}
     pauseProject: function (id) { return post('/v1/projects/' + enc(id) + '/pause'); },
     resumeProject: function (id) { return post('/v1/projects/' + enc(id) + '/resume'); },
     stopProjectWorkers: function (id) { return post('/v1/projects/' + enc(id) + '/stop-workers'); },
