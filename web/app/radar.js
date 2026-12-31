@@ -201,7 +201,24 @@
     return links;
   }
 
-  function machineRunway(machine, floor) {
+  // fairShares is each machine's fair share of the workers (coordinators.md, "Automatic placement"), by ID: the pool is
+  // the reachable machines allowed workers; a machine's share is the pool's live_workers times its cap over the pool's
+  // caps (0 outside the pool), and it is over when it runs at least one more than its share.
+  function fairShares(machines) {
+    var pool = (machines || []).filter(function (m) { return m.reachable && m.allow_workers; });
+    var workers = 0, caps = 0, out = {};
+    pool.forEach(function (m) { workers += m.live_workers || 0; caps += Math.max(0, m.effective_worker_cap || 0); });
+    (machines || []).forEach(function (m) {
+      var inPool = pool.indexOf(m) >= 0 && caps > 0;
+      var fair = inPool ? workers * Math.max(0, m.effective_worker_cap || 0) / caps : 0;
+      out[m.id] = { fair: fair, over: inPool && (m.live_workers || 0) - fair >= 1 };
+    });
+    return out;
+  }
+
+  // machineRunway is a machine's runway: its workers against its cap, blocked with the reasons it takes no worker, and
+  // over when share (fairShares) says it runs more than its fair share.
+  function machineRunway(machine, floor, share) {
     var workers = machine.live_workers || 0, cap = Math.max(0, machine.effective_worker_cap || 0);
     var report = machine.report || {}, load = report.machine || {}, reasons = [];
     if (!machine.reachable) reasons.push('unreachable');
@@ -214,8 +231,9 @@
       var text = reason.replace(/_/g, ' ');
       if (reasons.indexOf(text) < 0) reasons.push(text);
     });
-    return { workers: workers, cap: cap, fill: cap ? Math.min(1, workers / cap) : 1, blocked: reasons.length > 0,
-      description: machine.name + ': ' + workers + '/' + cap + ' workers' + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
+    var over = !!(share && share.over);
+    return { workers: workers, cap: cap, fill: cap ? Math.min(1, workers / cap) : 1, blocked: reasons.length > 0, over: over,
+      description: machine.name + ': ' + workers + '/' + cap + ' workers' + (over ? ', over its fair share of ' + share.fair.toFixed(1) : '') + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
   }
 
   // sectorNames are the forms a sector's name takes on the rim, longest first; the scope draws the first that fits its
@@ -224,8 +242,8 @@
   function sectorNames(name, count, runway) {
     var sessions = count ? count + (count === 1 ? ' session' : ' sessions') : '';
     var forms = [
-      [name, sessions, runway ? runway.workers + ' of ' + runway.cap + ' workers' : ''],
-      [name, sessions, runway ? runway.workers + '/' + runway.cap + ' workers' : ''],
+      [name, sessions, runway ? runway.workers + ' of ' + runway.cap + ' workers' : '', runway && runway.over ? 'over fair share' : ''],
+      [name, sessions, runway ? runway.workers + '/' + runway.cap + ' workers' : '', runway && runway.over ? 'over fair share' : ''],
       [name, count ? String(count) : '', runway ? runway.workers + '/' + runway.cap : ''],
     ].map(function (parts) { return parts.filter(Boolean).join(' · '); });
     return forms.filter(function (form, i) { return forms.indexOf(form) === i; });
@@ -1533,7 +1551,7 @@
         var start = sector.start + pad, end = sector.start + sector.width - pad, r = R + RUNWAY_GAP;
         g.globalAlpha = 1; g.strokeStyle = scopeInk(SCOPE_LINES.track);
         g.beginPath(); g.arc(C, C, r, start, end); g.stroke();
-        g.strokeStyle = runway.blocked ? col.bad : col.ok; g.globalAlpha = 0.85;
+        g.strokeStyle = runway.blocked ? col.bad : runway.over ? col.warn : col.ok; g.globalAlpha = 0.85;
         g.beginPath(); g.arc(C, C, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
       });
       g.globalAlpha = 1; g.lineCap = 'butt'; g.lineWidth = 1;
@@ -2929,7 +2947,7 @@
   var Radar = {
     itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
-    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
