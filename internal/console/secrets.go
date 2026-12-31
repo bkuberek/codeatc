@@ -66,19 +66,29 @@ func ReadSecretsFile(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// LoadStartupConfig reads secrets directly, keeping them out of the process environment.
-// Environment secrets remain supported for one release, with a warning even when overridden.
-func LoadStartupConfig(getenv func(string) string) (Config, error) {
-	path := strings.TrimSpace(getenv(EnvSecretsFile))
-	explicit := path != ""
+// SecretsFilePath names the secrets file: ATC_TOWER_SECRETS_FILE, which explicit reports, or the default below HOME.
+// It is empty when neither is set, and an error when the variable is not an absolute path.
+func SecretsFilePath(getenv func(string) string) (path string, explicit bool, err error) {
+	path = strings.TrimSpace(getenv(EnvSecretsFile))
+	explicit = path != ""
 	if !explicit && getenv("HOME") != "" {
 		path = DefaultSecretsFile(getenv("HOME"))
 	}
+	if path != "" && !filepath.IsAbs(path) {
+		return "", explicit, fmt.Errorf("%w: %s must be an absolute path", ErrConfig, EnvSecretsFile)
+	}
+	return path, explicit, nil
+}
+
+// LoadStartupConfig reads secrets directly, keeping them out of the process environment.
+// Environment secrets remain supported for one release, with a warning even when overridden.
+func LoadStartupConfig(getenv func(string) string) (Config, error) {
+	path, explicit, err := SecretsFilePath(getenv)
+	if err != nil {
+		return Config{}, err
+	}
 	values := map[string]string{}
 	if path != "" {
-		if !filepath.IsAbs(path) {
-			return Config{}, fmt.Errorf("%w: %s must be an absolute path", ErrConfig, EnvSecretsFile)
-		}
 		read, err := ReadSecretsFile(path)
 		if err != nil && (explicit || !errors.Is(err, os.ErrNotExist)) {
 			if errors.Is(err, ErrConfig) {

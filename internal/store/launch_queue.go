@@ -37,7 +37,7 @@ const queueCols = `id, launch_id, project_id, machine_id, request, requested_by_
 // QueueLaunch enforces both bounds in the events-serialized write transaction.
 func (q *Queries) QueueLaunch(ctx context.Context, in QueuedLaunch) (QueuedLaunch, error) {
 	var out QueuedLaunch
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		existing, err := q.GetQueuedLaunchByLaunchID(ctx, in.LaunchID)
 		if err == nil {
 			out = existing
@@ -118,7 +118,7 @@ func (q *Queries) CheckQueuedLaunch(ctx context.Context, id string, reasons []pr
 // FinishQueuedLaunch makes a terminal transition once. Call on the same transaction as its launch and notice.
 func (q *Queries) FinishQueuedLaunch(ctx context.Context, id, state, lane string, reasons []protocol.LaunchBlock, by Actor) (bool, error) {
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if state == "started" && lane == "" {
 			return invalid("a started queued launch needs its lane")
 		}

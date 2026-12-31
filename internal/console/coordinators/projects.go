@@ -71,6 +71,10 @@ type ProjectView struct {
 	// DoneKeepDays and DoneMaxItems are the Work page's archive of done items (work.md, "The Work page").
 	DoneKeepDays int `json:"done_keep_days"`
 	DoneMaxItems int `json:"done_max_items"`
+	// Economy is the economy settings in effect, each key at its value or its default, and EconomyDefaults the
+	// defaults beside them (data-model.md, "Projects"; messaging.md, "Digest").
+	Economy         store.Economy `json:"economy"`
+	EconomyDefaults store.Economy `json:"economy_defaults"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -243,6 +247,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		ClaudePermissionMode: p.ClaudePermissionMode, CodexPermissionMode: p.CodexPermissionMode, Color: p.Color,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt, CoordinatorRestartResume: p.CoordinatorRestartResume,
 		TrustOwnWorktrees: p.TrustOwnWorktrees, DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
+		Economy: p.EconomySettings(), EconomyDefaults: store.ParseEconomy(nil),
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -434,6 +439,8 @@ type projectInput struct {
 	// DoneKeepDays is "Keep done items on the board for N days", and DoneMaxItems "Show at most M done items".
 	DoneKeepDays *int `json:"done_keep_days"`
 	DoneMaxItems *int `json:"done_max_items"`
+	// Economy is a merge patch of the economy settings: a key replaces its value, and null returns it to its default.
+	Economy *json.RawMessage `json:"economy"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -687,7 +694,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		return protocol.NewError(protocol.CodeInvalid, "a project with the slug %s exists", p.Slug)
 	}
 	var created store.Project
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var e error
 		created, e = tx.CreateProject(ctx, p, owner.Login)
 		if e != nil {
@@ -784,6 +791,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
 		TrustOwnWorktrees: in.TrustOwnWorktrees, DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
+		Economy: in.Economy,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err
@@ -806,7 +814,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		}
 		u.AllowedMachineIDs = &ids
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		if p, err = tx.UpdateProject(ctx, p.ID, u, owner.Login); err != nil {
 			return err
 		}

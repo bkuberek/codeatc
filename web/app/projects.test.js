@@ -67,3 +67,13 @@ test('clearing the goal sends an empty string while clearing the custom opening 
     { name: 'coordinator_prompt', type: 'custom', value: 'Coordinate the project.' },
   ], { coordinator_brief: '  ', coordinator_prompt: '' }), { coordinator_brief: '', coordinator_prompt: null });
 });
+
+test('the Economy group patches only the economy settings that changed', () => {
+  const all = ['peer_notice', 'launch_started', 'approval_granted', 'cancellation', 'confirmation', 'console_notice'];
+  const current = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all };
+  assert.equal(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: all.slice().reverse() }), null);
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '30', digest_max_items: '10', digest_classes: all }), { digest_hold_minutes: 30 });
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '5', digest_classes: ['console_notice', 'peer_notice'] }),
+    { digest_max_items: 5, digest_classes: ['peer_notice', 'console_notice'] });
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
+});

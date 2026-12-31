@@ -197,7 +197,7 @@ func (m *Module) notify(ctx context.Context, n ownerNotice) {
 	if n.text == "" || !m.noticeDue(n.key) {
 		return
 	}
-	err := m.st.InTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+	err := m.st.InTx(context.WithoutCancel(ctx), func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err

@@ -118,6 +118,7 @@ CREATE TABLE projects (
   trust_own_worktrees      BOOLEAN NOT NULL DEFAULT true, -- migration 0049; atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts
   done_keep_days           INTEGER NOT NULL DEFAULT 7 CHECK (done_keep_days BETWEEN 0 AND 3650), -- migration 0051; the Work page archives done items older than this
   done_max_items           INTEGER NOT NULL DEFAULT 20 CHECK (done_max_items BETWEEN 0 AND 1000), -- migration 0051; and those past the newest this many
+  economy                  JSONB   NOT NULL DEFAULT '{}', -- migration 0056; the economy settings, an absent key its default (TEXT on SQLite)
   max_workers              INT     NOT NULL DEFAULT 3 CHECK (max_workers BETWEEN 0 AND 20),
   launches_per_hour        INTEGER NOT NULL DEFAULT 12 CHECK (launches_per_hour >= 0), -- 0: no limit
   allowed_machine_ids      TEXT[]  NOT NULL DEFAULT '{}',
@@ -381,6 +382,8 @@ CREATE TABLE messages (
   request_id    TEXT,                                -- migration 0015; the owner request it carries, answers or settles; no foreign key
   notice_kind TEXT NOT NULL DEFAULT '', -- migration 0042; acknowledgement or input_waiting for console notices, empty otherwise
   about_lane_id TEXT   REFERENCES sessions (lane_id) ON DELETE SET NULL, -- migration 0042; the session a notice of the console to the owner is about
+  digest_class  TEXT,                               -- migration 0056; the Digest class of a message held for a coordinator; NULL for every other
+  digest_id     TEXT,                               -- migration 0056; the message whose delivery carried a held one; NULL while held; no foreign key
   UNIQUE (from_kind, from_id, sender_seq, to_lane_id)
 );
 CREATE INDEX messages_loop_guard   ON messages (from_id, to_lane_id, created_at);
@@ -391,6 +394,8 @@ CREATE INDEX messages_unread       ON messages (created_at) WHERE to_lane_id IS 
 CREATE INDEX messages_from_session ON messages (from_id, created_at) WHERE from_kind = 'session';
 CREATE INDEX messages_to_lane      ON messages (to_lane_id, created_at);
 CREATE INDEX messages_about        ON messages (about_lane_id) WHERE about_lane_id IS NOT NULL;
+CREATE INDEX messages_digest_held  ON messages (to_lane_id, created_at) WHERE digest_class IS NOT NULL AND digest_id IS NULL;
+CREATE INDEX messages_digest_carrier ON messages (digest_id) WHERE digest_id IS NOT NULL;
 ```
 
 State moves follow RopeShift's `moves` table, with one addition: `queued` to `at_worker` or `expired`; `at_worker` to `handed_off`, `admitted`, `replied`, `refused` or `expired`; `handed_off` to `admitted`, `replied`, `refused` or `expired`; `admitted` to `replied`; `expired` to `admitted` or `replied`. `at_worker` to `refused` is the addition: `atcd` takes a message before it tries a route, so a session that no route reaches must be able to end it ([messaging.md](./messaging.md#lifecycle)). The kinds are reduced from RopeShift's six to the proposal's three. `stale_at` defaults to 10 minutes and `expires_at` to 24 hours after `created_at`, as the messaging spec sets. The guards (20 messages per sender per target in 10 minutes, and the project and broadcast limits) are the messaging spec's; `messages_loop_guard` serves them.
@@ -521,9 +526,11 @@ CREATE TABLE provider_windows (
   PRIMARY KEY (provider, window_name, observed_at, machine_id)
 );
 CREATE INDEX provider_windows_latest ON provider_windows (provider, window_name, observed_at DESC);
+CREATE INDEX provider_windows_unattributed ON provider_windows (machine_id, provider, window_name, observed_at)
+  WHERE subscription_id IS NULL;                     -- migration 0052
 ```
 
-Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id, subscription_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id, subscription_id)`; the console shows it as stale when `observed_at` is older than 15 minutes.
+Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id, subscription_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id, subscription_id)`; the console shows it as stale when `observed_at` is older than 15 minutes. The current windows of each machine ([metrics.md](./metrics.md#subscription-detection-and-assignment)) never rank the history, which keeps 400 days: the console lists the groups of readings that apply, each account a machine is on and each machine on no account of a provider, then for each group seeks its window names one at a time and the newest reading of each, through `provider_windows_subscription` for an account and `provider_windows_unattributed` for a machine. Of readings of a group observed at the same instant, the one of the lowest machine ID counts.
 
 Per-minute rollups feed the console's charts. `atcd` aggregates the CLIs' telemetry into one `usage.minute` event per session, model and minute ([metrics spec](./metrics.md#rollups)), and the console adds each event to its row without storing the event in `events`.
 
@@ -904,7 +911,7 @@ Any other scheme, and a `sqlite:` URL with a relative path, is a configuration e
 
 - **Placeholders.** Postgres takes `$N` as written. SQLite gets `?N`, which binds the same argument by number.
 - **Row locks.** A `SELECT ... FOR UPDATE` takes its suffix from the dialect: `FOR UPDATE` on Postgres, nothing on SQLite.
-- **Write transactions.** On Postgres each write transaction takes `lab_console.events` first ([Event ordering](#event-ordering)), and the transaction-scoped locks of the features that need one: the time zone ([Settings](#settings)), a handle ([terminal.md](./terminal.md#session-handles)) and a machine's folder writers ([folders.md](./folders.md#data)). On SQLite the store holds one context-cancelable writer admission slot for the whole of each write transaction and begins it `IMMEDIATE`, so write transactions run one at a time and the locks have nothing left to do; the dialect skips them. Standalone store mutations on SQLite enter the same context-cancelable writer admission as transactions, including provider windows, session usage, backfills, subscription updates, schedules, notification maintenance and revision allocation. Transaction scopes reuse their existing admission. A transaction callback must write only through its transaction handle: a write through the outer `Store` waits for the callback's own admission and self-deadlocks. RawExec also enters admission, including the demo's machine-history updates. Migrations hold admission while applying their files; database copy holds it on its destination and uses a read-only source transaction. Reads never wait for admission: SQLite runs in WAL mode, where readers see the last commit while a writer works.
+- **Write transactions.** On Postgres each write transaction takes `lab_console.events` first ([Event ordering](#event-ordering)), and the transaction-scoped locks of the features that need one: the time zone ([Settings](#settings)), a handle ([terminal.md](./terminal.md#session-handles)) and a machine's folder writers ([folders.md](./folders.md#data)). On SQLite the store holds one context-cancelable writer admission slot for the whole of each write transaction and begins it `IMMEDIATE`, so write transactions run one at a time and the locks have nothing left to do; the dialect skips them. Standalone store mutations on SQLite enter the same context-cancelable writer admission as transactions, including provider windows, session usage, backfills, subscription updates, schedules, notification maintenance and revision allocation. Transaction scopes reuse their existing admission. A transaction callback receives a context marked with its transaction's admission and must write only through its transaction handle, with that context. While the transaction is open, a write through the outer `Store` with the marked context would wait for what the callback holds (the admission on SQLite, the events lock on Postgres) or, on Postgres, commit outside the transaction, so the store refuses it at once with `ErrOuterWrite` on both backends; the mark ends with the transaction and names one store. A goroutine the callback starts with that context gets `ErrOuterWrite` too while the transaction is open. RawExec also enters admission, including the demo's machine-history updates. Migrations hold admission while applying their files; database copy holds it on its destination and uses a read-only source transaction. Reads never wait for admission: SQLite runs in WAL mode, where readers see the last commit while a writer works.
 - **Types.** Each Postgres type has one SQLite form, which the SQLite migrations use and the store reads and writes:
 
   | Postgres | SQLite | Read and written as |
@@ -937,7 +944,7 @@ The console opens the file with `journal_mode=WAL`, `busy_timeout` 5 s, `foreign
 
 ### Moving between backends
 
-`atc-tower db copy --from URL --to URL` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file.
+`atc-tower db copy --from SOURCE --to DEST` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file, and comes from the console's secrets file, an environment variable or standard input, so that no password is on the command line: a URL with one there is refused.
 
 1. It migrates the destination, and refuses unless the source holds exactly the migrations this binary has: an older source is migrated first by starting the console on it.
 2. It refuses a destination with any row in a table other than `schema_migrations`.
@@ -1149,7 +1156,11 @@ Migration `0050_dialog_notice.sql` adds `sessions.dialog_noticed_generation` (in
 
 Migration `0051_done_archive.sql` adds `projects.done_keep_days` (integer, default 7, range 0–3650) and `projects.done_max_items` (integer, default 20, range 0–1000), on SQLite and Postgres, rewriting no row ([work.md](./work.md#the-work-page), Archived done items).
 
+Migration `0052_provider_windows_unattributed.sql` adds the partial index `provider_windows_unattributed` on `provider_windows (machine_id, provider, window_name, observed_at) WHERE subscription_id IS NULL`, on SQLite and Postgres, rewriting no row. The current windows of a machine on no account seek its unattributed readings through it instead of ranking every reading.
+
 Migration `0054_session_tier.sql` adds `sessions.tier` (text, not null, empty by default), on SQLite and Postgres, rewriting no row: a constant default changes the catalog only. It is the tier a launch ran at, which slice E1 of [proposal 0011](../proposals/0011-economy.md) lets a launch name; until then every row is empty. The spend-per-task ledger ([metrics.md](./metrics.md#spend-per-task)) reads it, with `issue_ref`, the launch's `for_lane`, `work_state` and `session_usage`, and groups an item's attempts by it. Nothing writes it yet, so it adds no index.
+
+Migration `0056_quiet_coordinator.sql` (proposal 0011, slice E2) adds `projects.economy` (JSONB on Postgres, text on SQLite, non-null, default `{}`), the project's economy settings as one object: an absent key takes its default, so `{}` is the behaviour before the migration, and later slices add keys, not columns. The console accepts only the keys it knows, each checked ([messaging.md](./messaging.md#digest) lists E2's: `digest_hold_minutes`, `digest_max_items`, `digest_classes`), and the owner's patch merges into the stored object one key at a time, a `null` removing a key. It adds `messages.digest_class` and `messages.digest_id` (nullable text) and the partial indexes `messages_digest_held` and `messages_digest_carrier`: a message the console holds for a coordinator's digest is `queued` with a class and no `digest_id`, and the message whose delivery carries it, a waking message or the console's digest, is its `digest_id`. It rewrites no row, and adds no table, so the copy order of the SQLite-to-Postgres copy is unchanged.
 
 Migration `0038_idle_stop_retention.sql` adds `sessions.stop_keep_worktree` (boolean, default false). Automatic idle-stop requests set it; cancellation or relaunch clears it. The daemon persists `keep_worktree` on its ledger entry before stopping and exempts that entry from automatic cleanup, including after restarts. Explicit removals remain available. `session.worktree_kept` accepts reason `retained` for this policy.
 

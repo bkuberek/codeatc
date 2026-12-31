@@ -26,7 +26,7 @@ type idleWorkerWatch struct {
 // messages, tracking, and stop requests serialized with other console writes.
 func (q *Queries) SuperviseIdleWorkers(ctx context.Context) (bool, error) {
 	changed := false
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		handsOff, err := q.HandsOff(ctx)
 		if err != nil {
 			return err
@@ -193,7 +193,7 @@ func nullableIdleState(at int64) *int64 {
 
 // InvalidateIdleWorker cancels prior idle evidence before new work can race a stop.
 func (q *Queries) InvalidateIdleWorker(ctx context.Context, lane string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id = $1", lane); err != nil {
 			return err
 		}

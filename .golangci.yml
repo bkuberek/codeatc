@@ -17,7 +17,15 @@ linters:
     - errorlint
     - unconvert
     - nolintlint
+    - forbidigo
   settings:
+    # A test waits on a condition, never on a sleep (docs/proposals/0008-testing-and-ci.md, "Test layers"): time.Sleep
+    # is refused in test files. internal/testwait is the poll helper that may sleep between two checks.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: "a test waits on a condition: testwait.Until, a channel, a fake clock or testing/synctest, never a sleep"
     govet:
       enable-all: true
       disable:
@@ -53,6 +61,86 @@ linters:
     presets:
       - comments
       - std-error-handling
+    rules:
+      # The sleep rule is for tests only.
+      - path-except: _test\.go$
+        linters: [forbidigo]
+      # In a testing/synctest bubble, time.Sleep is the fake clock's advance, not a wait.
+      - path: ^internal/console/terminal/terminals_expiry_test\.go$
+        linters: [forbidigo]
+      # The test files that still sleep, waiting to be moved to a condition, a fake clock or testwait.Until
+      # (odd/tasks/CI7-nosleeps.md, "Not done"). Remove a file's line when its last sleep goes; add none.
+      - { path: ^cmd/atc-tower/main_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/checkouts/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/coordinators/adopt_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/coordinators/command_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/coordinators/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/coordinators/review_idle_tick_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/coordinators/roles_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/files/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/logins/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/messaging/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/schedules/gates_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/serve_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/terminal/files_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/terminal/flows_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/terminal/harness_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/terminal/override_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/terminal/relay_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/websocket_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/console/work/module_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/clone/clone_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/delivery_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/desired_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/discover/discover_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/epoch_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/local_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/login/login_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/loop_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/resources_darwin_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/resources_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/consoles_internal_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/files_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/handle_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/harness_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/launch_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/relay_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/stop_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/upkeep_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/terminal/worktree_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/usage/backfill_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/usage/collector_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/usage/forward_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/usage/subscription_email_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/daemon/work/serve_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/demo/demo_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/discovery/codex_working_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/discovery/lane_end_real_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/discovery/proc/probe_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/discovery/proc/zombie_linux_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/discovery/tmux_real_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/fakeagent/fakeagent_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/artifact_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/health_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/links_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/owner_blockers_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/terminal_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/trust_own_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/browser/work_sheet_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/labd_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/machine_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/main_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/integration/messaging_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/mcpserver/mcpserver_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/protocol/link/watch_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/setup/e2e_linux_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/setup/manager_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/store/pause_contention_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/tmux/command_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/tmux/console_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/tmux/helpers_test\.go$, linters: [forbidigo] }
+      - { path: ^internal/tmuxtest/server_test\.go$, linters: [forbidigo] }
 
 formatters:
   enable:
