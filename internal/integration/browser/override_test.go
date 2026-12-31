@@ -130,7 +130,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	}
 	send := func(kind, from, body string) {
 		t.Helper()
-		if err := w.st.InTx(ctx, func(tx *store.Tx) error {
+		if err := w.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 			seq, err := tx.NextSenderSeq(ctx, kind, from)
 			if err != nil {
 				return err

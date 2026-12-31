@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,8 +53,8 @@ func TestLaunchQueueBoundsOrderingAndTransitions(t *testing.T) {
 	}
 	// A failed containing transaction rolls the transition and event back together.
 	rollback := errors.New("rollback")
-	err = f.InTx(f.ctx, func(tx *store.Tx) error {
-		changed, err := tx.FinishQueuedLaunch(f.ctx, "entry-00", "expired", "", []protocol.LaunchBlock{{Code: "worker_cap", Message: "alpha has no room"}}, store.SystemActor)
+	err = f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		changed, err := tx.FinishQueuedLaunch(ctx, "entry-00", "expired", "", []protocol.LaunchBlock{{Code: "worker_cap", Message: "alpha has no room"}}, store.SystemActor)
 		if err != nil || !changed {
 			t.Fatalf("finish=%v %v", changed, err)
 		}
