@@ -10,7 +10,7 @@ A trace of the browser's events, taken under the stress gate on a busy machine, 
 
 This task:
 
-- Adds `web/app/boot.js`, the first script of the UI page and the terminal page, loaded ahead of their stylesheets. Until the page's `load` event, the first script or stylesheet of the console that fails to load reloads the page, at most twice in 30 seconds, counted in `sessionStorage`. After that the page shows "CodeATC could not load its files" with a Try again button, in the offline page's layout. A page that loads whole forgets the count.
+- Adds `web/app/boot.js`, the first script of the UI page and the terminal page, loaded ahead of their stylesheets. Until the page's `load` event, the first script or stylesheet of the console that fails to load reloads the page, at most twice in a row, counted in `sessionStorage`. After that the page shows "CodeATC could not load its files" with a Try again button, in the offline page's layout. A page that loads whole forgets the count.
 - Adds a lasting diagnostic to the browser tests. `poll` keeps a trace of each tab's events (`pagetrace_test.go`): navigations, lifecycle, failed and pending requests, console errors, exceptions, dialogs and crashes. A wait that times out prints the trace and the browser's navigation history after the page's own state. Neither needs an answer from the page's renderer. `openTerminalPage` starts the trace before its first navigation; elsewhere `poll` starts it on the first wait.
 
 The usage page (`/usage`) belongs to the usage module, which a console can serve without the UI module and so without `/ui/app/boot.js`. It is left as it is.
@@ -34,3 +34,8 @@ The usage page (`/usage`) belongs to the usage module, which a console can serve
 ## Not done
 
 - The CI failure's own `Runtime.evaluate` diagnostic also timed out, which a failed script alone does not explain. If that recurs, the new trace will show whether the renderer stopped answering.
+
+## Review fixes
+
+- The 30-second window counted from the first reload and restarted when it expired, so a network where each failing load takes over 15 s reloaded forever. Now the count is consecutive failed loads (two reloads, then the message), with the time of the last reload; it is forgotten only by a whole load, Try again, or ten minutes without a reload. `boot.test.js` has a case with failures 20 s apart on a fake clock.
+- A stylesheet that fails after `app.js` has started: the message cannot be overwritten or appended over. `show()` runs at the `load` event and removes `#app`; `app.js` holds the removed node and draws into it, and nothing else appends to `<body>` without a user action (dialogs), which a page showing only the message cannot receive.

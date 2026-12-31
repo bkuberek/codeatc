@@ -58,7 +58,7 @@ test('a stylesheet of the console counts; an image, another origin and a preload
   assert.equal(p.state.reloads, 1);
 });
 
-test('after two reloads in 30 seconds the page shows the message instead, once every file has loaded or failed', () => {
+test('after two reloads in a row the page shows the message instead, once every file has loaded or failed', () => {
   const p = page(20000, { 'atc-boot-reloads': JSON.stringify({ n: 2, at: 1000 }) });
   p.fail('script', '/ui/app/app.js');
   assert.equal(p.state.reloads, 0);
@@ -75,14 +75,30 @@ test('after two reloads in 30 seconds the page shows the message instead, once e
   assert.equal(p.storage.has('atc-boot-reloads'), false);
 });
 
-test('the second reload keeps the time of the first; reloads older than 30 seconds are forgotten', () => {
+test('each reload moves the time forward; a count with no reload for ten minutes is forgotten', () => {
   const p = page(5000, { 'atc-boot-reloads': JSON.stringify({ n: 1, at: 1000 }) });
   p.fail('script', '/ui/app/app.js');
-  assert.deepEqual(JSON.parse(p.storage.get('atc-boot-reloads')), { n: 2, at: 1000 });
-  const later = page(40000, { 'atc-boot-reloads': JSON.stringify({ n: 2, at: 1000 }) });
+  assert.deepEqual(JSON.parse(p.storage.get('atc-boot-reloads')), { n: 2, at: 5000 });
+  const later = page(700000, { 'atc-boot-reloads': JSON.stringify({ n: 2, at: 1000 }) });
   later.fail('script', '/ui/app/app.js');
   assert.equal(later.state.reloads, 1);
-  assert.deepEqual(JSON.parse(later.storage.get('atc-boot-reloads')), { n: 1, at: 40000 });
+  assert.deepEqual(JSON.parse(later.storage.get('atc-boot-reloads')), { n: 1, at: 700000 });
+});
+
+test('loads that each fail after 20 seconds still end in the message after two reloads', () => {
+  // A fake clock the loads advance: each failing load takes 20 s, as on a weak network.
+  let now = 0, stored = {};
+  const loads = [];
+  for (let i = 0; i < 4; i++) {
+    now += 20000;
+    const q = page(now, stored);
+    q.fail('script', '/ui/app/app.js');
+    q.load();
+    stored = Object.fromEntries(q.storage);
+    loads.push({ reloads: q.state.reloads, message: q.body.className === 'offline-page' });
+  }
+  assert.deepEqual(loads.map((l) => l.reloads), [1, 1, 0, 0]);
+  assert.deepEqual(loads.map((l) => l.message), [false, false, true, true]);
 });
 
 test('a page that loads whole forgets the reloads; without session storage the message shows and nothing reloads', () => {

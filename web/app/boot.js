@@ -1,21 +1,22 @@
 // boot.js is the first script of the UI page and the terminal page, ahead of their stylesheets (console-api.md, "Web
 // UI", "A page whose files do not load"). A script or stylesheet of the console that fails to load leaves a page that
 // never starts: a phone that changes networks while the page loads, or a browser that drops its connections when the
-// machine's network changes (net::ERR_NETWORK_CHANGED). So the first such failure reloads the page, at most twice in
-// 30 seconds; after that the page says that it could not load its files, with a button that tries again.
+// machine's network changes (net::ERR_NETWORK_CHANGED). So the first such failure reloads the page, at most twice in a
+// row: the count forgets only a whole load, the Try again button, or ten minutes without a reload. After that the page
+// says that it could not load its files, with a button that tries again.
 (function (root) {
   'use strict';
   var KEY = 'atc-boot-reloads';
   var LIMIT = 2;
-  var WINDOW = 30000;
+  var STALE = 600000;
   var doc = root.document;
   var done = false;
 
-  // reloads reads the reloads this tab made recently, or null where session storage is unavailable.
+  // reloads reads the failed loads in a row this tab made, counted from its last reload, or null where session storage is unavailable.
   function reloads(now) {
     try {
       var kept = JSON.parse(root.sessionStorage.getItem(KEY) || 'null');
-      if (!kept || typeof kept.n !== 'number' || typeof kept.at !== 'number' || now - kept.at > WINDOW || now < kept.at) return { n: 0, at: now };
+      if (!kept || typeof kept.n !== 'number' || typeof kept.at !== 'number' || now - kept.at > STALE || now < kept.at) return { n: 0, at: now };
       return kept;
     } catch (e) { return null; }
   }
@@ -62,7 +63,7 @@
     if (done || !own(event && event.target)) return;
     done = true;
     var now = Date.now(), kept = reloads(now);
-    if (kept && kept.n < LIMIT && remember({ n: kept.n + 1, at: kept.n ? kept.at : now })) {
+    if (kept && kept.n < LIMIT && remember({ n: kept.n + 1, at: now })) {
       root.location.reload();
       return;
     }
@@ -76,5 +77,5 @@
     doc.removeEventListener('error', failed, true);
     if (!done) remember(null);
   });
-  root.LabBoot = { failed: failed, LIMIT: LIMIT, WINDOW: WINDOW, KEY: KEY };
+  root.LabBoot = { failed: failed, LIMIT: LIMIT, STALE: STALE, KEY: KEY };
 })(window);
