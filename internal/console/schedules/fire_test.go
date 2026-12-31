@@ -1,6 +1,7 @@
 package schedules
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -46,8 +47,8 @@ func TestFiringClaimsOnceAndRollsBackOnAnExistingClaim(t *testing.T) {
 
 	// Another console claimed the next slot already: the firing rolls back whole.
 	next := slot.Add(time.Hour)
-	if err := r.st.InTx(t.Context(), func(tx *store.Tx) error {
-		return tx.InsertScheduleRuns(t.Context(), []store.ScheduleRun{{ID: tx.NewID(), ScheduleID: s.ID, Trigger: "schedule",
+	if err := r.st.InTx(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+		return tx.InsertScheduleRuns(ctx, []store.ScheduleRun{{ID: tx.NewID(), ScheduleID: s.ID, Trigger: "schedule",
 			DueAt: next.UnixMilli(), FiredAt: next.UnixMilli(), Outcome: "done"}})
 	}); err != nil {
 		t.Fatal(err)

@@ -80,7 +80,7 @@ func (q *Queries) terminalChange(ctx context.Context, t Terminal, by Actor, even
 // The machine lock serializes admission with other opens, uploads and revocation.
 func (q *Queries) OpenTerminal(ctx context.Context, machine, cwd string, by Actor) (Terminal, error) {
 	var t Terminal
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.lockLiveMachine(ctx, machine)
 		if errors.Is(err, ErrMachineRevoked) {
 			return ErrNotFound
@@ -121,7 +121,7 @@ func (q *Queries) OpenTerminal(ctx context.Context, machine, cwd string, by Acto
 func (q *Queries) CloseTerminal(ctx context.Context, id string, by Actor) (Terminal, bool, error) {
 	var t Terminal
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		row, err := q.GetTerminal(ctx, id)
 		if err != nil {
 			return err
@@ -167,7 +167,7 @@ func (q *Queries) finishTerminal(ctx context.Context, t Terminal, by Actor, reas
 
 func (q *Queries) ExpireTerminal(ctx context.Context, t Terminal) (bool, error) {
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		lock, err := q.db.Exec(ctx, `SELECT id FROM machines WHERE id=$1 AND EXISTS (
  SELECT 1 FROM terminals WHERE id=$2 AND machine_id=$1 AND state='pending' AND expires_at<=$3) FOR UPDATE`, t.MachineID, t.ID, q.nowMs())
 		if err != nil || lock.RowsAffected() == 0 {

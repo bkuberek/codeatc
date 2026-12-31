@@ -282,6 +282,11 @@ func Run(ctx context.Context, cfg Config) error {
 		defer wg.Done()
 		d.watchCheckouts(ctx)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.watchWorktrees(ctx)
+	}()
 	if cfg.Metrics != nil {
 		wg.Add(1)
 		go func() {
@@ -486,6 +491,12 @@ func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, erro
 		if err := h.InvalidateIdleStop(ctx, event.LaneID, event.Generation); err != nil {
 			return protocol.Event{}, err
 		}
+	}
+	// A window reading waits for its provider's first subscription detection after atcd starts, so it is journaled
+	// with the login's key (metrics.md, "Subscription detection and assignment"). Its caller learns nothing of the
+	// wait: no source reads the event Emit returns.
+	if holder, ok := h.d.cfg.Metrics.(interface{ HoldUsage(EventSpec) bool }); ok && holder.HoldUsage(event) {
+		return protocol.Event{}, nil
 	}
 	if tagger, ok := h.d.cfg.Metrics.(interface{ TagUsage(EventSpec) EventSpec }); ok {
 		event = tagger.TagUsage(event)

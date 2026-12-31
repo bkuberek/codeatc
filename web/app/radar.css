@@ -250,6 +250,8 @@
 .radar-panel .radar-panel-title { margin: 0; font: 600 17px/1.25 var(--font-display); letter-spacing: -0.01em; text-transform: none; color: var(--ink); }
 .radar-panel-sub { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
 .radar-panel-sub[hidden] { display: none; }
+.radar-panel-action { margin: 6px 0 0; }
+.radar-panel-action[hidden] { display: none; }
 .radar-panel-body { display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; padding: 16px 16px calc(16px + var(--radar-panel-tail, 0px)); }
 .radar-panel-overview { display: contents; }
 .radar-panel h2, .radar-items > summary, .radar-reading > summary { font: 600 13px/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -297,6 +299,16 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .radar-card .rc-facts dt { color: var(--muted); }
 .radar-card .rc-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.radar-card .rc-subagents { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.radar-card .rc-subagents h3 { display: flex; gap: 8px; align-items: baseline; margin: 0 0 4px; font: 600 11px/1.4 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.radar-card .rc-subagents-count { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.radar-card .rc-subagents ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.radar-card .rc-subagents li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; }
+.radar-card .rc-subagents li.done { color: var(--muted); }
+.radar-card .rc-subagent-type { font: 600 12px/1.4 var(--font-mono); }
+.radar-card .rc-subagent-task { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); }
+.radar-card .rc-subagents li.done .rc-subagent-task { color: var(--muted); }
+.radar-card .rc-subagent-time { font: 12px/1.4 var(--font-mono); color: var(--muted); white-space: nowrap; }
 .radar-card .rc-meta { display: block; margin-top: 6px; color: var(--muted); }
 .radar-card .rc-meta.rc-always { display: block; }
 .radar-card .rc-chips { margin-top: 6px; }

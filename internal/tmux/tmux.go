@@ -213,7 +213,9 @@ func (s *server) run(ctx context.Context, args ...string) (string, error) {
 
 // invoke is one client call that may be fed on standard input, which is the way to give tmux more than
 // one command line can carry. A call that can start the server (starts) runs in a session of its own, so
-// the server it forks outlives atcd's service (terminal.md, "Keep the server alive across atcd restarts").
+// the server it forks outlives atcd's service (terminal.md, "Keep the server alive across atcd restarts"), and in
+// the root directory, which the server keeps as its working directory: a server started from inside a worktree would
+// keep that worktree in use for as long as it runs (terminal.md, "Worktrees").
 func (s *server) invoke(parent context.Context, starts bool, stdin io.Reader, args ...string) (string, error) {
 	if err := s.check(args); err != nil {
 		return "", err
@@ -227,6 +229,7 @@ func (s *server) invoke(parent context.Context, starts bool, stdin io.Reader, ar
 	cmd.WaitDelay = killDelay
 	if starts {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.Dir = "/"
 	}
 	err := cmd.Run()
 	switch {

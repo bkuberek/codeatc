@@ -42,11 +42,17 @@ func environ(extra map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
-// invoke runs the command and returns its exit status and what it wrote.
+// invoke runs the command with an empty standard input and returns its exit status and what it wrote.
 func invoke(t *testing.T, getenv func(string) string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return invokeWithStdin(t, getenv, "", args...)
+}
+
+// invokeWithStdin runs the command with stdin as its standard input.
+func invokeWithStdin(t *testing.T, getenv func(string) string, stdin string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code = run(t.Context(), args, getenv, &out, &errOut, console.WithStartupRetry(2, time.Millisecond))
+	code = run(t.Context(), args, getenv, strings.NewReader(stdin), &out, &errOut, console.WithStartupRetry(2, time.Millisecond))
 	return code, out.String(), errOut.String()
 }
 
@@ -167,6 +173,9 @@ func TestNothingMovesBeforeACommandStartsItsWork(t *testing.T) {
 		{"setup", "local", "--bogus"}, {"setup", "local", "--time-zone", "Mars/Base"},
 		{"teardown", "-h"}, {"teardown", "--bogus"}, {"teardown", "now"},
 		{"db", "-h"}, {"db", "copy", "-h"}, {"db", "copy", "--bogus"}, {"db", "copy", "--from", "sqlite:///x.db"},
+		{"db", "copy", "--from", "env:ATC_TEST_UNSET", "--to", "sqlite:///x.db"}, {"db", "copy", "--from", "-", "--to", "-"},
+		{"db", "copy", "--from", "postgres://u:" + password + "@127.0.0.1:1/x", "--to", "sqlite:///x.db"},
+		{"db", "copy", "--from", "secret", "--to", "sqlite:///x.db"}, {"db", "copy", "--from", "secrets", "--to", "secrets"},
 	} {
 		code, _, stderr := invoke(t, getenv, args...)
 		if strings.Contains(stderr, "moved ") {
@@ -249,7 +258,7 @@ func runAndStop(t *testing.T, dbURL string) {
 	done := make(chan int, 1)
 	dataDir := t.TempDir()
 	go func() {
-		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr, console.EnvDataDir: dataDir}), &bytes.Buffer{}, &stderr)
+		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr, console.EnvDataDir: dataDir}), strings.NewReader(""), &bytes.Buffer{}, &stderr)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -279,8 +288,9 @@ func runAndStop(t *testing.T, dbURL string) {
 	}
 }
 
-// db copy moves a console's database to a SQLite file that a console then starts on, with the same rows; a second
-// copy to it is refused and copies nothing (deployment.md, "The other commands").
+// db copy moves a console's database, its URL read from a variable, to a SQLite file that a console then starts on,
+// with the same rows; a second copy to it, its URL read from standard input, is refused and copies nothing
+// (deployment.md, "The other commands").
 func TestDBCopyToSQLiteStartsAConsole(t *testing.T) {
 	srcURL := storetest.DatabaseURL(t)
 	src, err := store.Open(t.Context(), srcURL)
@@ -296,18 +306,19 @@ func TestDBCopyToSQLiteStartsAConsole(t *testing.T) {
 	}
 	src.Close() // the console is stopped: db copy takes the SQLite file's lock
 	dstURL := store.SQLiteURL(filepath.Join(t.TempDir(), "copy", "atc-tower.db"))
-	code, stdout, stderr := invoke(t, environ(nil), "db", "copy", "--from", srcURL, "--to", dstURL)
+	getenv := environ(map[string]string{"ATC_TEST_COPY_FROM": srcURL})
+	code, stdout, stderr := invoke(t, getenv, "db", "copy", "--from", "env:ATC_TEST_COPY_FROM", "--to", dstURL)
 	if code != 0 || !strings.Contains(stdout, "projects") || !strings.Contains(stdout, "to sqlite") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	if strings.Contains(stdout+stderr, password) {
-		t.Errorf("db copy printed a secret")
+	if strings.Contains(stdout+stderr, password) || strings.Contains(stderr, "warning") {
+		t.Errorf("db copy printed a secret or a warning: %q", stderr)
 	}
-	if code, _, stderr := invoke(t, environ(nil), "db", "copy", "--from", srcURL, "--to", dstURL); code != 1 ||
+	if code, _, stderr := invokeWithStdin(t, getenv, srcURL+"\n", "db", "copy", "--from", "-", "--to", dstURL); code != 1 ||
 		!strings.Contains(stderr, "not empty") {
 		t.Errorf("a second copy: exit %d, stderr %q", code, stderr)
 	}
-	if code, _, _ := invoke(t, environ(nil), "db", "copy", "--from", srcURL); code != 2 {
+	if code, _, _ := invoke(t, getenv, "db", "copy", "--from", "env:ATC_TEST_COPY_FROM"); code != 2 {
 		t.Errorf("db copy without --to exits %d, want 2", code)
 	}
 	runAndStop(t, dstURL)

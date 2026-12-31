@@ -81,6 +81,10 @@ type Project struct {
 	CoordinatorRestartResume bool `db:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
 	TrustOwnWorktrees bool `db:"trust_own_worktrees"`
+	// DoneKeepDays and DoneMaxItems are "Keep done items on the board for N days" and "Show at most M done items"
+	// (migration 0051; work.md, "The Work page", Archived done items): the Work page filters the rest out.
+	DoneKeepDays int `db:"done_keep_days"`
+	DoneMaxItems int `db:"done_max_items"`
 	// The stream settings (data-model.md, "Workstreams"): what happens to a tracker project no stream claims, the
 	// tracker projects `create` leaves alone, and the delegation settings W3 and W4 read.
 	StreamsFromTracker   string   `db:"streams_from_tracker"`
@@ -97,6 +101,7 @@ const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_r
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
   updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees,
+  done_keep_days, done_max_items,
   streams_from_tracker, stream_skip, leads_allowed, lead_depth, max_leads, max_leads_per_stream, standing_leads_allowed`
 
 // colorPattern is the CHECK on projects.color.
@@ -157,7 +162,7 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		return Project{}, invalid("project slug %q does not match %s", p.Slug, slugPattern)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		id := p.ID
 		if id == "" {
@@ -316,6 +321,9 @@ type ProjectUpdate struct {
 	CoordinatorRestartResume *bool
 	// TrustOwnWorktrees: atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts.
 	TrustOwnWorktrees *bool
+	// DoneKeepDays and DoneMaxItems: the Work page's archive of done items (0 to 3650 days, 0 to 1000 items).
+	DoneKeepDays *int
+	DoneMaxItems *int
 	// The stream settings (data-model.md, "Workstreams"). StreamSkip replaces the list.
 	StreamsFromTracker   *string
 	StreamSkip           *[]string
@@ -401,6 +409,8 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	num("launches_per_hour", u.LaunchesPerHour, cur.LaunchesPerHour)
 	num("stop_idle_workers_after_minutes", u.StopIdleWorkersAfterMinutes, cur.StopIdleWorkersAfterMinutes)
 	num("subscription_ceiling_pct", u.SubscriptionCeilingPct, cur.SubscriptionCeilingPct)
+	num("done_keep_days", u.DoneKeepDays, cur.DoneKeepDays)
+	num("done_max_items", u.DoneMaxItems, cur.DoneMaxItems)
 	if u.CoordinatorRestartResume != nil && *u.CoordinatorRestartResume != cur.CoordinatorRestartResume {
 		s.add("coordinator_restart_resume", *u.CoordinatorRestartResume, *u.CoordinatorRestartResume)
 	}
@@ -443,7 +453,7 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 		u.Color = &color
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: update project: %w", err)
@@ -489,7 +499,7 @@ func (q *Queries) SetCoordinatorLane(ctx context.Context, projectID, laneID stri
 // with the actor.
 func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID string, adopted bool, by Actor) error {
 	adopted = adopted && laneID != ""
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET coordinator_lane_id = $2, coordinator_adopted = $3, updated_at = $4 WHERE id = $1",
 			projectID, nullString(laneID), adopted, q.nowMs())
@@ -510,7 +520,7 @@ func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID s
 
 // ArchiveProject archives a project; it stays readable.
 func (q *Queries) ArchiveProject(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET archived_at = coalesce(archived_at, $2), updated_at = $2 WHERE id = $1 AND archived_at IS NULL", id, now)
@@ -544,7 +554,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 		return Project{}, invalid("unknown autonomy level %q", to)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set autonomy: %w", err)
@@ -584,7 +594,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 // value changes nothing.
 func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by string) (Project, error) {
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set paused: %w", err)
@@ -621,7 +631,7 @@ func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by stri
 // ends at once. It returns the lanes it asked to stop.
 func (q *Queries) StopProjectWorkers(ctx context.Context, projectID, by string) ([]string, error) {
 	var lanes []string
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.GetProject(ctx, projectID); err != nil {
 			return err
 		}
@@ -727,7 +737,7 @@ func (q *Queries) HandsOff(ctx context.Context) (bool, error) {
 // console.hands_off_changed. Turning it on cancels every pending approval.
 // Setting the current value changes nothing.
 func (q *Queries) SetHandsOff(ctx context.Context, on bool, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.HandsOff(ctx)
 		if err != nil {
 			return err

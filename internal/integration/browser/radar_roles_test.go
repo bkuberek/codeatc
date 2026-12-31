@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/chromedp/cdproto/network"
+
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/chromedp/cdproto/network"
 )
 
 func TestRadarRolesAndProjectTeamColors(t *testing.T) {

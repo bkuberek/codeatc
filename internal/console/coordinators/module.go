@@ -40,6 +40,8 @@ type Module struct {
 	// clones gives the repository views the newest Clone here of each checkout (WithClones).
 	clones CloneSource
 	work   WorkSource
+	// placed, when set, is told each machine an automatic placement chooses, before the launch is made (the tests).
+	placed func(store.Machine)
 
 	st    *store.Store
 	log   *slog.Logger

@@ -282,7 +282,7 @@ func (q *Queries) SkipTrackerProject(ctx context.Context, projectID, trackerProj
 		return Project{}, protocol.Invalid("a tracker project ID is a Linear project UUID")
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := q.lockProject(ctx, projectID)
 		if err != nil {
 			return err
@@ -341,7 +341,7 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 			strings.Join(protocol.ReservedRoleSlugs, ", "))
 	}
 	var out Stream
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := q.lockProject(ctx, projectID)
 		if err != nil {
 			return err
@@ -391,7 +391,7 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 // one in stream_skip, and one past the limit of streams are left out. It answers the streams it made.
 func (q *Queries) CreateTrackerStreams(ctx context.Context, projectID string, projects []TrackerProject) ([]Stream, error) {
 	var made []Stream
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		made = nil
 		p, err := q.lockProject(ctx, projectID)
 		if err != nil {
@@ -481,7 +481,7 @@ func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, b
 		return Stream{}, protocol.Invalid("a stream's notes change as their root and path together")
 	}
 	var out Stream
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.lockStream(ctx, id)
 		if err != nil {
 			return err
@@ -619,7 +619,7 @@ func (q *Queries) moveStream(ctx context.Context, s Stream, position int) error 
 // project stream's tracker project joins the project's stream_skip, so `create` does not make it again and the Work
 // page does not propose it; a full list is stream_skip_full.
 func (q *Queries) DeleteStream(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockStream(ctx, id)
 		if err != nil {
 			return err

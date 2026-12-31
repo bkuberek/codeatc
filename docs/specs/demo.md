@@ -63,7 +63,7 @@ The fake agents are never named `claude` or `codex`, which session discovery rec
 | nova | macOS 15.4.1 arm64 | 12 | 36 GiB | 5 |
 | kepler | Linux amd64, Ubuntu 22.04 | 8 | 16 GiB | 2 |
 
-orion holds the console and is the default coordinator machine. A machine registers with its invented system and architecture (`daemon.JoinOptions.OS` and `Arch`), and its manifest names its invented host name, system and version (`daemon.Config.Facts`); both default to the host's and only the demo sets them. Each machine's home is `<dir>/<machine>`, its checkouts are under `~/src` and its folders under `~/notes`.
+orion holds the console and is the default coordinator machine. Every machine's atcd reports the console's own version, so no machine shows "update available" on the Machines page. A machine registers with its invented system and architecture (`daemon.JoinOptions.OS` and `Arch`), and its manifest names its invented host name, system and version (`daemon.Config.Facts`); both default to the host's and only the demo sets them. Each machine's home is `<dir>/<machine>`, its checkouts are under `~/src` and its folders under `~/notes`.
 
 The sampler invents each machine's load, CPU use and memory from its usual share, a wave over the time of day, a quicker wave, and the number of its sessions that work, and its swap, pressures, disks and uptime from the table below. CPU use stays at or below 85% and memory in use at or below 84% on every machine, so no machine is busy for health and no memory level reads `warn`. Nothing of the host is measured.
 

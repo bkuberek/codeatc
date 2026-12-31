@@ -2,6 +2,7 @@ package terminal_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +103,10 @@ func TestAWorktreeAProcessWorksInIsKept(t *testing.T) {
 	if kept.Reason != protocol.KeptInUse {
 		t.Errorf("worktree_kept = %+v", kept)
 	}
+	// The detail names the process, so the owner sees what holds the worktree.
+	if want := fmt.Sprintf("sleep (pid %d)", busy.Process.Pid); !strings.Contains(kept.Detail, want) {
+		t.Errorf("worktree_kept detail %q does not name %q", kept.Detail, want)
+	}
 
 	// The owner confirms and asks for a forced removal: the checks are skipped, and the branch stays.
 	r.apply(protocol.DesiredState{Rev: 5, WorktreeRemovals: []protocol.WorktreeRemoval{{
@@ -198,6 +203,26 @@ func TestInitializingWorktreeLockIsRecovered(t *testing.T) {
 	}
 	r.applyStop(stopItem(item, started, protocol.StopGraceful))
 	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree remains: %v", err)
+	}
+}
+
+// On macOS the home and the temporary directories are reached through links (/tmp and /var lead to /private): the
+// worktree root, the recorded worktree path and the paths Git and lsof report differ by them. A clean, pushed worktree
+// left locked as initializing is still removed.
+func TestAWorktreeUnderALinkedHomeIsRemoved(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) { o.linkHome = true })
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/linked")
+	started := r.launched(item)
+	git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if got := len(r.events.ofType(protocol.EventSessionWorktreeKept)); got != 0 {
+		t.Errorf("%d worktree_kept events", got)
+	}
 	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
 		t.Fatalf("worktree remains: %v", err)
 	}

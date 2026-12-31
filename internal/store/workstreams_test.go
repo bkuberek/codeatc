@@ -308,7 +308,7 @@ func TestStreamSettingsAreValidated(t *testing.T) {
 	}
 }
 
-// streamColumns are the project columns migration 0053 adds, which the project queries read: a test that runs the
+// streamColumns are the project columns migration 0055 adds, which the project queries read: a test that runs the
 // store on an older schema adds them first and drops them before it migrates on.
 func streamColumns(st *store.Store, add bool) []string {
 	skip := "TEXT[] NOT NULL DEFAULT '{}'"

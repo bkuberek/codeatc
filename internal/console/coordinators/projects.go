@@ -68,6 +68,9 @@ type ProjectView struct {
 	CoordinatorRestartResume bool `json:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
 	TrustOwnWorktrees bool `json:"trust_own_worktrees"`
+	// DoneKeepDays and DoneMaxItems are the Work page's archive of done items (work.md, "The Work page").
+	DoneKeepDays int `json:"done_keep_days"`
+	DoneMaxItems int `json:"done_max_items"`
 	// The stream settings (data-model.md, "Workstreams") and the project.s streams in their order.
 	StreamsFromTracker   string       `json:"streams_from_tracker"`
 	StreamSkip           []string     `json:"stream_skip"`
@@ -258,6 +261,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		TrustOwnWorktrees:  p.TrustOwnWorktrees,
 		StreamsFromTracker: p.StreamsFromTracker, StreamSkip: nonNilStrings(p.StreamSkip), LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth,
 		MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream, StandingLeadsAllowed: p.StandingLeadsAllowed, Streams: []StreamView{},
+		DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -446,6 +450,9 @@ type projectInput struct {
 	CoordinatorRestartResume *bool `json:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically".
 	TrustOwnWorktrees *bool `json:"trust_own_worktrees"`
+	// DoneKeepDays is "Keep done items on the board for N days", and DoneMaxItems "Show at most M done items".
+	DoneKeepDays *int `json:"done_keep_days"`
+	DoneMaxItems *int `json:"done_max_items"`
 	// The stream settings (data-model.md, "Workstreams").
 	StreamsFromTracker   *string   `json:"streams_from_tracker"`
 	StreamSkip           *[]string `json:"stream_skip"`
@@ -583,6 +590,10 @@ func (in projectInput) check() error {
 		return protocol.Invalid("max_workers is from 0 to 20")
 	case in.StopIdleWorkersAfterMinutes != nil && (*in.StopIdleWorkersAfterMinutes < 0 || *in.StopIdleWorkersAfterMinutes > 10080):
 		return protocol.Invalid("stop_idle_workers_after_minutes is from 0 (off) to 10080")
+	case in.DoneKeepDays != nil && (*in.DoneKeepDays < 0 || *in.DoneKeepDays > 3650):
+		return protocol.Invalid("done_keep_days is from 0 (archive every done item) to 3650")
+	case in.DoneMaxItems != nil && (*in.DoneMaxItems < 0 || *in.DoneMaxItems > 1000):
+		return protocol.Invalid("done_max_items is from 0 to 1000")
 	case in.LaunchesPerHour != nil && (*in.LaunchesPerHour < 0 || *in.LaunchesPerHour > 1000):
 		return protocol.Invalid("launches_per_hour is from 0 (no limit) to 1000")
 	case in.SubscriptionCeilingPct != nil && (*in.SubscriptionCeilingPct < 1 || *in.SubscriptionCeilingPct > 100):
@@ -703,7 +714,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		return protocol.NewError(protocol.CodeInvalid, "a project with the slug %s exists", p.Slug)
 	}
 	var created store.Project
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var e error
 		created, e = tx.CreateProject(ctx, p, owner.Login)
 		if e != nil {
@@ -801,6 +812,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		TrustOwnWorktrees:  in.TrustOwnWorktrees,
 		StreamsFromTracker: in.StreamsFromTracker, StreamSkip: in.StreamSkip, LeadsAllowed: in.LeadsAllowed, LeadDepth: in.LeadDepth,
 		MaxLeads: in.MaxLeads, MaxLeadsPerStream: in.MaxLeadsPerStream, StandingLeadsAllowed: in.StandingLeadsAllowed,
+		DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
@@ -824,7 +836,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		}
 		u.AllowedMachineIDs = &ids
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		if p, err = tx.UpdateProject(ctx, p.ID, u, owner.Login); err != nil {
 			return err
 		}

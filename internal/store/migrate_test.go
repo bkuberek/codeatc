@@ -71,9 +71,9 @@ var wantTables = []string{
 func tableNames(t *testing.T, s *store.Store) []string {
 	t.Helper()
 	var names []string
-	err := s.InTx(context.Background(), func(tx *store.Tx) error {
+	err := s.InTx(context.Background(), func(ctx context.Context, tx *store.Tx) error {
 		var err error
-		names, err = tx.PublicTables(context.Background())
+		names, err = tx.PublicTables(ctx)
 		return err
 	})
 	if err != nil {

@@ -64,7 +64,7 @@ tmux's command line reads an argument that ends in a semicolon as the end of a c
 
 ### Keep the server alive across `atcd` restarts
 
-The tmux server forks from `atcd`, so the service manager must not kill it when `atcd` stops.
+The tmux server forks from `atcd`, so the service manager must not kill it when `atcd` stops. The `tmux` call that can start the server runs in the root directory, which the server keeps as its working directory for as long as it runs; a server started from inside a worktree would keep that worktree `in_use` ([Worktrees](#worktrees)).
 
 - Linux systemd user unit: `KillMode=process`, `Restart=always`, `RestartSec=5`. systemd's default `KillMode=control-group` kills every process in the unit's cgroup, including a tmux server that `atcd` forked, whatever its parent is now. On Linux, lingering must be on for the owner's user (`loginctl enable-linger`), or the user manager stops at logout.
 - macOS LaunchAgent: `AbandonProcessGroup` set to `true`, `KeepAlive` set to `true`. Spike S4 showed that the tmux server survives launchd restarts and unloads even without `AbandonProcessGroup`, because it daemonizes into its own process group; the setting stays as a guard for child processes ([deployment.md](./deployment.md#service-units)).
@@ -116,7 +116,7 @@ A launch arrives as an item in desired state (see the [worker protocol](./worker
 5. Build the environment and command (below), and create the tmux session.
 6. Tell session discovery the launch (`Engine.NoteLaunch`: the lane and generation, the process, and for Claude the session ID). For a Codex launch with the message notice hook, watch the start for "Hooks need review" (see [Launch command](#launch-command), "Hook review at the start"). Then record `session.launch_started` with `pid`, `process_started_at`, `tmux_socket`, `tmux_console`, `tmux_target`, `cwd`, `worktree_path`, `branch` and `cli_version`. For a Claude Code launch, watch the start for a first-run dialog after that (see [First-run dialogs](#first-run-dialogs)). Discovery can see the process before the console has applied that event, and before it has read the pane (it lists panes every 5 seconds); the noted launch gives the process its managed lane, so the session is never reported under an observed lane, and the console ends the observed duplicate it may have recorded meanwhile ([worker-protocol.md](./worker-protocol.md#event-upload)).
 7. Bind the provider session ID (see [Capture the provider session ID](#capture-the-provider-session-id)).
-8. Read the pane at 2, 5, 15 and 30 seconds. If it is dead, fail with `exited_at_start` (see [Failure cases](#failure-cases)). A CLI that dies before step 6 can read the pane (the process is gone by the time `atcd` asks) is reported as `session.launch_failed` with `exited_at_start` alone, with no `launch_started` before it.
+8. Read the pane at 2, 5, 15 and 30 seconds. If it is dead, fail with `exited_at_start` (see [Failure cases](#failure-cases)). A pane that is dead while a stop of the lane runs is the stop's to report: the watch waits for the stop's child cleanup, then reports nothing and runs no cleanup. A watch that wakes after the stop has ended, and finds the session closed or the launch no longer live in `launches.json`, also reports nothing. When a stop the watch yielded to fails, the dead pane is the upkeep's: it retries the child cleanup as a `kill` and then reports `process_exited` (`pane_dead`), not `exited_at_start`. A CLI that dies before step 6 can read the pane (the process is gone by the time `atcd` asks) is reported as `session.launch_failed` with `exited_at_start` alone, with no `launch_started` before it.
 
 `atcd` handles at most 2 launches at a time per machine, and one Codex launch at a time per working directory until its session ID is bound or 120 seconds pass. It applies a launch only while the desired state says `accept_launches`, or when the item carries `owner_override` (see [Owner override](#owner-override)); the item stays pending otherwise, until it is accepted or expires.
 
@@ -419,7 +419,7 @@ All daemon-owned Git commands, including checkout clones, Clone here, and worktr
 
 Cleanup runs when a managed session with a worktree ends (a stop, a process that died, a dead pane that was closed, a machine that rebooted), on every `atcd` start, and daily at 04:00 local time for worktrees kept earlier. `atcd` removes the worktree only when all three checks pass:
 
-1. No process has its working directory inside the path (Linux: `/proc/*/cwd`; macOS: `lsof -d cwd -Fn`). Otherwise the reason is `in_use`.
+1. No process has its working directory inside the path (Linux: `/proc/*/cwd`; macOS: `lsof -d cwd -Fpcn`). Otherwise the reason is `in_use`, and the detail names up to 5 of those processes by command name and PID, such as `tmux (pid 1340)`, and how many more there are.
 2. `git -C <path> status --porcelain` prints nothing. Otherwise the reason is `uncommitted`.
 3. `git -C <path> rev-list --count <branch> --not --remotes` prints `0`. Otherwise the reason is `unpushed`.
 
@@ -565,6 +565,8 @@ Child cleanup logs failed owner or command-line reads at debug as "already exite
 The stop succeeds once no killable child is left and the scope is empty or holds only protected processes.
 
 **A cleanup that fails.** `atcd` records the cleanup as pending in the launch's `launches.json` entry before it signals the provider, and clears it only when cleanup succeeds. While it is pending, upkeep never reports the lane's exit, closes its entry, or removes its worktree, and a start watch that finds the pane dead keeps the worktree. When upkeep finds the provider dead, it first retries the cleanup as a `kill`. It reports the exit only after a retry succeeds. A failure is logged and retried on every pass. This covers a scope kill that times out, a child that outlives the kill wait, and an `atcd` restart in the middle of a stop. An idle stop that never signaled the provider clears the mark.
+
+**One cleanup at a time.** A lane's child cleanups never run at once: a managed stop, a start watch that finds the pane dead, and a retry of a pending cleanup take turns on the lane. A retry reads the launch's entry when its turn comes and does not run a cleanup that another one finished, so a scope is stopped once for each cleanup. A lane whose entry is gone has nothing pending: an entry leaves only after its cleanup finished.
 
 **Limits.**
 

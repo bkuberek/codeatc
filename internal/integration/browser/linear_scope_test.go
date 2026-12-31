@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
+
 	daemonwork "github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/chromedp/cdproto/network"
 )
 
 type linearFixtureTransport func(*http.Request) (*http.Response, error)

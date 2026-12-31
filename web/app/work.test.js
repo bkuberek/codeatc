@@ -59,7 +59,7 @@ test('the ready queue is by priority, then age, at most ten', () => {
   assert.ok(!q.some((x) => x.id === 'notready'));
 });
 
-test('the board shows canceled only on request, unknown only when present, and the recent done items', () => {
+test('the board shows canceled only on request, unknown only when present, and the unarchived done items', () => {
   const items = [
     item('a', { state: 'todo', priority: 2 }), item('b', { state: 'todo', priority: 0 }),
     item('c', { state: 'canceled' }),
@@ -68,7 +68,7 @@ test('the board shows canceled only on request, unknown only when present, and t
     item('ledger', { state: 'done' }),
   ];
   const f = W.loadPrefs(null);
-  let cols = W.columns(items, f, NOW);
+  let cols = W.columns(W.filterItems(items, f, NOW), f);
   assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'blocked', 'in_review', 'done']);
   assert.deepEqual(cols[1].items.map((x) => x.id), ['b', 'a']);
   // Each column carries its meaning, the heading's tooltip.
@@ -83,10 +83,12 @@ test('the board shows canceled only on request, unknown only when present, and t
   assert.ok(!W.columns(items, Object.assign({}, f, { state: ['todo', 'done'] }), NOW).some((c) => c.state === 'canceled'));
   const many = [];
   for (let i = 0; i < 45; i++) many.push(item('d' + i, { state: 'done', closed_at: NOW - i * 1000 }));
-  const done = W.columns(many, f, NOW).filter((c) => c.state === 'done')[0];
+  // The columns draw what they are given, newest done first; the archive (20 by default) is filterItems'.
+  const done = W.columns(many, f).filter((c) => c.state === 'done')[0];
   assert.equal(done.items.length, 45);
   assert.equal(done.more, 0);
   assert.equal(done.items[0].id, 'd0');
+  assert.equal(W.columns(W.filterItems(many, f, NOW), f).filter((c) => c.state === 'done')[0].items.length, 20);
 });
 
 test('sorting the list', () => {
@@ -159,14 +161,16 @@ test('the radar groups items by their first label: the most common each a sector
   assert.deepEqual(none.sectors, [{ key: '~none', name: 'every item', count: 2 }], 'no labels at all: one sector');
 });
 
-test('the radar shows what the columns show: recent done only, canceled only when asked', () => {
+test('the radar shows what the columns show: no archived done item, canceled only when asked', () => {
   const f = W.loadPrefs(null);
   const items = [
     item('a', { state: 'in_progress' }), item('b', { state: 'done', closed_at: NOW - DAY }), item('c', { state: 'done', closed_at: NOW - 30 * DAY }),
     item('d', { state: 'canceled' }), item('e', { state: 'backlog' }),
   ];
   assert.deepEqual(W.radarShown(items, f, NOW).map((x) => x.id).sort(), ['a', 'b', 'e']);
-  assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['a', 'b', 'd', 'e']);
+  // The radar applies the filters itself: a state filter of Canceled alone shows only the canceled item.
+  assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['d']);
+  assert.deepEqual(W.radarShown(items, Object.assign({}, f, { older: true }), NOW).map((x) => x.id).sort(), ['a', 'b', 'c', 'e']);
   const two = Object.assign({}, f, { state: ['in_progress', 'canceled'] });
   assert.deepEqual(W.radarShown(W.filterItems(items, two, NOW), two, NOW).map((x) => x.id).sort(), ['a', 'd']);
   assert.deepEqual(W.MODES.map((m) => m[1]), ['List', 'Columns', 'Radar']);
@@ -285,7 +289,7 @@ test('heads keep full commit evidence while cards shorten the label', () => {
 });
 
 
-test('all Work views share the seven-day boundary and last-change fallback', () => {
+test('all Work views share the default seven-day boundary and last-change fallback', () => {
   const items = [
     item('old-close', {state: 'done', closed_at: NOW - 8 * DAY, updated_at: NOW}),
     item('old-change', {state: 'done', updated_at: NOW - 8 * DAY}),
@@ -296,15 +300,15 @@ test('all Work views share the seven-day boundary and last-change fallback', () 
   const f = W.loadPrefs(null);
   const visible = W.filterItems(items, f, NOW);
   assert.deepEqual(visible.map(x => x.id), ['boundary', 'recent-change', 'unknown-age', 'active']);
-  assert.deepEqual(W.columns(items, f, NOW).flatMap(c => c.items).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
+  assert.deepEqual(W.columns(visible, f).flatMap(c => c.items).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
   assert.deepEqual(W.radarShown(items, f, NOW).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
   assert.equal(W.filterItems(items, {...f, older: true}, NOW).length, 6);
-  assert.equal(W.columns(items, {...f, older: true}, NOW).flatMap(c=>c.items).length, 6);
+  assert.equal(W.columns(W.filterItems(items, {...f, older: true}, NOW), f).flatMap(c=>c.items).length, 6);
   assert.equal(W.radarShown(items, {...f, older: true}, NOW).length, 6);
   assert.deepEqual(W.filterItems(items, {...f, older: true, state: 'done', text: 'old-'}, NOW).map(x=>x.id), ['old-close', 'old-change']);
 });
 
-test('Show older survives a reload and ignores malformed preferences', () => {
+test('Show archived (the saved older preference) survives a reload and ignores malformed preferences', () => {
   let value = '';
   const storage = {getItem:()=>value, setItem:(k,v)=>value=v};
   assert.equal(W.loadPrefs(storage).older, false);
@@ -381,7 +385,9 @@ test('the radar\'s filter count counts the filters with a choice, not the values
   const f = W.loadPrefs(null);
   assert.equal(W.filterCount(f), 0);
   assert.equal(W.filterCount(Object.assign({}, f, { state: ['todo', 'blocked', 'done'] })), 1);
-  assert.equal(W.filterCount(Object.assign({}, f, { state: ['todo'], lane: ['a', 'b'], label: ['x'], assignee: ['y'], text: ' z ', session: 'has', ready: true, older: true })), 8);
+  assert.equal(W.filterCount(Object.assign({}, f, { state: ['todo'], lane: ['a', 'b'], label: ['x'], assignee: ['y'], text: ' z ', session: 'has', ready: true })), 7);
+  // Showing the archived items is the archive line's, not a filter: it does not count.
+  assert.equal(W.filterCount(Object.assign({}, f, { older: true })), 0);
   assert.equal(W.filterCount(Object.assign({}, f, { text: '   ', state: [] })), 0);
 });
 
@@ -528,4 +534,67 @@ test('the page’s own state is never saved with the preferences', () => {
   assert.equal(back.group, 'assignee');
   assert.ok(!('_streams' in back));
   assert.equal(W.loadPrefs(storage).group, 'assignee');
+});
+
+test('a project\'s archive limits default to 7 days and 20 items', () => {
+  assert.deepEqual(W.archiveLimits(null), { days: 7, max: 20 });
+  assert.deepEqual(W.archiveLimits({}), { days: 7, max: 20 });
+  assert.deepEqual(W.archiveLimits({ done_keep_days: 0, done_max_items: 5 }), { days: 0, max: 5 });
+  assert.deepEqual(W.archiveLimits({ done_keep_days: -1, done_max_items: '5' }), { days: 7, max: 20 });
+  assert.deepEqual(W.archiveLimits({ done_keep_days: 1.5, done_max_items: 0 }), { days: 7, max: 0 });
+});
+
+test('the age rule: N days from the close or last change, unknown age kept, 0 archives every done item', () => {
+  const items = [
+    item('edge', { state: 'done', closed_at: NOW - 3 * DAY }), item('past', { state: 'done', closed_at: NOW - 3 * DAY - 1 }),
+    item('changed', { state: 'done', updated_at: NOW - 4 * DAY }), item('ageless', { state: 'done' }),
+    item('open', { state: 'todo', updated_at: NOW - 400 * DAY }),
+  ];
+  const f = W.loadPrefs(null);
+  const ids = (limits, over) => W.filterItems(items, { ...f, ...over }, NOW, limits).map((x) => x.id);
+  assert.deepEqual(ids({ days: 3, max: 20 }), ['edge', 'ageless', 'open']);
+  assert.deepEqual(ids({ days: 0, max: 20 }), ['open'], '0 days archives every done item, of unknown age too');
+  assert.deepEqual(ids({ days: 0, max: 20 }, { older: true }), ['edge', 'past', 'changed', 'ageless', 'open'], 'Show reveals them');
+  assert.deepEqual(W.archivedCounts(items, f, NOW, { days: 3, max: 20 }), { total: 2, lanes: { unassigned: 2 } });
+  // Nothing is changed: the archive is a filter.
+  assert.equal(items[1].state, 'done');
+});
+
+test('the cap keeps the newest M done items per lane, ties by ID, unknown age oldest; in total on the radar', () => {
+  const lane = (who, n, at) => Array.from({ length: n }, (_, i) => item(who + '-' + (i + 1), { state: 'done', assignee: who, closed_at: at - i * 1000 }));
+  const items = [...lane('alpha', 4, NOW - 1000), ...lane('beta', 3, NOW - 500),
+    item('beta-tie-2', { state: 'done', assignee: 'beta', closed_at: NOW - 500 }), item('beta-tie-10', { state: 'done', assignee: 'beta', closed_at: NOW - 500 }),
+    item('beta-ageless', { state: 'done', assignee: 'beta' }), item('beta-open', { state: 'in_progress', assignee: 'beta' })];
+  const f = W.loadPrefs(null);
+  const limits = { days: 7, max: 2 };
+  const done = (list) => list.filter((x) => x.state === 'done').map((x) => x.id).sort();
+  // Per lane: alpha keeps its two newest; beta's three at NOW-500 tie and keep the two first by ID, numeric order.
+  assert.deepEqual(done(W.filterItems(items, f, NOW, limits)), ['alpha-1', 'alpha-2', 'beta-1', 'beta-tie-2']);
+  assert.deepEqual(W.archivedCounts(items, f, NOW, limits), { total: 6, lanes: { 'assigned:alpha': 2, 'assigned:beta': 4 } });
+  // In total on the radar: the two newest of all, both beta's.
+  assert.deepEqual(done(W.radarShown(items, f, NOW, limits)), ['beta-1', 'beta-tie-2']);
+  assert.equal(W.archivedCounts(items, f, NOW, limits, false).total, 8);
+  // The item of unknown age is never archived by age, but it is the oldest for the cap.
+  assert.ok(done(W.filterItems(items, f, NOW, { days: 7, max: 6 })).includes('beta-ageless'));
+  assert.ok(!done(W.filterItems(items, f, NOW, { days: 7, max: 5 })).includes('beta-ageless'));
+  // 0 items archives every done item; open items are never archived.
+  assert.deepEqual(W.filterItems(items, f, NOW, { days: 7, max: 0 }).map((x) => x.id), ['beta-open']);
+  // The columns order done newest first, ties by ID.
+  const col = W.columns(W.filterItems(items, { ...f, lane: ['assigned:beta'] }, NOW, { days: 7, max: 20 }), f).find((c) => c.state === 'done');
+  assert.deepEqual(col.items.map((x) => x.id), ['beta-1', 'beta-tie-2', 'beta-tie-10', 'beta-2', 'beta-3', 'beta-ageless']);
+});
+
+test('the archive is worked out before the filters: a filter neither brings an item back nor archives another', () => {
+  const items = Array.from({ length: 5 }, (_, i) => item('d' + i, { state: 'done', closed_at: NOW - i * 1000, labels: [i % 2 ? 'odd' : 'even'] }));
+  const f = W.loadPrefs(null);
+  const limits = { days: 7, max: 2 };
+  // The two newest are d0 (even) and d1 (odd); filtering on "even" does not let d2 and d4 in.
+  assert.deepEqual(W.filterItems(items, { ...f, label: ['even'] }, NOW, limits).map((x) => x.id), ['d0']);
+  // The count is what the line would reveal under the filters.
+  assert.equal(W.archivedCounts(items, { ...f, label: ['even'] }, NOW, limits).total, 2);
+  // Hide done hides done items, archived or not, and leaves nothing to reveal.
+  const hidden = { ...f, state: W.hideDoneStates(f, true) };
+  assert.deepEqual(W.filterItems(items, hidden, NOW, limits), []);
+  assert.deepEqual(W.filterItems(items, { ...hidden, older: true }, NOW, limits), []);
+  assert.equal(W.archivedCounts(items, hidden, NOW, limits).total, 0);
 });

@@ -110,7 +110,7 @@
   // many values it has.
   function filterCount(f) {
     return [(f.text || '').trim(), chosen(f.state).length, chosen(f.label).length, chosen(f.assignee).length, chosen(f.lane).length, chosen(f.stream).length,
-      f.session, f.ready, f.older].filter(Boolean).length;
+      f.session, f.ready].filter(Boolean).length;
   }
 
   function savePrefs(storage, p) {
@@ -137,15 +137,63 @@
     return true;
   }
 
-  function recentItem(item, f, now) {
-    var changed = item.closed_at || item.updated_at;
-    return f.older || item.state !== 'done' || !changed || now - changed <= 7 * DAY;
+  // ARCHIVE is a project's archive of done items when it says nothing: done items stay 7 days, at most 20 of them.
+  var ARCHIVE = { days: 7, max: 20 };
+
+  // archiveLimits are a project's "Keep done items on the board for N days" and "Show at most M done items" (work.md,
+  // "The Work page", Archived done items): {days, max}, each the default when the project has no whole number for it.
+  function archiveLimits(project) {
+    function whole(v, d) { return typeof v === 'number' && v >= 0 && Math.floor(v) === v ? v : d; }
+    return { days: whole(project && project.done_keep_days, ARCHIVE.days), max: whole(project && project.done_max_items, ARCHIVE.max) };
   }
 
-  function filterItems(items, f, now) {
-    now = now === undefined ? Date.now() : now;
-    return (items || []).filter(function (it) { return recentItem(it, f, now) && matches(it, f); });
+  function doneTime(it) { return it.closed_at || it.updated_at || 0; }
+  // newestDone orders done items newest first by their close (or last change) time, ties by ID; no time is the oldest.
+  function newestDone(a, b) { return doneTime(b) - doneTime(a) || a.id.localeCompare(b.id, undefined, { numeric: true }); }
+  function itemKey(it) { return (it.project_id || '') + '\u0000' + it.id; }
+
+  // archived answers which done items of the whole snapshot are archived, a set of itemKey: those older than the days
+  // (none of unknown age), every one when the days are 0, and past the newest max, counted per lane when perLane is
+  // true (Columns and List) and in total otherwise (Radar). Archiving filters: it changes no item.
+  function archived(items, limits, now, perLane) {
+    limits = limits || ARCHIVE;
+    var out = Object.create(null), kept = Object.create(null);
+    (items || []).forEach(function (it) {
+      if (it.state !== 'done') return;
+      var t = doneTime(it);
+      if (limits.days === 0 || (t && now - t > limits.days * DAY)) { out[itemKey(it)] = true; return; }
+      var k = perLane ? laneKey(it) : '';
+      (kept[k] = kept[k] || []).push(it);
+    });
+    Object.keys(kept).forEach(function (k) {
+      kept[k].sort(newestDone).slice(limits.max).forEach(function (it) { out[itemKey(it)] = true; });
+    });
+    return out;
   }
+
+  // filterItems is what a view shows: the items that pass the filters, without the archived done items unless the owner
+  // shows them (f.older, the "N archived · Show" line). The archive is worked out on all the items, before the filters.
+  function filterItems(items, f, now, limits, perLane) {
+    now = now === undefined ? Date.now() : now;
+    var gone = f.older ? null : archived(items, limits, now, perLane !== false);
+    return (items || []).filter(function (it) { return !(gone && gone[itemKey(it)]) && matches(it, f); });
+  }
+
+  // archivedCounts counts the archived items that pass the filters, which "N archived · Show" reveals: {total, lanes}
+  // with lanes by laneKey.
+  function archivedCounts(items, f, now, limits, perLane) {
+    var gone = archived(items, limits, now === undefined ? Date.now() : now, perLane !== false);
+    var out = { total: 0, lanes: {} };
+    (items || []).forEach(function (it) {
+      if (!gone[itemKey(it)] || !matches(it, f)) return;
+      out.total++;
+      out.lanes[laneKey(it)] = (out.lanes[laneKey(it)] || 0) + 1;
+    });
+    return out;
+  }
+
+  // archivedText is the line that reveals or hides the archived items: "3 archived".
+  function archivedText(n) { return n + ' archived'; }
 
   function prio(it) { return it.priority === undefined || it.priority === null ? 9 : it.priority; }
   function stateRank(s) { for (var i = 0; i < STATES.length; i++) if (STATES[i][0] === s) return i; return STATES.length; }
@@ -172,15 +220,14 @@
   }
 
   // columns groups items into the board's columns: Backlog to Done, Canceled only when the state filter includes it, and
-  // Unknown only when an item is. All views share the seven-day rule and Show older preference.
-  function columns(items, f, now) {
+  // Unknown only when an item is; done newest first. The items are already filtered (filterItems), the archive included.
+  function columns(items, f) {
     var cols = STATES.map(function (s) { return { state: s[0], name: s[1], meaning: MEANING[s[0]], items: [], more: 0 }; });
     var at = {};
     cols.forEach(function (c) { at[c.state] = c; });
     (items || []).forEach(function (it) { (at[it.state] || at.unknown).items.push(it); });
     var done = at.done;
-    done.items = done.items.filter(function (it) { return recentItem(it, f, now); })
-      .sort(function (a, b) { return (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0); });
+    done.items = done.items.slice().sort(newestDone);
     cols.forEach(function (c) { if (c.state !== 'done') c.items = sortItems(c.items, 'priority', 'asc'); });
     return cols.filter(function (c) {
       if (c.state === 'canceled') return chosen(f.state).indexOf('canceled') >= 0;
@@ -189,10 +236,11 @@
     });
   }
 
-  // radarShown is what the columns show, including the shared age preference and canceled state filter.
-  function radarShown(items, f, now) {
+  // radarShown is what the radar shows of all the items: what the columns would, with the radar's archive (its cap counts
+  // every done item together) and the canceled state filter.
+  function radarShown(items, f, now, limits) {
     var out = [];
-    columns(items, f, now).forEach(function (c) { out = out.concat(c.items); });
+    columns(filterItems(items, f, now, limits, false), f).forEach(function (c) { out = out.concat(c.items); });
     return out;
   }
 
@@ -569,6 +617,7 @@
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, workAttention: workAttention, blockReason: blockReason,
     unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, chosen: chosen, hidesDone: hidesDone, hideDoneStates: hideDoneStates, filterCount: filterCount, matches: matches, filterItems: filterItems,
+    ARCHIVE: ARCHIVE, archiveLimits: archiveLimits, archived: archived, archivedCounts: archivedCounts, archivedText: archivedText,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
     groupStreams: groupStreams, sectorStreams: sectorStreams, NO_STREAM: NO_STREAM,
@@ -709,8 +758,6 @@
       ready.addEventListener('change', function () { prefs.ready = ready.checked; save(); draw(); });
       var hideDone = h('input', { type: 'checkbox', id: 'work-hide-done', 'data-focus-key': 'work-hide-done', checked: hidesDone(prefs) });
       hideDone.addEventListener('change', function () { prefs.state = hideDoneStates(prefs, hideDone.checked); save(); draw(); });
-      var older = h('input', { type: 'checkbox', id: 'work-show-older', checked: prefs.older });
-      older.addEventListener('change', function () { prefs.older = older.checked; save(); draw(); });
       return h('div', { class: 'work-filters' }, text,
         streams.length ? sel2('group', 'Group by', [['stream', 'Group by stream'], ['assignee', 'Group by assignee']], prefs.group || 'stream') : null,
         streams.length && mode() === 'radar' ? sel2('sectors', 'Radar sectors', [['streams', 'Sectors: streams'], ['labels', 'Sectors: labels']], prefs.sectors || 'streams') : null,
@@ -721,8 +768,7 @@
         c.assignees.length || prefs.assignee.length ? multi('assignee', 'Assignee', 'Anyone', ['assignee', 'assignees'], c.assignees.map(function (a) { return [a, a]; })) : null,
         sel('session', 'With or without a session', [['has', 'Has a session'], ['none', 'No session']]),
         h('label', { class: 'work-check', for: 'work-ready-only' }, ready, 'Ready only'),
-        h('label', { class: 'work-check', for: 'work-hide-done' }, hideDone, 'Hide done'),
-        h('label', { class: 'work-check', for: 'work-show-older' }, older, 'Show older'));
+        h('label', { class: 'work-check', for: 'work-hide-done' }, hideDone, 'Hide done'));
     }
 
     // byId finds an item of the view by ID; counts are the owner items' unblock counts. Both are made once per draw.
@@ -866,18 +912,48 @@
     // board is the columns in a frame that scrolls sideways when they do not fit: a thin scrollbar stays visible, and
     // the frame's edge fades on the side where more columns are.
     // A column scrolls inside itself and draws COLUMN_PAGE cards at a time, so a long one does not make the page long.
-    function board(items, now, lane) {
-      var grid = h('div', { class: 'work-board', 'data-scroll-key': 'work-board-' + lane }, columns(items, prefs, now).map(function (col) {
+    // archiveLine is "N archived · Show" (or Hide while they show), which reveals the archived done items in every view
+    // and lane (work.md, "The Work page", Archived done items); nothing when there are none.
+    function archiveLine(n, lane) {
+      if (!n) return null;
+      return h('p', { class: 'work-archived', 'data-lane': lane }, h('span', { text: archivedText(n) + ' · ' }),
+        h('button', { class: 'btn small', type: 'button', 'data-focus-key': 'work-archived-' + lane, 'aria-pressed': String(!!prefs.older),
+          'aria-label': (prefs.older ? 'Hide ' : 'Show ') + archivedText(n) + ' done items', text: prefs.older ? 'Hide' : 'Show',
+          onclick: function () { prefs.older = !prefs.older; save(); drawItems(); } }));
+    }
+
+    // radarArchive is the radar panel's archive line, one node kept across draws, so a press on it that a snapshot's
+    // redraw falls into still clicks.
+    var radarArchiveLine = null;
+    function radarArchive(n) {
+      if (!radarArchiveLine) {
+        var text = h('span'), button = h('button', { class: 'btn small', type: 'button', 'data-focus-key': 'work-archived-radar',
+          onclick: function () { prefs.older = !prefs.older; save(); drawItems(); } });
+        radarArchiveLine = { node: h('p', { class: 'work-archived', 'data-lane': 'radar' }, text, button), text: text, button: button };
+      }
+      var l = radarArchiveLine;
+      l.node.hidden = !n;
+      l.text.textContent = archivedText(n) + ' · ';
+      l.button.textContent = prefs.older ? 'Hide' : 'Show';
+      l.button.setAttribute('aria-pressed', String(!!prefs.older));
+      l.button.setAttribute('aria-label', (prefs.older ? 'Hide ' : 'Show ') + archivedText(n) + ' done items');
+      return l.node;
+    }
+
+    function board(items, lane, archivedN) {
+      var grid = h('div', { class: 'work-board', 'data-scroll-key': 'work-board-' + lane }, columns(items, prefs).map(function (col) {
         var key = lane + ':' + col.state;
         var page = columnPage(col.items, colLimit[key]);
         var more = page.rest ? h('button', { class: 'btn small work-more', type: 'button', 'data-focus-key': 'work-more-' + key,
           text: 'Show ' + Math.min(COLUMN_PAGE, page.rest) + ' more (' + page.rest + ' left)',
           onclick: function () { colLimit[key] = page.shown.length + COLUMN_PAGE; drawItems(); } }) : null;
         return h('section', { class: 'work-col', 'aria-label': col.name },
-          h('h3', { title: col.meaning }, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) })),
+          h('h3', { title: col.meaning }, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) +
+            (col.state === 'done' && archivedN ? ' · ' + archivedText(archivedN) : '') })),
           h('div', { class: 'work-col-body', 'data-scroll-key': 'work-col-' + key },
             col.items.length ? page.shown.map(card) : h('p', { class: 'note', text: 'Nothing here.' }), more,
-            col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null));
+            col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null,
+            col.state === 'done' ? archiveLine(archivedN, lane) : null));
       }));
       var frame = h('div', { class: 'work-board-frame' }, grid);
       function edges() {
@@ -987,7 +1063,7 @@
 
     // radarView draws the filtered items on the radar, which keeps its canvas between draws: by state from the edge
     // (backlog) to the centre (done), in a sector per first label, with a provider mark per session on the item.
-    function radarView(items) {
+    function radarView(all, now, limits) {
       var R = root.LabRadar;
       if (!radar) {
         var legend = workLegend();
@@ -996,7 +1072,8 @@
       }
       radar.setOwnerItems(ownerRows());
       radar.setFilterCount(filterCount(prefs));
-      var shown = radarShown(items, prefs, Date.now());
+      var shown = radarShown(all, prefs, now, limits);
+      var archivedN = archivedCounts(all, prefs, now, limits, false).total;
       var groups = radarGroups(shown, sectorStreams(view, prefs));
       var tones = {};
       var blips = shown.map(function (it) {
@@ -1018,7 +1095,8 @@
       caption += ' ' + shown.length + ' of ' + view.items.length + ' shown.';
       if (radarBox.parentNode !== itemsHost) { itemsHost.appendChild(radarBox); radar.attached(); }
       var head = R.panelHead({ count: shown.length, noun: ['item', 'items'], sectors: groups.sectors.length, sectorNoun: ['group', 'groups'], total: view.items.length, extras: [] });
-      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption, { head: head });
+      if (archivedN) caption += ' ' + archivedText(archivedN) + (prefs.older ? ', shown.' : ', not shown.');
+      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption, { head: head, headAction: radarArchive(archivedN) });
     }
 
     // workLegend explains the work radar with the radar's own drawing of each mark.
@@ -1076,23 +1154,26 @@
     function drawItems() {
       index();
       prefs._streams = groupStreams(view, prefs);
-      var items = filterItems(view.items, prefs);
+      var now = Date.now(), limits = archiveLimits(p);
       if (mode() === 'radar') {
         if (!radarBox || radarBox.parentNode !== itemsHost) U.clear(itemsHost);
-        radarView(items);
+        radarView(view.items, now, limits);
         return;
       }
+      var items = filterItems(view.items, prefs, now, limits, true);
+      var archivedN = archivedCounts(view.items, prefs, now, limits, true).lanes;
       var restore = UI.captureState(itemsHost);
       U.clear(itemsHost);
       itemsHost.appendChild(h('div', { class: 'work-lanes' }, lanes(items, view.items, prefs.lane, prefs._streams).map(function (lane) {
-        var counts = lane.counts;
+        var counts = lane.counts, gone = archivedN[lane.key] || 0;
         return h('section', { class: 'work-lane', 'data-lane': lane.key, 'aria-label': lane.name },
           h('div', { class: 'work-lane-head' }, h('h2', { text: lane.name }),
             lane.stream ? h('span', { class: 'sub work-lane-scope', text: lane.stream.scope_kind === 'tracker_project' ? 'Linear project' : lane.stream.scope_kind === 'label' ? 'label ' + lane.stream.scope_ref : 'paths only' }) : null,
             lane.proposal ? makeStreamButton(lane.proposal) : null,
-            h('span', { class: 'work-lane-counts', text: counts.in_progress + ' in progress · ' + counts.in_review + ' in review · ' + counts.blocked + ' blocked' })),
-          lane.items.length ? (mode() === 'board' ? board(lane.items, Date.now(), lane.key) : list(lane.items, lane.key)) :
-            h('p', { class: 'note empty', text: 'No items in this lane match the filters.' }));
+            h('span', { class: 'work-lane-counts', text: counts.in_progress + ' in progress · ' + counts.in_review + ' in review · ' + counts.blocked + ' blocked' +
+              (gone ? ' · ' + archivedText(gone) : '') })),
+          lane.items.length ? (mode() === 'board' ? board(lane.items, lane.key, gone) : h('div', null, list(lane.items, lane.key), archiveLine(gone, lane.key))) :
+            h('div', null, h('p', { class: 'note empty', text: 'No items in this lane match the filters.' }), archiveLine(gone, lane.key)));
       })));
 
       restore();
@@ -1256,7 +1337,14 @@
       node: node,
       headerControls: headerControls,
       setContext: function (c) { ctx = c; },
-      update: function (project) { p = project || p; if (shown && !view) header(); },
+      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once.
+      update: function (project) {
+        var before = p;
+        p = project || p;
+        if (!shown) return;
+        if (!view) { header(); return; }
+        if (before && (before.done_keep_days !== p.done_keep_days || before.done_max_items !== p.done_max_items)) drawItems();
+      },
       show: function () { shown = true; draw(); open(); },
       hide: function () { shown = false; close(); },
       stop: function () { shown = false; close(); document.removeEventListener('visibilitychange', onVisibility); if (radar) radar.stop(); },

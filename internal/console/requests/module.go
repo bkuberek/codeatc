@@ -170,7 +170,7 @@ func (m *Module) noticeDue(key string) bool {
 // notifyOwner puts a notice of the console in the owner's inbox, naming the session it is about. A notice that cannot
 // be written is logged: the refusal it reports has been answered anyway.
 func (m *Module) notifyOwner(ctx context.Context, about, text string) {
-	err := m.st.InTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+	err := m.st.InTx(context.WithoutCancel(ctx), func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
