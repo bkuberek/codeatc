@@ -321,6 +321,7 @@ func TestAJoinTokenOfTheOwnerAPI(t *testing.T) {
 			{protocol.CreateJoinToken{MachineName: "ok", ExpiresInMs: protocol.MaxJoinTokenLifetimeMs}, http.StatusCreated},
 			{protocol.CreateJoinToken{MachineName: "late", ExpiresInMs: protocol.MaxJoinTokenLifetimeMs + 1}, http.StatusBadRequest},
 			{protocol.CreateJoinToken{MachineName: "Bad_Name"}, http.StatusBadRequest},
+			{protocol.CreateJoinToken{MachineName: "auto"}, http.StatusBadRequest},
 			{map[string]any{"machine_name": 7}, http.StatusBadRequest},
 		} {
 			if r := owner.post(protocol.PathJoinTokens, tt.body); r.StatusCode != tt.want {

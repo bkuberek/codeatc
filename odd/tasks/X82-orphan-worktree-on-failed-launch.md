@@ -39,3 +39,7 @@ Checks: `go test -race ./internal/daemon/terminal/` and `./internal/daemon/` pas
 ## Not done
 
 Q2 findings 1, 2 and 4 are other tasks.
+
+## Merge with main (X80)
+
+X80's per-lane cleanup lock and keyed-lock type landed on `main` first. The merge keeps both: `failSpawn`, `failOpened`, `sessionMayRun` and `dropAddedWorktree` as above, and `main`'s `lockWorktreePath`, which compares paths by the real path of their directory, so `dropAddedWorktree` takes the same worktree path lock as a removal and an add. `failSpawn` does not take the lane's cleanup lock: that lock serializes the child cleanups of a ledger entry (a managed stop, the start watch's dead-pane report, a cleanup retry), and a failed launch has no entry, stops no scope, and runs before any start watch of its launch. A relaunch's worktree that an older entry records was found there, not added, so the failure leaves it alone.
