@@ -1,14 +1,19 @@
 package coordinators_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -26,13 +31,23 @@ func TestSwitchStopsCoordinatorLaunchInFlight(t *testing.T) {
 	} {
 		t.Run(tc.path+"_"+tc.sw, func(t *testing.T) {
 			var armed atomic.Bool
+			var once sync.Once
 			reached, release := make(chan struct{}), make(chan struct{})
-			r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+			unblock := func() { armed.Store(false); once.Do(func() { close(release) }) }
+			r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(ctx context.Context, sql string, _ []any) {
 				if strings.Contains(sql, "FROM repository_checkouts WHERE repository_id") && armed.Swap(false) {
-					reached <- struct{}{}
-					<-release
+					close(reached)
+					guard, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					select {
+					case <-release:
+					case <-guard.Done():
+						t.Errorf("timed out waiting for query hook release: %v", guard.Err())
+					}
 				}
 			})}, coordinators.WithTick(time.Hour))
+			// Release before server/store cleanup, including after failed assertions.
+			t.Cleanup(unblock)
 			alpha := r.machine("alpha", protocol.FeatureRoles)
 			p := roleProject(r, "lyra", "autonomous", map[string]any{"max_workers": 5, "launches_per_hour": 0})
 			if tc.path == "role" {
@@ -55,37 +70,42 @@ func TestSwitchStopsCoordinatorLaunchInFlight(t *testing.T) {
 			done := make(chan result, 1)
 			armed.Store(true)
 			go func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				from := protocol.SendFrom{Kind: protocol.FromSession, LaneID: coord.LaneID, Generation: 1}
 				var res result
 				switch tc.path {
 				case "relaunch":
-					res.reply, res.err = alpha.relaunch(coord.LaneID, protocol.LabRelaunch{LaneID: lane})
+					res.reply, res.err = alpha.client.LabRelaunch(ctx, protocol.LabRelaunchRequest{Epoch: alpha.epoch, From: from, LabRelaunch: protocol.LabRelaunch{LaneID: lane}})
 				case "role":
-					res.reply, res.err = alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", Prompt: "Review it"})
+					res.reply, res.err = alpha.client.LabLaunch(ctx, protocol.LabLaunchRequest{Epoch: alpha.epoch, From: from, LabLaunch: protocol.LabLaunch{Role: "reviewer", Prompt: "Review it"}})
 				default:
-					res.reply, res.err = alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "Second task"})
+					res.reply, res.err = alpha.client.LabLaunch(ctx, protocol.LabLaunchRequest{Epoch: alpha.epoch, From: from, LabLaunch: protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "Second task"}})
 				}
 				done <- res
 			}()
 			// The coordinator's request passed gate() and is preparing its launch. A request that finishes without
 			// reaching the hook, or a test that ends first, fails here at once: the hooked query is gone or moved.
+			handshake, cancelHandshake := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancelHandshake()
 			select {
 			case <-reached:
 			case res := <-done:
 				t.Fatalf("the request finished (%+v, %v) without reaching the hooked query: update the hook", res.reply, res.err)
-			case <-t.Context().Done():
-				t.Fatal("the hooked query never ran")
+			case <-handshake.Done():
+				t.Fatal("timed out waiting for the hooked checkout query")
 			}
 			var flipped answer
 			if tc.sw == "pause" {
-				flipped = r.do(http.MethodPost, "/v1/projects/lyra/pause", nil)
+				flipped = switchOwnerRequest(t, r, http.MethodPost, "/v1/projects/lyra/pause", nil)
 			} else {
-				flipped = r.do(http.MethodPost, "/v1/hands-off", map[string]bool{"on": true})
+				flipped = switchOwnerRequest(t, r, http.MethodPost, "/v1/hands-off", map[string]bool{"on": true})
 			}
 			if flipped.status != http.StatusOK {
 				t.Fatalf("switch = %d %s", flipped.status, flipped.body)
 			}
-			close(release)
-			res := <-done
+			unblock()
+			res := waitSwitchResult(t, done, "launch completion after query release")
 
 			// The switch returned before the launch was stored, so the launch is refused: nothing is stored to end.
 			if res.err == nil {
@@ -132,13 +152,23 @@ func TestSwitchStopsApprovalInFlight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var armed atomic.Bool
+			var once sync.Once
 			reached, release := make(chan struct{}), make(chan struct{})
-			r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+			unblock := func() { armed.Store(false); once.Do(func() { close(release) }) }
+			r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(ctx context.Context, sql string, _ []any) {
 				if strings.Contains(sql, "FROM repository_checkouts WHERE repository_id") && armed.Swap(false) {
-					reached <- struct{}{}
-					<-release
+					close(reached)
+					guard, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					select {
+					case <-release:
+					case <-guard.Done():
+						t.Errorf("timed out waiting for query hook release: %v", guard.Err())
+					}
 				}
 			})}, coordinators.WithTick(time.Hour))
+			// Release before server/store cleanup, including after failed assertions.
+			t.Cleanup(unblock)
 			alpha := r.machine("alpha", protocol.FeatureRoles)
 			p := roleProject(r, "lyra", "supervised", map[string]any{"max_workers": 5, "launches_per_hour": 0})
 			r.role(p.ID, map[string]any{"slug": "reviewer", "name": "Reviewer", "home": p.HomeRepository, "lifecycle": "on_demand"})
@@ -148,29 +178,42 @@ func TestSwitchStopsApprovalInFlight(t *testing.T) {
 				t.Fatalf("supervised launch = %+v, %v; want a pending approval", reply, err)
 			}
 
-			done := make(chan answer, 1)
+			type result struct {
+				answer
+				err error
+			}
+			done := make(chan result, 1)
 			armed.Store(true)
 			go func() {
-				done <- r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", map[string]string{"note": "go"})
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				got, err := switchOwnerRequestResult(ctx, r, http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", map[string]string{"note": "go"})
+				done <- result{got, err}
 			}()
+			handshake, cancelHandshake := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancelHandshake()
 			select {
 			case <-reached:
 			case got := <-done:
-				t.Fatalf("the approve finished (%d %s) without reaching the hooked query: update the hook", got.status, got.body)
-			case <-t.Context().Done():
-				t.Fatal("the hooked query never ran")
+				t.Fatalf("the approve finished (%d %s, %v) without reaching the hooked query: update the hook", got.status, got.body, got.err)
+			case <-handshake.Done():
+				t.Fatal("timed out waiting for the hooked checkout query")
 			}
 			var flipped answer
 			if tc.sw == "pause" {
-				flipped = r.do(http.MethodPost, "/v1/projects/lyra/pause", nil)
+				flipped = switchOwnerRequest(t, r, http.MethodPost, "/v1/projects/lyra/pause", nil)
 			} else {
-				flipped = r.do(http.MethodPost, "/v1/hands-off", map[string]bool{"on": true})
+				flipped = switchOwnerRequest(t, r, http.MethodPost, "/v1/hands-off", map[string]bool{"on": true})
 			}
 			if flipped.status != http.StatusOK {
 				t.Fatalf("switch = %d %s", flipped.status, flipped.body)
 			}
-			close(release)
-			if got := <-done; got.status < 400 {
+			unblock()
+			got := waitSwitchResult(t, done, "approval completion after query release")
+			if got.err != nil {
+				t.Fatalf("approval request failed after query release: %v", got.err)
+			}
+			if got.status < 400 {
 				t.Fatalf("approve after the owner's %s returned = %d %s, want a refusal", tc.sw, got.status, got.body)
 			}
 			if live := r.liveWorkers(p.ID); len(live) != 0 {
@@ -178,4 +221,52 @@ func TestSwitchStopsApprovalInFlight(t *testing.T) {
 			}
 		})
 	}
+}
+
+func waitSwitchResult[T any](t *testing.T, done <-chan T, phase string) T {
+	t.Helper()
+	guard, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case got := <-done:
+		return got
+	case <-guard.Done():
+		t.Fatalf("timed out waiting for %s: %v", phase, guard.Err())
+	}
+	var zero T
+	return zero
+}
+
+func switchOwnerRequest(t *testing.T, r *rig, method, path string, body any) answer {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := switchOwnerRequestResult(ctx, r, method, path, body)
+	if err != nil {
+		t.Fatalf("switch request %s: %v", path, err)
+	}
+	return got
+}
+
+// Return errors to the test goroutine rather than calling Fatal in a request goroutine.
+func switchOwnerRequestResult(ctx context.Context, r *rig, method, path string, body any) (answer, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return answer{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.srv.URL+path, bytes.NewReader(raw))
+	if err != nil {
+		return answer{}, err
+	}
+	req.Header.Set("Content-Type", protocol.MediaJSON)
+	req.Header.Set(console.HeaderTailscaleLogin, ownerLogin)
+	req.Header.Set("Origin", baseURL)
+	req.AddCookie(r.ckie)
+	resp, err := r.owner.Do(req)
+	if err != nil {
+		return answer{}, err
+	}
+	defer resp.Body.Close()
+	raw, err = io.ReadAll(resp.Body)
+	return answer{status: resp.StatusCode, body: raw}, err
 }
