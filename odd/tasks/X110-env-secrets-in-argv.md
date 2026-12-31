@@ -38,3 +38,7 @@ A security review of the first version asked for three changes.
 - `variables.list()` is only the environment of `atcd`'s own tmux clients; its comment says a pane's variables never go through it.
 
 Tests: `TestPaneScriptRemovesTheFileWhenSourcingFails` runs the script under the machine's `/bin/sh` and under bash started as `sh` for each readonly name, and asserts the file is gone (fails on the first version on macOS and wherever bash is installed). `TestPaneCommandRefusesAReadonlyShellName` and `TestPaneCommandRefusesANULValue` cover the refusals and that nothing is written. `TestBindSweepsStalePaneEnvFiles` covers the sweep and what it leaves; `TestBindWithoutPaneEnvDirectory` covers a state directory without the directory.
+
+## Purge fix
+
+CI on a merge batch failed `setup-local`: after `atcd teardown --purge` the state directory was still there, because `pane-env/` (made once a terminal session opens) was not on the purge list. `purgeState` now removes the files directly in `pane-env/`, which includes the leftover temp files (`env-*`), and then the directory when empty; deployment.md lists `pane-env/` in the state table and in Teardown. `TestSetupJoinsInstallsAndTearsDown` writes pane-env files before `teardown --purge` and asserts that only the unknown file is left.
