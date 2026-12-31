@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -91,7 +92,7 @@ func (m *Module) superviseAll(ctx context.Context) {
 		return
 	}
 	for _, p := range projects {
-		err := m.supervise(ctx, p, handsOff, roles)
+		err := m.recovered(func() error { return m.supervise(ctx, p, handsOff, roles) })
 		if ctx.Err() != nil {
 			return
 		}
@@ -104,9 +105,33 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		m.mu.Unlock()
 		if err != nil && err.Error() != last {
-			m.log.Warn("a project's coordinator could not be looked after", "project", p.Slug, "error", err)
+			if panicked := (*supervisePanic)(nil); errors.As(err, &panicked) {
+				m.log.Error("a project's coordinator could not be looked after: the step panicked", "project", p.Slug, "error", err, "stack", string(panicked.stack))
+			} else {
+				m.log.Warn("a project's coordinator could not be looked after", "project", p.Slug, "error", err)
+			}
 		}
 	}
+}
+
+// supervisePanic is a panic in one project's step of superviseAll, with its stack.
+type supervisePanic struct {
+	value any
+	stack []byte
+}
+
+func (e *supervisePanic) Error() string { return fmt.Sprintf("panic: %v", e.value) }
+
+// recovered runs one project's step of superviseAll and returns a panic in it as a *supervisePanic, which superviseAll
+// logs, with the stack, once until the error changes, as it logs any other failure: the loop has no other recover, so
+// one bad row would otherwise take the console down at every start (X117).
+func (m *Module) recovered(f func() error) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = &supervisePanic{value: v, stack: debug.Stack()}
+		}
+	}()
+	return f()
 }
 
 // supervise looks after the standing sessions a project has: its coordinator, and each of its standing roles
@@ -190,7 +215,7 @@ func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, c
 	if err != nil {
 		return err
 	}
-	body := StartRequest{Resume: resume}
+	body := StartRequest{Resume: resume, resumeAttempted: resume}
 	if resume {
 		notice := ResumeNotice(current.Generation+1, deref(current.EndReason))
 		body.Prompt, body.notice = &notice, true
@@ -345,7 +370,8 @@ func (m *Module) restart(ctx context.Context, tx *store.Tx, p store.Project, cur
 	}
 	req := terminal.RelaunchRequest{
 		Resume: body.Resume, Prompt: prompt, Model: body.Model, Effort: body.Effort, Repository: home.ID, Directory: directory, Name: body.Name,
-		ResumeSkipped: verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
+		ResumeAttempted: body.resumeAttempted,
+		ResumeSkipped:   verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
 		Safety: body.safety,
 	}
 	if body.AddDirs != nil || body.CodexConfig != nil {
@@ -668,6 +694,9 @@ type StartRequest struct {
 	// Override starts or restarts it over the machine's safeties that a first request was refused for: the owner's
 	// route only, never a schedule's start.
 	Override bool `json:"override"`
+	// resumeAttempted lets the console's restart resume the conversation a resumed generation that bound no provider
+	// session ID tried to resume (terminal.RelaunchRequest.ResumeAttempted).
+	resumeAttempted bool
 	// notice says Prompt is the console's resume notice, which the lane does not keep as its task.
 	notice bool
 	// safety is the route's: checked, or over the safeties. The console's own restarts and a schedule's start check
