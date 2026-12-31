@@ -31,3 +31,15 @@ The owner asked to see a worker's subagents under it on the radar, off by defaul
 
 - The Sessions list's table does not show the subagents; only the radar asked for them.
 - No captured fixture has a sidecar: the discovery test adds sidecars to the captured subagent case.
+
+## Review fixes
+
+The review (verdict CHANGES) found that one odd subagent entry could cost a machine its whole snapshot, and asked for robustness tests and two cuts in polling cost.
+
+- **An entry always validates.** A row whose `subagent_list` held an entry with an empty ID, an ID over 128 bytes or a type over 128 bytes failed `SessionRow.Validate`, and `atcd` then dropped the machine's snapshot on every heartbeat. A file named `agent-.jsonl` gave the empty ID, a long file name or Codex thread ID the long one, and a Codex `agent_role` went into `type` uncut. `merge.ListSubagents`, which builds the list for both providers, now cuts `type` and `task` to one line of 120 bytes, sets a time before 1970 to none, and leaves out an entry that `protocol.Subagent.Validate` (now exported, and what the row's check calls) still refuses; the `subagents` count keeps it. No other field can fail: `active` is a bool, and the list is cut to 16.
+- **Finished subagents cost no stat.** The sidecar of a finished subagent is looked at again only when its transcript's size or time changes.
+- **The head is read once.** The first record is read until it is whole (a newline, or 64 KiB without one); a whole first record without a `timestamp` is not read again as the transcript grows.
+- **Spec.** `session-discovery.md`, "Subagents", says how an entry is kept valid, that an unparsable sidecar keeps the last values, and when the sidecar and the first record are read again.
+- **The migration stays 0056** in the commit; the coordinator renumbers it at merge.
+
+Tests: `TestListSubagentsLeavesOutWhatARowRefuses` and `TestSubagentListStaysValidWithALongRoleOrID` (merge), `TestClaudeSubagentWithABadNameOrTypeKeepsTheRowValid`, `TestClaudeSubagentSidecarsThatCannotBeRead` (not an object, over 4 KiB, a folder; rejects counted once and no re-read), `TestClaudeSubagentListHoldsSixteen`, `TestFinishedClaudeSubagentIsNotLookedAtAgain` and `TestSubagentHeadIsReadOnceItsFirstRecordIsWhole` (discovery). The rig's counting file system reports each read range. `go test -race` of `internal/protocol`, `internal/discovery/...`, `internal/daemon/...`, `internal/store` and `internal/console/...` on SQLite, `internal/store` and `internal/console` on Postgres 16 in tmpfs (with the migration numbered 0051 for the runs), every `TestRadar` browser test, and the stress gate on the subagent tests of discovery, merge and protocol (20 runs each under load with `-race`): pass.

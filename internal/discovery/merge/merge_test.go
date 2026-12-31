@@ -2,6 +2,7 @@ package merge_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -520,5 +521,28 @@ func TestNestedAgentsLoseThePaneWhereverTheyRun(t *testing.T) {
 	}
 	if s := byPID[501]; s.Pane == nil || s.Pane.Target() != plain.Target() {
 		t.Errorf("the owner's session keeps its pane: %+v", s.Pane)
+	}
+}
+
+// A Codex spawn with a role longer than a row accepts, or a thread ID that long, never makes the row invalid: the
+// role is cut and the thread left out of the list (it still counts).
+func TestSubagentListStaysValidWithALongRoleOrID(t *testing.T) {
+	var r codexRig
+	longID := strings.Repeat("f", 200)
+	r.addProc(p(10, 1, "codex"), false, []string{"--no-daemon"}, "")
+	r.addThread("parent", 10, "/w", false, t0, codex.Source{Name: "cli"})
+	r.addThread("child", 10, "/w", false, t0.Add(time.Minute), codex.Source{Subagent: true, ParentThreadID: "parent", Role: strings.Repeat("role\n", 40)})
+	r.addThread(longID, 10, "/w", false, t0.Add(2*time.Minute), codex.Source{Subagent: true, ParentThreadID: "parent"})
+	s := r.join(t0, nil)[0]
+	if s.Subagents != 2 || len(s.SubagentList) != 1 || s.SubagentList[0].ID != "child" {
+		t.Fatalf("subagents = %d, subagent_list = %+v", s.Subagents, s.SubagentList)
+	}
+	if typ := s.SubagentList[0].Type; len(typ) > protocol.MaxSubagentTask || strings.Contains(typ, "\n") || !strings.HasPrefix(typ, "role role") {
+		t.Errorf("type = %q", typ)
+	}
+	for _, sub := range s.SubagentList {
+		if err := sub.Validate(); err != nil {
+			t.Errorf("%+v: %v", sub, err)
+		}
 	}
 }

@@ -20,10 +20,12 @@ type Subagent struct {
 	Active         bool   `json:"active"`
 }
 
-// MaxSubagents bounds a row's subagent_list, and MaxSubagentTask a subagent's task in bytes.
+// MaxSubagents bounds a row's subagent_list, MaxSubagentTask a subagent's task in bytes, and MaxSubagentID its id and
+// type in bytes.
 const (
 	MaxSubagents    = 16
 	MaxSubagentTask = 120
+	MaxSubagentID   = 128
 )
 
 // SubagentTask makes a task one line of at most MaxSubagentTask bytes: line breaks and tabs become spaces, runs of
@@ -46,16 +48,24 @@ func validSubagents(list []Subagent) error {
 		return errors.New("subagent_list holds at most 16 entries")
 	}
 	for _, s := range list {
-		switch {
-		case s.ID == "" || len(s.ID) > 128:
-			return errors.New("a subagent has an id of at most 128 bytes")
-		case len(s.Type) > 128:
-			return errors.New("a subagent's type is at most 128 bytes")
-		case len(s.Task) > MaxSubagentTask || strings.ContainsAny(s.Task, "\r\n"):
-			return errors.New("a subagent's task is one line of at most 120 bytes")
-		case s.StartedAt < 0 || s.LastActivityAt < 0:
-			return errors.New("a subagent's times are epoch milliseconds")
+		if err := s.Validate(); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// Validate checks one entry of a subagent_list as a row's Validate does; discovery drops an entry it refuses.
+func (s Subagent) Validate() error {
+	switch {
+	case s.ID == "" || len(s.ID) > MaxSubagentID:
+		return errors.New("a subagent has an id of at most 128 bytes")
+	case len(s.Type) > MaxSubagentID:
+		return errors.New("a subagent's type is at most 128 bytes")
+	case len(s.Task) > MaxSubagentTask || strings.ContainsAny(s.Task, "\r\n"):
+		return errors.New("a subagent's task is one line of at most 120 bytes")
+	case s.StartedAt < 0 || s.LastActivityAt < 0:
+		return errors.New("a subagent's times are epoch milliseconds")
 	}
 	return nil
 }

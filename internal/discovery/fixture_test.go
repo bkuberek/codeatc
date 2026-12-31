@@ -133,11 +133,16 @@ type countingFS struct {
 	paths     map[string]int
 	// onAccess, when set, is told the path of every stat, listing and read.
 	onAccess func(path string)
+	// onRead, when set, is told every read range.
+	onRead func(path string, off int64, n int)
 }
 
 func (c *countingFS) ReadRange(path string, off int64, n int) ([]byte, error) {
 	if c.onAccess != nil {
 		c.onAccess(path)
+	}
+	if c.onRead != nil {
+		c.onRead(path, off, n)
 	}
 	data, err := c.FS.ReadRange(path, off, n)
 	c.reads++

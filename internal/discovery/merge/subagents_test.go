@@ -2,6 +2,7 @@ package merge_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,5 +46,24 @@ func TestFinishedAndQuietSubagentsCopy(t *testing.T) {
 	}
 	if merge.FinishedSubagents(nil) != nil || merge.SubagentsQuiet(nil) != nil {
 		t.Error("an empty list stays empty")
+	}
+}
+
+func TestListSubagentsLeavesOutWhatARowRefuses(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	all := []protocol.Subagent{
+		{ID: "", Active: true},
+		{ID: strings.Repeat("x", protocol.MaxSubagentID+1), Active: true},
+		{ID: strings.Repeat("y", protocol.MaxSubagentID), Active: true, Type: strings.Repeat("t", 300), Task: "two\nlines", StartedAt: -5, LastActivityAt: -1},
+	}
+	got := merge.ListSubagents(now, all)
+	if len(got) != 1 || got[0].ID != all[2].ID {
+		t.Fatalf("list = %+v", got)
+	}
+	if s := got[0]; s.Validate() != nil || len(s.Type) > protocol.MaxSubagentTask || s.Task != "two lines" || s.StartedAt != 0 || s.LastActivityAt != 0 {
+		t.Errorf("entry = %+v (%v)", s, s.Validate())
+	}
+	if all[2].Type != strings.Repeat("t", 300) {
+		t.Error("the caller's list was changed")
 	}
 }

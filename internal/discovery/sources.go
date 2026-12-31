@@ -56,9 +56,14 @@ type subFile struct {
 	size int64
 	mod  time.Time
 	scan *scan
-	// started is the timestamp of the first record, once read; startTried says it was looked for at this size.
+	// started is the timestamp of the first record, once read; startTried says it was looked for at this size, and
+	// startDone that the first record was whole, so it is never read again.
 	started    time.Time
 	startTried int64
+	startDone  bool
+	// factsSize and factsMod are the transcript's size and time when its facts were last looked at.
+	factsSize int64
+	factsMod  time.Time
 	// meta is what the sidecar agent-<hex>.meta.json says, metaAt the sidecar's size and time when it was read.
 	meta     claude.SubagentMeta
 	metaSize int64
@@ -583,21 +588,27 @@ const (
 
 // readSubagentFacts reads what a subagent's entry needs beyond its transcript's size and time: the time of its first
 // record, once, and its sidecar again whenever the sidecar's size or time changes (session-discovery.md, "Subagents").
+// A finished subagent whose transcript has not changed since is left alone: its sidecar is not even looked at.
 func (e *Engine) readSubagentFacts(sub *subFile) {
-	if sub.started.IsZero() && sub.size > 0 && sub.startTried != sub.size {
+	if sub.meta.Finished && sub.size == sub.factsSize && sub.mod.Equal(sub.factsMod) {
+		return
+	}
+	sub.factsSize, sub.factsMod = sub.size, sub.mod
+	if !sub.startDone && sub.size > 0 && sub.startTried != sub.size {
 		sub.startTried = sub.size
 		if head, err := e.readRange(sub.path, 0, subagentHeadBytes); err == nil {
+			// Once the first line is whole (or longer than the read), its timestamp is what it is: it is read once.
 			if nl := bytes.IndexByte(head, '\n'); nl >= 0 {
-				head = head[:nl]
+				head, sub.startDone = head[:nl], true
 			} else if len(head) == subagentHeadBytes {
-				head = nil
+				head, sub.startDone = nil, true
 			}
 			var first struct {
 				Timestamp string `json:"timestamp"`
 			}
 			if len(head) > 0 && json.Unmarshal(head, &first) == nil {
 				if ts, err := time.Parse(time.RFC3339Nano, first.Timestamp); err == nil {
-					sub.started = ts.UTC()
+					sub.started, sub.startDone = ts.UTC(), true
 				}
 			}
 		}
@@ -632,7 +643,7 @@ func (e *Engine) claudeSubagents(t *transcript) []protocol.Subagent {
 	for path, sub := range t.subs {
 		s := protocol.Subagent{
 			ID:   strings.TrimPrefix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), "agent-"),
-			Type: protocol.SubagentTask(sub.meta.AgentType), Task: protocol.SubagentTask(sub.meta.Description),
+			Type: sub.meta.AgentType, Task: sub.meta.Description,
 			Active: !sub.meta.Finished && e.now.Sub(sub.mod) < merge.SubagentQuiet,
 		}
 		if !sub.started.IsZero() {

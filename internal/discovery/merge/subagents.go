@@ -17,10 +17,17 @@ const (
 )
 
 // ListSubagents is the subagent_list of a session: the active subagents and those that finished within
-// SubagentLinger, active first, then by last activity (newest first) and ID, at most protocol.MaxSubagents.
+// SubagentLinger, active first, then by last activity (newest first) and ID, at most protocol.MaxSubagents. Each entry
+// is kept within what a row's Validate accepts: its type and task become one short line, a time before 1970 none,
+// and an entry whose ID is empty or too long is left out, so one odd file never costs the machine its snapshot.
 func ListSubagents(now time.Time, all []protocol.Subagent) []protocol.Subagent {
 	var out []protocol.Subagent
 	for _, s := range all {
+		s.Type, s.Task = protocol.SubagentTask(s.Type), protocol.SubagentTask(s.Task)
+		s.StartedAt, s.LastActivityAt = max(s.StartedAt, 0), max(s.LastActivityAt, 0)
+		if s.Validate() != nil {
+			continue
+		}
 		if s.Active || now.Sub(time.UnixMilli(s.LastActivityAt)) < SubagentLinger {
 			out = append(out, s)
 		}
@@ -94,7 +101,6 @@ func codexSubagents(now time.Time, threads []Thread, ids []string) []protocol.Su
 		if t.Name != "" {
 			s.Task = t.Name
 		}
-		s.Task = protocol.SubagentTask(s.Task)
 		if t.Tail != nil {
 			if !t.Tail.LastAt.IsZero() {
 				s.LastActivityAt = t.Tail.LastAt.UnixMilli()
