@@ -457,3 +457,46 @@ func TestAnOSOnlyTestIsNotStressedButAnyOtherSkipStillFails(t *testing.T) {
 		})
 	}
 }
+
+// A t.Log line that carries the marker, followed by an ordinary skip, is an ordinary skip (review of CI17).
+func TestAMarkerInEarlierLogOutputDoesNotExemptAnOrdinarySkip(t *testing.T) {
+	plan := "./alpha\t-\t^(TestMac)$"
+	log := "=== RUN   TestMac\n    alpha_test.go:3: os-only: needs darwin\n    alpha_test.go:4: no tmux\n--- SKIP: TestMac (0.00s)\n"
+	rows, err := record(log+log, plan, "sqlite", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Skip != 2 || rows[0].OSOnly != "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if got := logNeeds(log + log); got != "" {
+		t.Fatalf("logNeeds = %q", got)
+	}
+}
+
+// The rounds of one test must declare the same OS, in the verifier's input and in the local script's rule alike.
+func TestRoundsOfOneTestMustDeclareTheSameOS(t *testing.T) {
+	plan := "./alpha\t-\t^(TestMac)$"
+	darwin := "=== RUN   TestMac\n    mac_test.go:9: os-only: needs darwin\n--- SKIP: TestMac (0.00s)\n"
+	windows := "=== RUN   TestMac\n    mac_test.go:9: os-only: needs windows\n--- SKIP: TestMac (0.00s)\n"
+	rows, err := record(darwin+windows, plan, "sqlite", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Skip != 2 || rows[0].OSOnly != "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	for name, log := range map[string]string{
+		"mixed OS":        darwin + windows,
+		"ordinary round":  darwin + "=== RUN   TestMac\n    mac_test.go:3: no tmux\n--- SKIP: TestMac (0.00s)\n",
+		"no skip":         "--- PASS: TestMac (0.00s)\n",
+		"marker not last": "=== RUN   TestMac\n    mac_test.go:3: os-only: needs darwin\n    mac_test.go:4: other\n--- SKIP: TestMac (0.00s)\n",
+	} {
+		if got := logNeeds(log); got != "" {
+			t.Errorf("%s: logNeeds = %q", name, got)
+		}
+	}
+	if got := logNeeds(darwin + darwin); got != "darwin" {
+		t.Fatalf("logNeeds = %q", got)
+	}
+}

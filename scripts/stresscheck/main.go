@@ -43,8 +43,8 @@ type result struct {
 var packagePattern = regexp.MustCompile(`^\./[A-Za-z0-9._/-]+$`)
 var tagsPattern = regexp.MustCompile(`^(-|[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*)$`)
 
-// osOnlyPattern matches the skip message internal/testos.Only writes.
-var osOnlyPattern = regexp.MustCompile(`os-only: needs ([a-z0-9,]+)\s*$`)
+// osOnlyPattern matches a whole log line that is the skip message internal/testos.Only writes: "    file_test.go:9: os-only: needs darwin".
+var osOnlyPattern = regexp.MustCompile(`^\s+[^\s:]+:[0-9]+: os-only: needs ([a-z0-9,]+)\s*$`)
 
 var namePattern = regexp.MustCompile(`^Test[A-Z0-9_][A-Za-z0-9_]*$`)
 
@@ -199,39 +199,72 @@ func record(output, plan, backend string, count int) ([]result, error) {
 	var rows []result
 	for _, t := range selected {
 		r := result{Package: t.Package, Name: t.Name, Backend: backend, Rounds: count}
-		marked, needs := 0, ""
-		for i, line := range lines {
+		for _, line := range lines {
 			if strings.HasPrefix(line, "--- PASS: "+t.Name+" (") {
 				r.Pass++
 			}
 			if strings.HasPrefix(line, "--- SKIP: "+t.Name+" (") {
 				r.Skip++
-				if os := skipOS(lines, i); os != "" && (needs == "" || needs == os) {
-					marked++
-					needs = os
-				}
 			}
 			if strings.HasPrefix(line, "--- FAIL: "+t.Name+" (") {
 				r.Fail++
 			}
 		}
-		if r.Skip > 0 && marked == r.Skip {
-			r.OSOnly = needs
+		if needs, ok := skipNeeds(lines)[t.Name]; ok && r.Skip > 0 && len(needs) == r.Skip && uniform(needs) {
+			r.OSOnly = needs[0]
 		}
 		rows = append(rows, r)
 	}
 	return rows, nil
 }
 
-// skipOS returns the systems a skipped test needs when its skip message carries the internal/testos marker. Go
-// prints the message, indented, between the "=== RUN" line and the "--- SKIP" line at index i.
-func skipOS(lines []string, i int) string {
-	for j := i - 1; j >= 0 && strings.HasPrefix(lines[j], "    "); j-- {
-		if m := osOnlyPattern.FindStringSubmatch(lines[j]); m != nil {
-			return m[1]
+// skipNeeds returns, for each test with a skipped round in a go test -v log, the declared OS of each skipped round: ""
+// for a round whose skip reason is not the internal/testos message. A round's reason is the log line Go prints just before
+// its "--- SKIP" line (t.Skip logs its message and then stops the test), never an earlier t.Log line.
+func skipNeeds(lines []string) map[string][]string {
+	needs := map[string][]string{}
+	for i, line := range lines {
+		rest, ok := strings.CutPrefix(line, "--- SKIP: ")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, " (")
+		declared := ""
+		if i > 0 {
+			if m := osOnlyPattern.FindStringSubmatch(lines[i-1]); m != nil {
+				declared = m[1]
+			}
+		}
+		needs[name] = append(needs[name], declared)
+	}
+	return needs
+}
+
+// uniform reports whether every round declared the same, non-empty OS. This is the one rule both stresscheck record and
+// scripts/stress.sh (through "stresscheck osonly") apply.
+func uniform(needs []string) bool {
+	for _, n := range needs {
+		if n == "" || n != needs[0] {
+			return false
 		}
 	}
-	return ""
+	return len(needs) > 0
+}
+
+// logNeeds returns the OS a go test -v log's skipped tests need when every skipped round of every test declared one and
+// the rounds of a test agree, as a sorted comma-separated list; "" when any skip is ordinary or the rounds disagree.
+func logNeeds(output string) string {
+	var systems []string
+	for _, needs := range skipNeeds(strings.Split(output, "\n")) {
+		if !uniform(needs) {
+			return ""
+		}
+		if !slices.Contains(systems, needs[0]) {
+			systems = append(systems, needs[0])
+		}
+	}
+	slices.Sort(systems)
+	return strings.Join(systems, ",")
 }
 func verify(plan string, rows []result) error {
 	_, err := verifyNotes(plan, rows)
@@ -404,7 +437,7 @@ func readChunkResults(directory string) ([]result, error) {
 }
 func run(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: stresscheck plan FILE | verify PLAN DIRECTORY | record LOG PACKAGE TAGS PATTERN ROUNDS DESTINATION BACKEND")
+		return errors.New("usage: stresscheck plan FILE | verify PLAN DIRECTORY | osonly LOG | record LOG PACKAGE TAGS PATTERN ROUNDS DESTINATION BACKEND")
 	}
 	switch args[0] {
 	case "plan":
@@ -449,6 +482,18 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Println("stress: all selected tests passed on at least one backend, with no failures")
+		return nil
+	case "osonly":
+		// stress.sh: prints the OS every skipped test of a log needs, or nothing (and exits 1) when any skip is ordinary.
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		needs := logNeeds(string(data))
+		if needs == "" {
+			return errors.New("not every skip declares one OS")
+		}
+		fmt.Println(needs)
 		return nil
 	case "record":
 		if len(args) != 8 {

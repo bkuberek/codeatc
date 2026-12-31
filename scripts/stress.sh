@@ -140,9 +140,7 @@ trap 'exit 130' INT TERM
 echo "stress: $count runs of each test, with -race, on CPUs ${cpus:-all} beside $loaders busy loops"
 failed=0
 n=0
-if [ -n "${STRESS_RESULTS:-}" ]; then
-	bounded go build -o "$work/stresscheck" ./scripts/stresscheck
-fi
+bounded go build -o "$work/stresscheck" ./scripts/stresscheck
 while IFS=$'\t' read -r dir pkgtags pattern assigned_runs; do
 	[ -n "$dir" ] || continue
 	n=$((n + 1))
@@ -180,10 +178,10 @@ while IFS=$'\t' read -r dir pkgtags pattern assigned_runs; do
 			# Go prints a test's skip reason before its --- SKIP line.
 			grep -E -B 1 -m 1 -- '^--- SKIP' "$log" | head -n 1 || true
 		fi
-		# Every run skipped for a declared OS reason (internal/testos): nothing to stress on this machine.
-		osonly=$(grep -c -- '^ *[^ ]*: os-only: needs ' "$log" || true)
-		if [ "$passed" -eq 0 ] && [ "$skipped" -gt 0 ] && [ "$osonly" -eq "$skipped" ]; then
-			echo "stress: not stressed: $(grep -o -m 1 -- 'os-only: needs [a-z0-9,]*' "$log" | sed 's/^os-only: //') for $pattern"
+		# Every run skipped for a declared OS reason (internal/testos): nothing to stress on this machine. The reason is
+		# the skip's own message, and the rounds of a test must agree on the OS: stresscheck applies the CI rule.
+		if [ "$passed" -eq 0 ] && [ "$skipped" -gt 0 ] && needs=$("$work/stresscheck" osonly "$log" 2>/dev/null); then
+			echo "stress: not stressed: needs $needs for $pattern"
 		elif [ "$passed" -eq 0 ] && [ -z "${STRESS_RESULTS:-}" ]; then
 			# A gate that ran nothing proves nothing: a pattern that matches no test, or tests that all skip.
 			failed=1
