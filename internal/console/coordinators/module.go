@@ -142,6 +142,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("GET "+PathStream, m.getStream)
 	r.Owner("PATCH "+PathStream, m.updateStream)
 	r.Owner("DELETE "+PathStream, m.removeStream)
+	r.Owner("POST "+PathStreamSkip, m.skipTrackerProject)
 	r.Owner("GET "+PathProject+"/brief", m.getBrief)
 	r.Owner("POST "+PathProject+"/coordinator", m.restartCoordinator)
 	r.Owner("PUT "+PathProject+"/coordinator", m.adoptCoordinator)

@@ -1048,14 +1048,26 @@
         } });
     }
 
-    // proposalLine lists the Linear projects among the items that no stream claims, each with Make a stream.
+    // dismissButton adds a Linear project the line proposes to the project's stream_skip (work.md, "Streams"): it is not
+    // proposed again until the owner clears the list in Settings or makes a stream for it.
+    function dismissButton(proposal) {
+      var name = proposal.name || proposal.id;
+      return h('button', { class: 'btn small work-dismiss-stream', type: 'button', text: 'Dismiss', 'data-dismiss': proposal.id,
+        'aria-label': 'Dismiss the Linear project ' + name + ': do not propose a stream for it', onclick: function (e) {
+          e.stopPropagation();
+          e.target.disabled = true;
+          UI.run(API.skipTrackerProject(p.id, proposal.id), 'Dismissed ' + name + '.').then(function (r) { if (!r) e.target.disabled = false; });
+        } });
+    }
+
+    // proposalLine lists the Linear projects among the items that no stream claims, each with Make a stream and Dismiss.
     function proposalLine() {
       var list = (view && view.stream_proposals) || [];
       if (!list.length || !SL) return null;
       var parts = [list.length + (list.length === 1 ? ' Linear project has' : ' Linear projects have') + ' no stream: '];
       list.forEach(function (x, i) {
         if (i) parts.push(', ');
-        parts.push(h('span', { class: 'work-proposal', text: (x.name || x.id) + ' (' + x.count + ') ' }), makeStreamButton(x));
+        parts.push(h('span', { class: 'work-proposal', text: (x.name || x.id) + ' (' + x.count + ') ' }), makeStreamButton(x), ' ', dismissButton(x));
       });
       return h('p', { class: 'note work-proposals', role: 'status' }, parts);
     }

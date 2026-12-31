@@ -15,8 +15,8 @@ import (
 )
 
 // A Linear project in scope without a stream is proposed above the filters; Make a stream makes one, after which the
-// lanes and the radar's sectors go by stream, the Group by choice keeps the Linear project lanes one click away, and
-// Settings lists the stream (work.md, "Streams").
+// lanes and the radar's sectors go by stream, Dismiss puts the other one in stream_skip, the Group by choice keeps the
+// Linear project lanes one click away, and Settings lists the stream, with buttons named for it (work.md, "Streams").
 func TestWorkStreamsFromLinearProjects(t *testing.T) {
 	binary := chromium(t)
 	client, token := linearFixtureClient(t)
@@ -59,6 +59,14 @@ func TestWorkStreamsFromLinearProjects(t *testing.T) {
 				t.Fatalf("streams = %+v, %v", streams, err)
 			}
 
+			// Dismiss, named for its Linear project, adds the other one to stream_skip and empties the line; its lane stays.
+			p.waitFor(`document.querySelector('.work-proposals [data-dismiss="00000000-0000-4000-8000-000000000001"]')?.getAttribute('aria-label')==='Dismiss the Linear project Alpha service: do not propose a stream for it'`)
+			p.read(`String(__browserClick(document.querySelector('.work-proposals [data-dismiss="00000000-0000-4000-8000-000000000001"]')))`)
+			p.waitFor(`!document.querySelector('.work-proposals') && document.querySelector('[data-lane="project:00000000-0000-4000-8000-000000000001"]')`)
+			if got, err := w.st.GetProject(t.Context(), w.project.ID); err != nil || len(got.StreamSkip) != 1 || got.StreamSkip[0] != "00000000-0000-4000-8000-000000000001" {
+				t.Fatalf("stream_skip = %v, %v", got.StreamSkip, err)
+			}
+
 			// Group by assignee puts back the Linear project lanes.
 			p.read(`(() => { const s = document.querySelector('[data-focus-key="work-group"]'); s.value = 'assignee'; s.dispatchEvent(new Event('change', {bubbles: true})); return 'ok'; })()`)
 			p.waitFor(`Array.from(document.querySelectorAll('.work-lane h2')).map(n=>n.textContent).join(',')==='Alpha service,Beta service'`)
@@ -74,6 +82,8 @@ func TestWorkStreamsFromLinearProjects(t *testing.T) {
 			p.navigate(w.base + "/#/projects/" + w.project.ID + "/settings?section=streams")
 			p.waitFor(`Array.from(document.querySelectorAll('#settings-streams .stream-card')).map(n=>n.dataset.stream).join(',')==='web,beta-service'`)
 			p.waitFor(`document.querySelector('[data-stream="beta-service"]').textContent.includes('Linear project 00000000-0000-4000-8000-000000000002')`)
+			p.waitFor(`Array.from(document.querySelectorAll('[data-stream="beta-service"] button')).map(b=>b.getAttribute('aria-label')).join(',')==='Move Beta service up,Move Beta service down,Edit Beta service,Remove Beta service'`)
+			p.waitFor(`document.querySelector('#settings-streams .stream-skip')?.textContent.startsWith('1 Linear project is not proposed')`)
 			p.shoot("settings")
 			if errs := p.errs(); len(errs) > 0 {
 				t.Fatal(errs)

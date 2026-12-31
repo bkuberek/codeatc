@@ -1070,7 +1070,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.handle_changed` | owner | session | `from`, `to` |
 | `session.role_changed` | owner (adopting or releasing a coordinator or a standing role's session), or system (letting go of one at `manual` or after it ended) | session | `from`, `to`, `project_id` |
 | `role.created`, `role.updated`, `role.deleted` | owner (system for `role.updated` when the console lets go of an adopted session that ended) | project | Release A7: [roles.md](./roles.md#events) |
-| `stream.created`, `stream.updated`, `stream.deleted` | owner, or system for `stream.created` of a stream the console makes from the tracker (`streams_from_tracker` `create`) | project | `stream_id`, `slug` and the fields that changed with their values (`stream.created`: every field; `stream.updated`: `fields` and each changed one; `stream.deleted`: `skipped`, the tracker project it added to `stream_skip`); never the notes file's contents. [Workstreams](#workstreams) |
+| `stream.created`, `stream.updated`, `stream.deleted` | owner, or system for `stream.created` of a stream the console makes from the tracker (`streams_from_tracker` `create`) | project | `stream_id`, `slug` and the fields that changed with their values (`stream.created`: every field; `stream.updated`: `fields` and each changed one, and `skipped` when a scope change added a tracker project to `stream_skip`; `stream.deleted`: `skipped`, the tracker project it added to `stream_skip`); never the notes file's contents. [Workstreams](#workstreams) |
 | `session.answer_sent` | session (the coordinator whose `atc_answer` typed it) | session (the worker) | `generation`, `key` (the key sequence, when the answer was keys), `text_bytes` (the size of the typed text, never the text), `enter` |
 | `session.command_sent` | session (the coordinator whose `atc_command` typed it) | session (the worker) | `command` (what was typed: `/compact`, `/clear` or `/new`), `generation`, `instructions_bytes` (the size of `/compact`'s instructions, never their text) |
 | `session.command_queued` | session (the coordinator whose `atc_command` with `when_idle` queued it) | session (the worker) | `command_id`, `command`, `generation`, `instructions_bytes`, `expires_at`, `replaced_command_id` (when it replaced one) |
@@ -1165,7 +1165,7 @@ Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for vi
 
 ## Workstreams
 
-A project's optional **workstreams** (streams), from slice W1 of [proposal 0012](../proposals/0012-workstreams.md): a named part of its work, selected by a tracker project (a Linear project), by a label, or by paths in the repository, with an optional notes file and an optional cap of workers. A project with no stream behaves exactly as before: the table holds no row of it and `sessions.stream_id` is NULL. What the Work view does with streams is in [work.md, "Streams"](./work.md#streams).
+A project's optional **workstreams** (streams), from slice W1 of [proposal 0012](../proposals/0012-workstreams.md): a named part of its work, selected by a tracker project (a Linear project), by a label, or by paths in the repository, with an optional notes file and an optional cap of workers. A project with no stream behaves as before, but for one line: the table holds no row of it and `sessions.stream_id` is NULL, and the Work page proposes its Linear projects as streams when its tracker reads Linear in scope `mine` or with explicit `projects` and `streams_from_tracker` is `propose`, the default; **Dismiss** silences a proposal ([work.md, "Streams"](./work.md#streams)). What the Work view does with streams is in [work.md, "Streams"](./work.md#streams).
 
 ```sql
 CREATE TABLE workstreams (
@@ -1198,7 +1198,7 @@ The project's stream settings are columns of `projects`. All are stored and vali
 | Column | Values | Default | Read from |
 |---|---|---|---|
 | `streams_from_tracker` | `propose`: the Work page shows **Make a stream** for a Linear project no stream claims; `create`: the console makes the stream | `propose` | W1 |
-| `stream_skip` | Linear project UUIDs, in lowercase, at most 100, that `create` leaves alone | `{}` | W1 |
+| `stream_skip` | Linear project UUIDs, in lowercase, at most 100, that the Work page does not propose and `create` leaves alone | `{}` | W1 |
 | `leads_allowed` | Whether the project's coordinator may start on-demand leads | true | W4 |
 | `lead_depth` | 2 or 3 | 2 | W4 |
 | `max_leads` | 1 to 12 | 3 | W4 |
@@ -1219,7 +1219,7 @@ A change of these columns alone moves no machine's desired state, which does not
 
 **A tracker change** keeps the streams. A `tracker_project` stream of a project that no longer reads Linear matches no item, and Settings says so beside it.
 
-**Deleting a stream** with a live session (its coordinator, or a session whose `stream_id` names it) is `409 stream_in_use`, naming the session. Ended sessions keep their history through `ON DELETE SET NULL`. Deleting a `tracker_project` stream adds its tracker project to `stream_skip`, so `create` does not make it again; making a stream for that tracker project, by hand or with **Make a stream**, takes it off. The owner clears the list in Settings.
+**Deleting a stream** with a live session (its coordinator, or a session whose `stream_id` names it) is `409 stream_in_use`, naming the session. Ended sessions keep their history through `ON DELETE SET NULL`. Deleting a `tracker_project` stream, or changing its scope to another, adds its tracker project to `stream_skip`, so the Work page does not propose it and `create` does not make it again; so does **Dismiss** of a proposal (`POST /v1/projects/{project}/stream-skip`). Making a stream for that tracker project, by hand, with **Make a stream** or by changing a stream's scope to it, takes it off. A change that would add to a list that holds 100 already is refused with `409 stream_skip_full`, and writes nothing: the owner clears the list in Settings first.
 
 A change of a stream moves the project's `updated_at`, which an open Work view reads to see its streams changed.
 

@@ -16,6 +16,8 @@ import (
 const (
 	PathStreams = "/v1/projects/{project}/streams"
 	PathStream  = "/v1/projects/{project}/streams/{stream}"
+	// PathStreamSkip adds a Linear project to the project's stream_skip: the Work page's Dismiss of a proposal.
+	PathStreamSkip = "/v1/projects/{project}/stream-skip"
 )
 
 // StreamView is a stream as the owner's API answers it: its row, with its scope and notes as objects.
@@ -265,6 +267,28 @@ func (m *Module) removeStream(w http.ResponseWriter, r *http.Request, owner cons
 	}
 	m.hub.Poke()
 	protocol.WriteJSON(w, http.StatusOK, map[string]string{"id": s.ID})
+	return nil
+}
+
+// skipTrackerProject is `POST /v1/projects/{project}/stream-skip`, `{"id"}`: Dismiss of a Linear project the Work
+// page proposes. It answers the list; a full list is stream_skip_full.
+func (m *Module) skipTrackerProject(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := protocol.DecodeBody(w, r, &in); err != nil {
+		return err
+	}
+	p, err := m.project(r.Context(), r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	p, err = m.st.SkipTrackerProject(r.Context(), p.ID, in.ID, owner.Login)
+	if err != nil {
+		return err
+	}
+	m.hub.Poke()
+	protocol.WriteJSON(w, http.StatusOK, map[string]any{"stream_skip": nonNilStrings(p.StreamSkip)})
 	return nil
 }
 

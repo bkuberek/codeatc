@@ -136,6 +136,7 @@ var statuses = map[string]int{
 	CodeFilesUnsupported:         http.StatusConflict,
 	CodeRoleInUse:                http.StatusConflict,
 	CodeStreamInUse:              http.StatusConflict,
+	CodeStreamSkipFull:           http.StatusConflict,
 	CodeRolesUnsupported:         http.StatusConflict,
 	CodeLoginUnsupported:         http.StatusConflict,
 	CodeCLIMissing:               http.StatusConflict,

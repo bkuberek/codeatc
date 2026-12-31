@@ -139,3 +139,8 @@ var projectRefSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // CodeStreamInUse refuses deleting a stream with a live session, and changing its lead while it has a live
 // coordinator.
 const CodeStreamInUse = "stream_in_use"
+
+// CodeStreamSkipFull refuses adding a tracker project to a project's stream_skip when it holds MaxStreamSkip already:
+// deleting a tracker project stream, moving its scope off the tracker project, or dismissing a proposal. The owner
+// clears the list first.
+const CodeStreamSkipFull = "stream_skip_full"

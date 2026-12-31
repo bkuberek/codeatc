@@ -120,7 +120,7 @@
       title: 'Remove ' + s.slug + ' from ' + p.name,
       danger: true,
       submit: 'Remove',
-      intro: 'The stream’s items show under No stream; the tracker is not changed.' + (skip ? ' Its Linear project is not made a stream again automatically until you make one for it.' : ''),
+      intro: 'The stream’s items show under No stream; the tracker is not changed.' + (skip ? ' Its Linear project is not proposed or made a stream again automatically until you make one for it.' : ''),
       onSubmit: function () { return API.removeStream(p.id, s.id); },
     });
   }
@@ -137,8 +137,8 @@
       h('div', { class: 'btn-row wrap' },
         UI.action('button', { class: 'btn small', type: 'button', text: 'Up', 'aria-label': 'Move ' + s.name + ' up', disabled: s.position === 0, onclick: function () { return move(s.position - 1); } }),
         UI.action('button', { class: 'btn small', type: 'button', text: 'Down', 'aria-label': 'Move ' + s.name + ' down', disabled: s.position >= count - 1, onclick: function () { return move(s.position + 1); } }),
-        UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { streamDialog(p, s).then(function (res) { if (res) reload(); }); } }),
-        UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemove(p, s).then(function (res) { if (res) reload(); }); } })));
+        UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + s.name, onclick: function () { streamDialog(p, s).then(function (res) { if (res) reload(); }); } }),
+        UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + s.name, onclick: function () { confirmRemove(p, s).then(function (res) { if (res) reload(); }); } })));
   }
 
   // panel is the stream list of a project's Settings page: it reads the streams again after each change.
@@ -157,7 +157,7 @@
     function reload() { return UI.run(API.streams(p.id)).then(function (r) { if (r) draw(r.streams || []); }); }
     draw(p.streams || []);
     var skipped = (p.stream_skip || []).length;
-    var skipNote = skipped ? h('p', { class: 'note stream-skip' }, skipped + (skipped === 1 ? ' Linear project is' : ' Linear projects are') + ' not made a stream automatically, because you removed its stream. ',
+    var skipNote = skipped ? h('p', { class: 'note stream-skip' }, skipped + (skipped === 1 ? ' Linear project is' : ' Linear projects are') + ' not proposed or made a stream automatically: you removed its stream, moved the stream off it, or dismissed it. ',
       UI.action('button', { class: 'link-btn', type: 'button', text: 'Clear the list', onclick: function () {
         return UI.run(API.updateProject(p.id, { stream_skip: [] }), 'Cleared.').then(function (r) { if (r) skipNote.remove(); });
       } })) : null;

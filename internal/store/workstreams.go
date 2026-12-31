@@ -247,14 +247,70 @@ RETURNING `+streamCols, s.ID, s.ProjectID, s.Slug, s.Name, s.Position, s.ScopeKi
 
 // unskip takes a tracker project off the project's stream_skip: a stream made for it by hand.
 func (q *Queries) unskip(ctx context.Context, p Project, ref string) error {
-	if !slices.Contains(p.StreamSkip, ref) {
-		return nil
+	_, err := q.changeSkip(ctx, p, "", ref)
+	return err
+}
+
+// changeSkip adds a tracker project to the project's stream_skip and takes another off it, in one write; "" is none.
+// It answers whether add joined the list. A list that holds protocol.MaxStreamSkip already, without add, is
+// stream_skip_full: the owner clears it first.
+func (q *Queries) changeSkip(ctx context.Context, p Project, add, remove string) (bool, error) {
+	skip := slices.DeleteFunc(nonNil(slices.Clone(p.StreamSkip)), func(id string) bool { return remove != "" && id == remove })
+	added := add != "" && add != remove && !slices.Contains(skip, add)
+	if added {
+		if len(skip) >= protocol.MaxStreamSkip {
+			return false, protocol.NewError(protocol.CodeStreamSkipFull,
+				"the project %s skips %d Linear projects, the most it may: clear the list in Settings first", p.Slug, protocol.MaxStreamSkip)
+		}
+		skip = append(skip, add)
 	}
-	skip := slices.DeleteFunc(slices.Clone(p.StreamSkip), func(id string) bool { return id == ref })
-	if _, err := q.db.Exec(ctx, "UPDATE projects SET stream_skip = $2 WHERE id = $1", p.ID, nonNil(skip)); err != nil {
-		return fmt.Errorf("store: stream skip: %w", mapErr(err))
+	if len(skip) == len(p.StreamSkip) && !added {
+		return false, nil
 	}
-	return nil
+	if _, err := q.db.Exec(ctx, "UPDATE projects SET stream_skip = $2 WHERE id = $1", p.ID, skip); err != nil {
+		return false, fmt.Errorf("store: stream skip: %w", mapErr(err))
+	}
+	return added, nil
+}
+
+// SkipTrackerProject adds a tracker project to the project's stream_skip, the Work page's Dismiss of a proposal, and
+// writes project.updated with the list. A project already in the list writes nothing; a full list is
+// stream_skip_full; a tracker project a stream claims is invalid.
+func (q *Queries) SkipTrackerProject(ctx context.Context, projectID, trackerProjectID, by string) (Project, error) {
+	id := strings.ToLower(strings.TrimSpace(trackerProjectID))
+	if !protocol.ValidTrackerProjectID(id) {
+		return Project{}, protocol.Invalid("a tracker project ID is a Linear project UUID")
+	}
+	var out Project
+	err := q.atomic(ctx, func(q *Queries) error {
+		p, err := q.lockProject(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		out = p
+		if slices.Contains(p.StreamSkip, id) {
+			return nil
+		}
+		claimed, err := queryAll[idRef](ctx, q.db,
+			"SELECT id FROM workstreams WHERE project_id = $1 AND scope_kind = $2 AND scope_ref = $3", p.ID, protocol.StreamScopeTrackerProject, id)
+		if err != nil {
+			return fmt.Errorf("store: list streams: %w", err)
+		}
+		if len(claimed) > 0 {
+			return protocol.Invalid("a stream of the project %s has the Linear project %s: remove the stream instead", p.Slug, id)
+		}
+		if _, err := q.changeSkip(ctx, p, id, ""); err != nil {
+			return err
+		}
+		if err := q.touchProject(ctx, p.ID); err != nil {
+			return err
+		}
+		if out, err = q.lockProject(ctx, p.ID); err != nil {
+			return err
+		}
+		return q.emit(ctx, OwnerActor(by), protocol.EventProjectUpdated, Subject{SubjectProject, p.ID}, map[string]any{"stream_skip": nonNil(out.StreamSkip)})
+	})
+	return out, err
 }
 
 // streamData is what a stream's event records of it: never the notes file's contents, which the console never reads.
@@ -414,7 +470,9 @@ func (q *Queries) liveStreamSession(ctx context.Context, s Stream) (Session, boo
 }
 
 // UpdateStream applies the fields that differ from the stored ones and writes stream.updated with their names. A
-// patch that changes nothing writes nothing. A lead change while the stream has a live coordinator is stream_in_use.
+// patch that changes nothing writes nothing. A lead change while the stream has a live coordinator is stream_in_use. A
+// scope moved off a tracker project adds it to stream_skip, as a delete does (stream_skip_full when the list is full),
+// and a scope moved onto one takes it off.
 func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, by string) (Stream, error) {
 	if (u.ScopeKind == nil) != (u.ScopeRef == nil) {
 		return Stream{}, protocol.Invalid("a stream's scope changes as its kind and its ref together")
@@ -509,9 +567,22 @@ func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, b
 		}
 		data["position"] = out.Position
 		data["fields"] = fields
-		if next.ScopeKind == protocol.StreamScopeTrackerProject && deref(next.ScopeRef) != deref(cur.ScopeRef) {
-			if err := q.unskip(ctx, p, deref(next.ScopeRef)); err != nil {
+		// A scope moved off a tracker project skips it, as a delete does, so create does not make it again; a scope moved
+		// onto one takes it off the list.
+		if scopeMoved := next.ScopeKind != cur.ScopeKind || deref(next.ScopeRef) != deref(cur.ScopeRef); scopeMoved {
+			var add, remove string
+			if cur.ScopeKind == protocol.StreamScopeTrackerProject {
+				add = deref(cur.ScopeRef)
+			}
+			if next.ScopeKind == protocol.StreamScopeTrackerProject {
+				remove = deref(next.ScopeRef)
+			}
+			added, err := q.changeSkip(ctx, p, add, remove)
+			if err != nil {
 				return err
+			}
+			if added {
+				data["skipped"] = add
 			}
 		}
 		if err := q.touchProject(ctx, cur.ProjectID); err != nil {
@@ -545,7 +616,8 @@ func (q *Queries) moveStream(ctx context.Context, s Stream, position int) error 
 
 // DeleteStream removes a stream and writes stream.deleted. A stream with a live session (its coordinator, or a session
 // whose stream_id names it) is stream_in_use; ended sessions keep their history through ON DELETE SET NULL. A tracker
-// project stream's tracker project joins the project's stream_skip, so `create` does not make it again.
+// project stream's tracker project joins the project's stream_skip, so `create` does not make it again and the Work
+// page does not propose it; a full list is stream_skip_full.
 func (q *Queries) DeleteStream(ctx context.Context, id, by string) error {
 	return q.atomic(ctx, func(q *Queries) error {
 		s, err := q.lockStream(ctx, id)
@@ -568,12 +640,15 @@ func (q *Queries) DeleteStream(ctx context.Context, id, by string) error {
 			return fmt.Errorf("store: order streams: %w", mapErr(err))
 		}
 		data := map[string]any{"stream_id": id, "slug": s.Slug}
-		if ref := deref(s.ScopeRef); s.ScopeKind == protocol.StreamScopeTrackerProject && !slices.Contains(p.StreamSkip, ref) &&
-			len(p.StreamSkip) < protocol.MaxStreamSkip {
-			if _, err := q.db.Exec(ctx, "UPDATE projects SET stream_skip = $2 WHERE id = $1", p.ID, append(nonNil(slices.Clone(p.StreamSkip)), ref)); err != nil {
-				return fmt.Errorf("store: stream skip: %w", mapErr(err))
+		if s.ScopeKind == protocol.StreamScopeTrackerProject {
+			ref := deref(s.ScopeRef)
+			added, err := q.changeSkip(ctx, p, ref, "")
+			if err != nil {
+				return err
 			}
-			data["skipped"] = ref
+			if added {
+				data["skipped"] = ref
+			}
 		}
 		if err := q.touchProject(ctx, s.ProjectID); err != nil {
 			return err

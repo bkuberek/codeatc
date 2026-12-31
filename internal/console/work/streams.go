@@ -101,9 +101,10 @@ func unclaimed(items []ItemView) []StreamProposal {
 	return out
 }
 
-// assignStreams gives each item its stream and answers the proposals: every unclaimed tracker project with propose,
-// and with create only those create leaves alone (stream_skip, or past the limit of streams). A tracker other than
-// Linear has no tracker projects and so no proposal.
+// assignStreams gives each item its stream and answers the proposals: the unclaimed tracker projects not in
+// stream_skip, which the owner dismissed or whose stream the owner removed. With create, only those create leaves
+// alone (past the limit of streams) are proposed. A tracker other than Linear has no tracker projects and so no
+// proposal.
 func (ss streamSet) assign(items []ItemView) []StreamProposal {
 	for i := range items {
 		items[i].Stream = ss.streamOf(items[i].WorkItem)
@@ -111,14 +112,13 @@ func (ss streamSet) assign(items []ItemView) []StreamProposal {
 	if ss.trackerKind != protocol.TrackerLinear {
 		return []StreamProposal{}
 	}
-	all := unclaimed(items)
-	if ss.fromTracker != protocol.StreamsCreate {
-		return all
-	}
 	out := []StreamProposal{}
 	room := protocol.MaxStreams - len(ss.streams)
-	for _, p := range all {
-		if !contains(ss.skip, p.ID) && room > 0 {
+	for _, p := range unclaimed(items) {
+		if contains(ss.skip, p.ID) {
+			continue
+		}
+		if ss.fromTracker == protocol.StreamsCreate && room > 0 {
 			room--
 			continue
 		}

@@ -2,6 +2,7 @@ package work
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -65,12 +66,25 @@ func TestTheFirstStreamWhoseScopeMatchesHasTheItem(t *testing.T) {
 	}
 }
 
-func TestCreateProposesOnlyWhatItLeavesAlone(t *testing.T) {
-	ss := streamSet{trackerKind: protocol.TrackerLinear, fromTracker: protocol.StreamsCreate, skip: []string{searchID}}
-	views := items(protocol.WorkItem{ID: "ENG-1", ProjectID: billingID, ProjectName: "Billing"}, protocol.WorkItem{ID: "ENG-2", ProjectID: searchID, ProjectName: "Search"})
-	proposals := ss.assign(views)
-	if len(proposals) != 1 || proposals[0].ID != searchID {
-		t.Fatalf("proposals = %+v", proposals)
+// A Linear project in stream_skip, dismissed or whose stream the owner removed, is never proposed; with create, the
+// others are proposed only past the limit of streams.
+func TestTheSkipListSilencesProposals(t *testing.T) {
+	views := func() []ItemView {
+		return items(protocol.WorkItem{ID: "ENG-1", ProjectID: billingID, ProjectName: "Billing"}, protocol.WorkItem{ID: "ENG-2", ProjectID: searchID, ProjectName: "Search"})
+	}
+	ss := streamSet{trackerKind: protocol.TrackerLinear, fromTracker: protocol.StreamsPropose, skip: []string{searchID}}
+	if proposals := ss.assign(views()); len(proposals) != 1 || proposals[0].ID != billingID {
+		t.Fatalf("propose: %+v", proposals)
+	}
+	ss.fromTracker = protocol.StreamsCreate
+	if proposals := ss.assign(views()); len(proposals) != 0 {
+		t.Fatalf("create with room: %+v", proposals)
+	}
+	for i := range protocol.MaxStreams {
+		ss.streams = append(ss.streams, store.Stream{Slug: fmt.Sprintf("s%d", i), ScopeKind: protocol.StreamScopeLabel, ScopeRef: ref(fmt.Sprintf("l%d", i))})
+	}
+	if proposals := ss.assign(views()); len(proposals) != 1 || proposals[0].ID != billingID {
+		t.Fatalf("create past the limit: %+v", proposals)
 	}
 }
 

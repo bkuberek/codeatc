@@ -280,6 +280,7 @@
     addStream: function (id, s) { return post('/v1/projects/' + enc(id) + '/streams', s); },       // {"stream": ...}
     updateStream: function (id, stream, patch) { return request('PATCH', streamPath(id, stream), patch); },
     removeStream: function (id, stream) { return request('DELETE', streamPath(id, stream)); },  // {"id"}
+    skipTrackerProject: function (id, trackerProject) { return post('/v1/projects/' + enc(id) + '/stream-skip', { id: trackerProject }); }, // {"stream_skip"}
     pauseProject: function (id) { return post('/v1/projects/' + enc(id) + '/pause'); },
     resumeProject: function (id) { return post('/v1/projects/' + enc(id) + '/resume'); },
     stopProjectWorkers: function (id) { return post('/v1/projects/' + enc(id) + '/stop-workers'); },

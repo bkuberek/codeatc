@@ -1,7 +1,9 @@
 package coordinators_test
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
@@ -97,6 +99,31 @@ func TestStreamRoutes(t *testing.T) {
 	project = r.getProject("shop")
 	if project.StreamsFromTracker != protocol.StreamsCreate || len(project.StreamSkip) != 0 || project.LeadDepth != 3 {
 		t.Fatalf("settings = %+v", project)
+	}
+
+	// Dismiss: a Linear project joins stream_skip once; a full list is 409 stream_skip_full.
+	const searchProject = "0b6f3c1e-2222-4a2b-9c3d-000000000002"
+	got = r.do(http.MethodPost, "/v1/projects/shop/stream-skip", map[string]any{"id": searchProject})
+	var skipped struct {
+		StreamSkip []string `json:"stream_skip"`
+	}
+	got.json(t, &skipped)
+	if got.status != http.StatusOK || len(skipped.StreamSkip) != 1 || skipped.StreamSkip[0] != searchProject {
+		t.Fatalf("dismiss = %d %s", got.status, got.body)
+	}
+	if got := r.do(http.MethodPost, "/v1/projects/shop/stream-skip", map[string]any{"id": "search"}); got.status != http.StatusBadRequest {
+		t.Fatalf("dismiss of a bad ID = %d %s", got.status, got.body)
+	}
+	full := make([]string, 0, protocol.MaxStreamSkip)
+	for i := range protocol.MaxStreamSkip {
+		full = append(full, fmt.Sprintf("0b6f3c1e-9999-4a2b-9c3d-%012d", i))
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/shop", map[string]any{"stream_skip": full}); got.status != http.StatusOK {
+		t.Fatalf("a full list = %d %s", got.status, got.body)
+	}
+	got = r.do(http.MethodPost, "/v1/projects/shop/stream-skip", map[string]any{"id": searchProject})
+	if got.status != http.StatusConflict || !strings.Contains(string(got.body), protocol.CodeStreamSkipFull) {
+		t.Fatalf("dismiss with a full list = %d %s", got.status, got.body)
 	}
 }
 
