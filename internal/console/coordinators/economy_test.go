@@ -56,4 +56,26 @@ func TestTheEconomySettings(t *testing.T) {
 	if v := read().Economy; v.DigestHoldMinutes != 30 || v.DigestMaxItems != 5 {
 		t.Errorf("a refused patch changed the settings: %+v", v)
 	}
+
+	// Short contexts (coordinators.md, "Compaction", "Rules in the coordinator brief"): both 0, off, by default.
+	if p.Economy.CoordinatorCompactAboveTokens != 0 || p.Economy.ReuseBelowTokens != 0 || p.EconomyDefaults.CoordinatorCompactAboveTokens != 0 || p.EconomyDefaults.ReuseBelowTokens != 0 {
+		t.Fatalf("short contexts are not off by default: %+v, %+v", p.Economy, p.EconomyDefaults)
+	}
+	if got := patch(map[string]any{"coordinator_compact_above_tokens": 150000, "reuse_below_tokens": 100000}); got.status != http.StatusOK {
+		t.Fatalf("short contexts patch: %d %s", got.status, got.body)
+	}
+	if v := read().Economy; v.CoordinatorCompactAboveTokens != 150000 || v.ReuseBelowTokens != 100000 || v.DigestHoldMinutes != 30 {
+		t.Fatalf("after the short contexts patch = %+v", v)
+	}
+	for _, bad := range []map[string]any{{"coordinator_compact_above_tokens": -1}, {"reuse_below_tokens": 10000001}, {"reuse_below_tokens": "100000"}} {
+		if got := patch(bad); got.status != http.StatusBadRequest {
+			t.Errorf("patch %v: %d, want 400", bad, got.status)
+		}
+	}
+	if got := patch(map[string]any{"reuse_below_tokens": nil}); got.status != http.StatusOK {
+		t.Fatalf("null patch: %d %s", got.status, got.body)
+	}
+	if v := read().Economy; v.ReuseBelowTokens != 0 || v.CoordinatorCompactAboveTokens != 150000 {
+		t.Fatalf("after null = %+v", v)
+	}
 }

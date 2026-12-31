@@ -76,3 +76,6 @@ func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (te
 func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
+
+// QueueCompactions runs one tick of the compaction of coordinators between tasks.
+func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }

@@ -481,6 +481,18 @@ type CommandSent struct {
 	InstructionsBytes int    `json:"instructions_bytes"`
 }
 
+// CompactionQueued is the data of session.compaction_queued: the console queued /compact for a coordinator between
+// tasks (coordinators.md, "Compaction"). It counts the instructions, never their text.
+type CompactionQueued struct {
+	Command           string `json:"command"`
+	Generation        int    `json:"generation"`
+	InstructionsBytes int    `json:"instructions_bytes"`
+	ContextUsedTokens int64  `json:"context_used_tokens"`
+	ThresholdTokens   int64  `json:"threshold_tokens"`
+	TriggerLaneID     string `json:"trigger_lane_id"`
+	TriggerReason     string `json:"trigger_reason"`
+}
+
 // WorkChanged is the data of session.work_changed: a session's atc_progress changed what it says about its work
 // (work.md, "atc_progress"). It counts the note, never its text, and carries the steps when the session has any.
 type WorkChanged struct {

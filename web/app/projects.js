@@ -67,7 +67,8 @@
   // which resets the key (Number('') would be 0, and 0 turns the hold off).
   function economyPatch(current, values, defaults) {
     var patch = {}, any = false;
-    ['digest_hold_minutes', 'digest_max_items'].forEach(function (k) {
+    ['digest_hold_minutes', 'digest_max_items', 'coordinator_compact_above_tokens', 'reuse_below_tokens'].forEach(function (k) {
+      if (values[k] === undefined) return;
       if (String(values[k] == null ? '' : values[k]).trim() === '') {
         if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
         return;
@@ -869,11 +870,14 @@
   // economyField is the Economy group of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
   // automatic economy behaviour with its default beside it. The defaults keep the behaviour from before economy mode.
   function economyField(p) {
-    var e = p.economy || {}, d = p.economy_defaults || { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: DIGEST_CLASSES.map(function (c) { return c[0]; }) };
+    var e = p.economy || {}, d = p.economy_defaults || { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: DIGEST_CLASSES.map(function (c) { return c[0]; }), coordinator_compact_above_tokens: 0, reuse_below_tokens: 0 };
+    function setting(k) { return e[k] === undefined ? (d[k] || 0) : e[k]; }
     function number(id, value, min, max) { return h('input', { type: 'number', id: id, min: String(min), max: String(max), value: String(value) }); }
     function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
     var hold = number('economy-digest-hold', e.digest_hold_minutes === undefined ? d.digest_hold_minutes : e.digest_hold_minutes, 0, 1440);
     var max = number('economy-digest-max', e.digest_max_items === undefined ? d.digest_max_items : e.digest_max_items, 1, 100);
+    var compact = number('economy-compact-above', setting('coordinator_compact_above_tokens'), 0, 10000000);
+    var reuse = number('economy-reuse-below', setting('reuse_below_tokens'), 0, 10000000);
     var held = e.digest_classes || d.digest_classes;
     var boxes = DIGEST_CLASSES.map(function (c) {
       var box = h('input', { type: 'checkbox', id: 'economy-class-' + c[0], value: c[0], checked: held.indexOf(c[0]) >= 0 });
@@ -881,9 +885,11 @@
     });
     function values() {
       return { digest_hold_minutes: hold.value, digest_max_items: max.value,
-        digest_classes: boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.box.value; }) };
+        digest_classes: boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.box.value; }),
+        coordinator_compact_above_tokens: compact.value, reuse_below_tokens: reuse.value };
     }
-    var current = { digest_hold_minutes: Number(hold.value), digest_max_items: Number(max.value), digest_classes: held };
+    var current = { digest_hold_minutes: Number(hold.value), digest_max_items: Number(max.value), digest_classes: held,
+      coordinator_compact_above_tokens: Number(compact.value), reuse_below_tokens: Number(reuse.value) };
     return {
       name: 'economy', label: '', type: 'custom',
       node: h('div', { class: 'economy-field', 'data-economy': '' },
@@ -894,7 +900,12 @@
           h('span', { class: 'help', text: 'The digest goes at once when this many are held, whatever the hold.' })),
         h('fieldset', { class: 'field economy-classes' }, h('legend', { text: 'Messages the digest holds' }),
           boxes.map(function (b) { return b.node; }), defaultText('all of them'),
-          h('span', { class: 'help', text: 'Unchecked kinds wake the coordinator at once. Your messages, workers’ reports and questions, failures and anything with a deadline within the hold always wake it.' }))),
+          h('span', { class: 'help', text: 'Unchecked kinds wake the coordinator at once. Your messages, workers’ reports and questions, failures and anything with a deadline within the hold always wake it.' })),
+        h('h4', { text: 'Short contexts' }),
+        h('div', { class: 'field' }, h('label', { for: 'economy-compact-above', text: 'Compact the coordinator above (tokens)' }), compact, defaultText(d.coordinator_compact_above_tokens + ' (off)'),
+          h('span', { class: 'help', text: 'Once a worker or role the coordinator launched ends or reports done or in review, the console types /compact at the coordinator’s prompt when it is idle, nothing waits for it and its context is at least this. 0: never.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-reuse-below', text: 'Give a finished worker its next task below (tokens)' }), reuse, defaultText(d.reuse_below_tokens + ' (no limit)'),
+          h('span', { class: 'help', text: 'The coordinator reuses a finished worker only for a task in the same area while its context is under this, and otherwise stops it and launches a fresh one. 0: it gives the next task at once or stops the worker. Idle workers are stopped under Limits and machines.' }))),
       get: values,
       update: function (patch) { var e = economyPatch(current, values(), d); if (e) patch.economy = e; },
     };

@@ -86,6 +86,7 @@ type ContextUse struct {
 	UsedTokens   *int64   `db:"context_used_tokens"`
 	WindowTokens *int64   `db:"context_window_tokens"`
 	Pct          *float64 `db:"context_pct"`
+	TakenAt      int64    `db:"taken_at"`
 }
 
 // LatestContextUse returns the context use of each of the lanes from its newest snapshot of its newest
@@ -95,8 +96,8 @@ func (q *Queries) LatestContextUse(ctx context.Context, laneIDs []string) (map[s
 		return map[string]ContextUse{}, nil
 	}
 	rows, err := queryAll[ContextUse](ctx, q.db, `
-SELECT lane_id, context_used_tokens, context_window_tokens, context_pct FROM (
-  SELECT lane_id, context_used_tokens, context_window_tokens, context_pct,
+SELECT lane_id, context_used_tokens, context_window_tokens, context_pct, taken_at FROM (
+  SELECT lane_id, context_used_tokens, context_window_tokens, context_pct, taken_at,
     row_number() OVER (PARTITION BY lane_id ORDER BY generation DESC, taken_at DESC) AS rn
   FROM session_usage WHERE lane_id = ANY($1::text[])
 ) x WHERE rn = 1`, laneIDs)
