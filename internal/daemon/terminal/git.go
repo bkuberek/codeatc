@@ -78,7 +78,10 @@ type workspace struct {
 	checkout     string
 	worktreePath string
 	branch       string
-	warnings     []string
+	// added says this launch made the worktree, and newBranch that it made the branch too: a launch that fails
+	// later removes what it added (terminal.md, "Launch flow").
+	added, newBranch bool
+	warnings         []string
 	// readOnly are the real paths of a Codex launch's folders it may not write (folders.md, "Who writes").
 	readOnly []string
 }
@@ -186,6 +189,11 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 		if h.worktreeReused != nil {
 			h.worktreeReused(item.LaneID)
 		}
+		// When this launch added the worktree before atcd restarted, the journal says so, and the launch still owns
+		// it: a spawn failure removes it as if just added.
+		if outcome, ok, err := h.host.Applied(ctx, worktreeAddedKey(item.LaunchID)); err == nil && ok {
+			ws.added, ws.newBranch = true, outcome == addedWithBranch
+		}
 		return ws, nil
 	}
 
@@ -207,6 +215,12 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, args...); err != nil {
 		return ws, h.addFailure(item, err)
 	}
+	ws.added, ws.newBranch = true, args[2] == "-b"
+	outcome := addedOnBranch
+	if ws.newBranch {
+		outcome = addedWithBranch
+	}
+	h.markApplied(worktreeAddedKey(item.LaunchID), outcome)
 	return ws, nil
 }
 

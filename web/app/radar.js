@@ -491,14 +491,44 @@
   // HOLLOW tones have no body yet or any more: a session that is starting, one the console cannot hear, one that is done.
   var HOLLOW = { info: true, bad: true, done: true };
 
-  // blipReach is the radius of a blip's disc, what no other blip may overlap: its body and ring, or a station's beacon.
-  // The provider's dot, which sits on the ring, reaches less than the gap between discs beyond it.
+  // blipReach is the radius of a blip's disc, what no other blip may overlap: its body and ring, or a station's beacon,
+  // and its moons' circle when it has moons. The provider's dot, which sits on the ring, reaches less than the gap
+  // between discs beyond it.
   function blipReach(b, many) {
+    var own = ownReach(b, many);
+    return moonCount(b) ? moonOrbit(own) + MOON_SIZE + 0.5 : own;
+  }
+
+  // ownReach is the radius of a blip's body and ring, or a station's beacon, without its moons.
+  function ownReach(b, many) {
     var kind = blipKind(b), s = blipSize(b, many);
     if (kind === 'satellite' || kind === 'group') return s + 1;
     if (kind === 'station') return beaconRadius(s) + 0.75;
     if (b.ring || (b.marks && b.marks.length)) return ringRadius(kind, s) + ringWidth(kind, many) / 2;
     return (kind === 'square' ? s * 1.35 : kind === 'hex' ? s * 1.12 : s) + (HOLLOW[b.tone] ? 0.875 : 0);
+  }
+
+  // Moons ("A blip", Shape): with Subagents on, each active subagent of a session is a 1.2 px dot on a circle 2.6 px
+  // outside the blip's disc, at most MAX_MOONS of them, turning once every MOON_TURN milliseconds. b.moons is how many the
+  // scope draws; a satellite and a group draw none.
+  var MOON_SIZE = 1.2, MOON_GAP = 2.6, MAX_MOONS = 8, MOON_TURN = 12000;
+  function moonCount(b) {
+    var kind = blipKind(b);
+    return kind === 'satellite' || kind === 'group' ? 0 : Math.max(0, Math.min(MAX_MOONS, b.moons | 0));
+  }
+  function moonOrbit(own) { return own + MOON_GAP; }
+
+  // moonPoints are where a blip's moons are drawn now, relative to its centre: spread evenly from an angle its ID
+  // fixes, turning while the scope moves.
+  function moonPoints(b, many, now, moving) {
+    var n = moonCount(b), out = [];
+    if (!n) return out;
+    var orbit = moonOrbit(ownReach(b, many)), base = (hash32(b.id + ':moons') / 4294967296) * TAU + (moving ? (now / MOON_TURN) * TAU : 0);
+    for (var k = 0; k < n; k++) {
+      var a = base + k * TAU / n;
+      out.push({ x: Math.cos(a) * orbit, y: Math.sin(a) * orbit });
+    }
+    return out;
   }
 
   // SATELLITE_REACH is the radius of a satellite's disc.
@@ -621,6 +651,13 @@
       g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
       g.fillStyle = mark; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0, TAU); g.fill();
     });
+    // The moons: the session's active subagents, small dots of its colour round its disc.
+    var moons = moonPoints(b, env.many, now, env.moving);
+    if (moons.length) {
+      g.globalAlpha = lit; g.fillStyle = c;
+      moons.forEach(function (m) { g.beginPath(); g.arc(x + m.x, y + m.y, MOON_SIZE, 0, TAU); g.fill(); });
+      reach = Math.max(reach, moonOrbit(ownReach(b, env.many)) + MOON_SIZE + 0.5);
+    }
     if (b.paused) {
       // Paused: two bars at the blip's top left, clear of its label at the right.
       g.strokeStyle = col.warn; g.globalAlpha = Math.max(alpha, 0.2); g.lineWidth = 1.75;
@@ -900,7 +937,7 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -1213,11 +1250,13 @@
     var displayEntries = [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']];
     if (opts.communications) displayEntries.push(['radio', 'Radio']);
     if (opts.coordinators) displayEntries.push(['team', 'Light a coordinator\'s project']);
+    if (opts.subagents) displayEntries.push(['subagents', 'Subagents']);
     displayEntries.forEach(function (entry) {
       var key = entry[0];
       var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
         display[key] = !display[key];
         if (key === 'radio' && !display.radio) { transmissions = []; U.clear(radioLog); root.clearTimeout(radioTimer); }
+        if (key === 'subagents') { setMoons(); if (W) arrange(Date.now()); showCard(); if (!running) resume(); }
         button.setAttribute('aria-pressed', String(display[key]));
         persistDisplay(); syncToolbar(); drawStatic(); draw(Date.now(), sweepAt(Date.now()));
       } });
@@ -1828,6 +1867,15 @@
     // project, its team and their satellites (lightSet). Null otherwise. The draw asks every frame, so the answer is kept
     // until the blips, the coordinator or the toggle change, and the index until the blips do.
     var lightCache = { blips: null, index: null, id: null, set: null };
+
+    // setMoons gives each blip the moons the scope draws: its active subagents (b.subagents) while the Subagents
+    // display option is on, none while it is off. The moons are part of a blip's disc, so the places follow.
+    function setMoons() {
+      var on = !!(opts.subagents && display.subagents);
+      blips.forEach(function (b) { b.moons = on ? Math.max(0, b.subagents | 0) : 0; });
+    }
+    // cardOptions is what a blip's card is told of the display options: whether it lists the subagents.
+    function cardOptions() { return { subagents: !!(opts.subagents && display.subagents) }; }
     function focusSet(id) {
       if (!display.team || !byId[id]) return null;
       if (lightCache.blips !== blips) { lightCache.blips = blips; lightCache.index = lightIndex(blips); lightCache.id = null; }
@@ -2280,7 +2328,7 @@
       syncItemSelection();
       prompt.hidden = !!b;
       if (!b || !b.card) { U.clear(card); shownCard = null; card.classList.add('hidden'); return; }
-      var content = b.card();
+      var content = b.card(cardOptions());
       var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { if (byId[b.id]) open(byId[b.id]); } };
       var actions = h('div', { class: 'btn-row radar-card-actions' },
         root.LabUI && root.LabUI.action ? root.LabUI.action('button', openProps) : h('button', openProps));
@@ -2772,6 +2820,7 @@
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
       blips.forEach(function (b) { b.angle = angleIn(secByKey[b.sector], b.id); byId[b.id] = b; });
+      setMoons();
       // The drawing's order, by rank (drawRank), and the coordinators, which the labels name first.
       var ranks = [[], [], [], [], [], []];
       stations = new Set();
@@ -2950,7 +2999,7 @@
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
-    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

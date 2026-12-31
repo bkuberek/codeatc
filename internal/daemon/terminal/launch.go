@@ -219,13 +219,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	case item.Provider == protocol.ProviderClaude:
 		var err error
 		if sessionID, err = uuid4(rand.Read); err != nil {
-			h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
+			h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
 			return
 		}
 	}
 	prompt, err := h.promptArgument(item.LaunchID, item.Prompt)
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	var notice []string
@@ -242,7 +242,7 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	}
 	args, err := launchArguments(item, sessionID, prompt, ws.dir, addDirs, notice)
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	spec := tmux.PaneSpec{
@@ -263,7 +263,9 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
+		// tmux may have made the session before the error (a set-option after new-session failed), so the worktree
+		// goes only when no session of the launch is there.
+		h.failOpened(ctx, item, ws, spec.Name, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
 		return
 	}
 	name = spec.Name
@@ -271,8 +273,12 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 
 	facts, failed := h.paneFacts(ctx, name)
 	if failed != nil {
-		_ = h.console.Close(ctx, name)
-		h.failLaunch(item, failed)
+		if err := h.console.Close(ctx, name); err != nil {
+			h.cfg.Logger.Warn("the session of a failed launch could not be closed", "lane", item.LaneID, "error", err)
+			h.failOpened(ctx, item, ws, name, failed)
+			return
+		}
+		h.failSpawn(ctx, item, ws, failed)
 		return
 	}
 	// From here the session is addressed by its ID, which a rename of its name does not change.
