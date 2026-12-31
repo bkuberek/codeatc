@@ -251,6 +251,11 @@ func TestAnEscalationRaisesTheTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The failed attempt must have ended: a live lane is no failed attempt.
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "still live") {
+		t.Errorf("a live lane: %v", err)
+	}
+	r.end(failed.LaneID)
 	for _, tier := range []string{protocol.TierStandard, protocol.TierLight, ""} {
 		_, err := launch(protocol.LabLaunch{Tier: tier, Escalates: failed.Handle, Findings: "x"})
 		if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "an escalation raises the tier; "+failed.Handle+" ran at standard") {
@@ -265,6 +270,11 @@ func TestAnEscalationRaisesTheTier(t *testing.T) {
 	}
 	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle, Findings: strings.Repeat("x", protocol.MaxFindings+1)}); codeOf(err) != protocol.CodeInvalid {
 		t.Errorf("findings over 3 KB: %v", err)
+	}
+
+	// A launch for another item is no escalation of it.
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle, IssueRef: "example-2"}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "example-1") {
+		t.Errorf("a lane of another item: %v", err)
 	}
 
 	up, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.LaneID, Findings: "Tried the cache; the race stays.", Prompt: "Task: fix the race."})
@@ -304,6 +314,43 @@ func TestAnEscalationRaisesTheTier(t *testing.T) {
 		LabLaunch: protocol.LabLaunch{Project: "zeta", Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout, Tier: protocol.TierDeep, Escalates: failed.LaneID}})
 	if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "another project") {
 		t.Errorf("another project's lane: %v", err)
+	}
+}
+
+// With escalation off a launch that names escalates is refused, even under tier_choice fixed: the setting restores the
+// behaviour from before slice E3, and a field the brief never mentions must not lift the owner's fixed tier
+// (coordinators.md, "Escalation").
+func TestEscalatesIsRefusedWhenEscalationIsOff(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureLaunchEffort)
+	repos := []map[string]any{{"repo_url": "https://github.com/example/repo"}}
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": repos,
+		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": alpha.id, "max_workers": 9, "launches_per_hour": 0})
+	coord := r.coordinator(alpha, p.ID)
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed", "default_tier": "light", "escalation": "off"})
+	launch := func(in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+		in.Machine, in.Provider, in.Prompt = "alpha", protocol.ProviderClaude, "Fix the bug."
+		return alpha.launch(coord.LaneID, in)
+	}
+	light, err := launch(protocol.LabLaunch{IssueRef: "example-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.end(light.LaneID)
+	for _, tier := range []string{protocol.TierDeep, protocol.TierStandard} {
+		_, err := launch(protocol.LabLaunch{Tier: tier, IssueRef: "example-1", Escalates: light.LaneID})
+		if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "escalation is off") {
+			t.Errorf("escalates at %s with escalation off: %v", tier, err)
+		}
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, IssueRef: "example-1"}); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "tier_choice is fixed") {
+		t.Errorf("a deep launch under fixed: %v", err)
+	}
+	// The owner's launch is refused too: the rule is off for the project.
+	_, err = alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
+		LabLaunch: protocol.LabLaunch{Project: "example", Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout, Tier: protocol.TierDeep, Escalates: light.LaneID}})
+	if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "escalation is off") {
+		t.Errorf("the owner's escalates with escalation off: %v", err)
 	}
 }
 

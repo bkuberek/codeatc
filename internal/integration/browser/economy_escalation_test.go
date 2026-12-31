@@ -72,6 +72,9 @@ func TestProjectEscalationSettings(t *testing.T) {
 			if set := string(saved.Economy); strings.Contains(set, "tier") || strings.Contains(set, "digest_") {
 				t.Fatalf("the save sent keys that did not change: %s", set)
 			}
+			// Every option's label fits the select, at the phone width too: none is cut off.
+			wait(`(()=>{const s=document.querySelector('#economy-escalation'),cs=getComputedStyle(s),c=document.createElement('canvas').getContext('2d');c.font=cs.fontStyle+' '+cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;
+				return [...s.options].every(o=>c.measureText(o.text).width<=s.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-24)})()`)
 			wait(`(()=>{let field=document.querySelector('[data-economy-escalation]');field.scrollIntoView({block:'start',behavior:'instant'});return document.documentElement.scrollWidth<=innerWidth})()`)
 			if dir := os.Getenv(EnvShots); dir != "" {
 				if err := os.MkdirAll(dir, 0o755); err != nil {

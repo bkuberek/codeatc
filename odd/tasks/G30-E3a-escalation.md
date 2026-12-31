@@ -33,3 +33,12 @@ Branch `feat/economy-e3a`, on slice E1 (which carries E0 and E2). Proposal [0011
 - Review sizing (the reviewer's tier, CI first, fix-range reviews): slice E3b.
 - The Work radar's item card ("2 attempts (light → standard) · 1 review"): with the Usage "Per task" tab, a later slice.
 - The console does not detect a failed attempt itself; the coordinator does, by the brief's rule.
+
+## Review fix
+
+A review of the branch asked for these changes; each has a test that fails without the fix.
+
+- **`escalates` with escalation off.** `escalates` lifted `tier_choice` `fixed` even when `escalation` was `off`, so a coordinator could get a deep launch for an unrelated item by naming any lane. The launch is now refused (`400 invalid`, "escalation is off for this project") when `escalates` is set and the setting is `off`, for a coordinator (in the tier check, before the launch queues) and for the owner (in the launch itself). Specs: coordinators.md, "Escalation".
+- **The failed attempt must have ended, and be for the same item.** A live lane is refused ("stop it first"), and so is a lane whose `issue_ref` differs from the launch's when both name one. Without these, an escalation was a free tier raise under `fixed`, and could put two workers on one task. Specs: coordinators.md, "Escalation" (the list of refusals).
+- **`ON DELETE SET NULL` and the foreign key are tested**, through retention's delete of the failed lane, on SQLite and Postgres (`TestRetentionClearsTheLinkToADeletedFailedLane`). It guards a regression, so it passes on the unfixed code.
+- **The phone select** cut off its owner label; it reads "Ask me which higher tier". The browser test now checks that every option's label fits the select, at desk and phone size.
