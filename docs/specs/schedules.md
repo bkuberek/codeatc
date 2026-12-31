@@ -170,7 +170,7 @@ atc schedule show [--json] [--runs N] <schedule>
 
 ### Why browser only
 
-A schedule persists and acts as the owner after the request that made it is gone. `atcd`'s local socket takes any process with a controlling terminal and no session among its ancestors for the owner ([security.md](./security.md#local-socket)), and an agent can make such a process (a new tmux server, say). So if `atc` could create a schedule, an agent could leave behind work that runs as the owner on a timer. The owner token, which only the browser's sign-in takes and nothing an agent can reach holds, is the one proof of the owner the console has, so every change of a schedule needs it.
+A schedule persists and acts as the owner after the request that made it is gone. `atcd`'s local socket takes any process in an interactive shell (a controlling terminal whose session leader is among its ancestors) and no session among its ancestors for the owner ([security.md](./security.md#local-socket)), and an agent can make such a process (a new tmux server, say). So if `atc` could create a schedule, an agent could leave behind work that runs as the owner on a timer. The owner token, which only the browser's sign-in takes and nothing an agent can reach holds, is the one proof of the owner the console has, so every change of a schedule needs it.
 
 ## UI
 
