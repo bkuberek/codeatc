@@ -15,6 +15,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/redact"
+	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 // removal is one worktree to remove, whoever asked for it: the end of its session, atcd's start, the daily sweep or
@@ -351,39 +352,115 @@ func (h *Handler) initializingWorktree(ctx context.Context, env []string, path s
 	return err == nil && strings.TrimSpace(string(reason)) == initializingLock
 }
 
-// pathLocks hands out one lock for each worktree path, with paths compared by the real path of their directory.
-type pathLocks struct {
+// keyLocks hands out one lock for each key.
+type keyLocks struct {
 	mu   sync.Mutex
-	held map[string]*pathLock
+	held map[string]*keyLock
 }
 
-type pathLock struct {
+type keyLock struct {
 	mu    sync.Mutex
 	users int
 }
 
-// lockWorktreePath waits for the lock of the worktree at path and returns the function that gives it back.
-func (h *Handler) lockWorktreePath(path string) (unlock func()) {
-	key := filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path))
-	paths := &h.worktreePaths
-	paths.mu.Lock()
-	if paths.held == nil {
-		paths.held = map[string]*pathLock{}
+// lock waits for the lock of key and returns the function that gives it back.
+func (k *keyLocks) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.held == nil {
+		k.held = map[string]*keyLock{}
 	}
-	l := paths.held[key]
+	l := k.held[key]
 	if l == nil {
-		l = &pathLock{}
-		paths.held[key] = l
+		l = &keyLock{}
+		k.held[key] = l
 	}
 	l.users++
-	paths.mu.Unlock()
+	k.mu.Unlock()
 	l.mu.Lock()
 	return func() {
 		l.mu.Unlock()
-		paths.mu.Lock()
+		k.mu.Lock()
 		if l.users--; l.users == 0 {
-			delete(paths.held, key)
+			delete(k.held, key)
 		}
-		paths.mu.Unlock()
+		k.mu.Unlock()
 	}
+}
+
+// failSpawn reports a launch that failed after its directory was prepared (terminal.md, "Launch flow"). A worktree the
+// launch added is removed again, and a branch it made with it deleted: nothing ran in them and no ledger entry records
+// them, so left there they would hold the branch with no cleanup or sweep to free it. A worktree the launch found
+// already there (a lane's relaunch, or a retried launch that did not add it before atcd restarted) is the lane's and
+// stays. When the removal fails, or Git keeps the branch, the failure's detail says so.
+func (h *Handler) failSpawn(ctx context.Context, item protocol.LaunchItem, ws workspace, f *failure) {
+	if ws.added {
+		branchErr, err := h.dropAddedWorktree(ctx, ws)
+		switch {
+		case err != nil:
+			h.cfg.Logger.Warn("the worktree of a failed launch could not be removed", "lane", item.LaneID, "error", err)
+			f = &failure{code: f.code, detail: fmt.Sprintf("%s; the worktree %s it added could not be removed (%v): remove it with `git worktree remove %s` in %s",
+				f.detail, ws.worktreePath, err, ws.worktreePath, ws.checkout)}
+		case branchErr != nil:
+			h.cfg.Logger.Warn("the branch of a failed launch was kept", "lane", item.LaneID, "branch", ws.branch, "error", branchErr)
+			f = &failure{code: f.code, detail: fmt.Sprintf("%s; the branch %s it made was kept (%v): a later launch on it starts from where it points, not from a fresh base, so review it in %s and delete it if it holds nothing to keep",
+				f.detail, ws.branch, branchErr, ws.checkout)}
+		}
+	}
+	h.failLaunch(item, f)
+}
+
+// failOpened reports a launch that failed once tmux may have started its session: Open returned an error, or the
+// session's pane could not be read and its session not closed. Its worktree is removed only when no session of the
+// launch is there, because the CLI may run in it; otherwise it is kept and the failure's detail says so.
+func (h *Handler) failOpened(ctx context.Context, item protocol.LaunchItem, ws workspace, name string, f *failure) {
+	if ws.added {
+		if why := h.sessionMayRun(ctx, item, name); why != "" {
+			h.cfg.Logger.Warn("the worktree of a failed launch is kept: its session may still run", "lane", item.LaneID, "reason", why)
+			f = &failure{code: f.code, detail: fmt.Sprintf("%s; the worktree %s it added is kept, because %s: once that session is gone, remove it with `git worktree remove %s` in %s",
+				f.detail, ws.worktreePath, why, ws.worktreePath, ws.checkout)}
+			h.failLaunch(item, f)
+			return
+		}
+	}
+	h.failSpawn(ctx, item, ws, f)
+}
+
+// sessionMayRun says why a session of the launch may still be there, or "" when tmux shows none: no session carries
+// the launch's @lab_launch, and none has the session's name with no @lab_launch (tmux sets the options after it
+// creates the session, so a failure in between leaves it unmarked).
+func (h *Handler) sessionMayRun(ctx context.Context, item protocol.LaunchItem, name string) string {
+	sessions, err := h.listSessions(ctx)
+	switch {
+	case errors.Is(err, tmux.ErrNotFound):
+		return ""
+	case err != nil:
+		return fmt.Sprintf("tmux cannot list its sessions (%s), so its session may still run there", scrub(err.Error()))
+	}
+	for _, s := range sessions {
+		if s.Launch == item.LaunchID || (s.Name == name && s.Launch == "") {
+			return fmt.Sprintf("its tmux session %s is still there", s.Name)
+		}
+	}
+	return ""
+}
+
+// dropAddedWorktree removes a worktree the launch added, without --force so Git keeps one that has changes, and
+// deletes the branch when the launch made it (-d keeps a branch that is not merged). err is the removal's failure,
+// and branchErr the branch deletion's.
+func (h *Handler) dropAddedWorktree(ctx context.Context, ws workspace) (branchErr, err error) {
+	defer h.lockWorktreePath(ws.worktreePath)()
+	env := h.cfg.Environ()
+	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, ws.checkout, "worktree", "remove", ws.worktreePath); err != nil {
+		return nil, err
+	}
+	if ws.newBranch {
+		_, branchErr = h.git(ctx, env, h.cfg.Timing.GitLimit, ws.checkout, "branch", "-d", ws.branch)
+	}
+	return branchErr, nil
+}
+
+// lockWorktreePath waits for the lock of the worktree at path, with paths compared by the real path of their
+// directory, and returns the function that gives it back.
+func (h *Handler) lockWorktreePath(path string) (unlock func()) {
+	return h.worktreePaths.lock(filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path)))
 }

@@ -31,6 +31,16 @@
             "started_at": 1762620487000,
             "last_activity_at": 1762620527046,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "c0de0002-971d-415e-86b6-ee04eadb9c61",
+                "type": "explorer",
+                "task": "<redacted>",
+                "started_at": 1762620498970,
+                "last_activity_at": 1762620527046,
+                "active": false
+              }
+            ],
             "messaging": {
               "queue_capable": true
             }
@@ -84,6 +94,16 @@
             "started_at": 1762620487000,
             "last_activity_at": 1762620527046,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "c0de0002-971d-415e-86b6-ee04eadb9c61",
+                "type": "explorer",
+                "task": "<redacted>",
+                "started_at": 1762620498970,
+                "last_activity_at": 1762620527046,
+                "active": false
+              }
+            ],
             "messaging": {
               "queue_capable": true
             }
@@ -106,6 +126,7 @@
           "lane_id": "01HF7YAT0000000000000007S2",
           "generation": 1,
           "data": {
+            "provider": "codex",
             "generation": 1,
             "model": "gpt-6.2-astra",
             "input_tokens": 35926,

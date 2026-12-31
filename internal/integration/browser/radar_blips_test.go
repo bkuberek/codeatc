@@ -384,8 +384,8 @@ func TestRadarBlipSystem(t *testing.T) {
 				// Pinning a worker lights no team, and its link to its coordinator shows.
 				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerB"))))
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0' && document.querySelector('.radar-scope').dataset.teamLinks === '1'`)
-				// The legend draws the radar's own glyphs: three roles, the satellite and a group, six states, three ring marks.
-				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 14 && document.querySelector('.radar-legend').textContent.includes('Project role') && document.querySelector('.radar-legend').textContent.includes('A group')`)
+				// The legend draws the radar's own glyphs: three roles, the satellite, the moons and a group, six states, three ring marks.
+				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 15 && document.querySelector('.radar-legend').textContent.includes('Project role') && document.querySelector('.radar-legend').textContent.includes('A group')`)
 				// A lost session's option says its state and the flag that draws it lost.
 				p.waitFor(fmt.Sprintf(`/, working, (stalled|unreachable)/.test(document.getElementById(__blipData.blips.find((b) => b.id === %s).optionId).textContent)`, js(lane("stalled"))))
 				satelliteMarks(p, lane("nested"), w.lanes["nested"].Handle)

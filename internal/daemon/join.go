@@ -131,6 +131,9 @@ func machineName(given string) (string, error) {
 	if !protocol.ValidMachineName(name) {
 		return "", fmt.Errorf("%q is no machine name: a name is a lowercase letter, then up to 31 letters, digits or hyphens; give one with --name", name)
 	}
+	if protocol.ReservedMachineName(name) {
+		return "", fmt.Errorf("%q is no machine name: %s (give one with --name)", name, protocol.ReservedMachineNameMessage)
+	}
 	return name, nil
 }
 
