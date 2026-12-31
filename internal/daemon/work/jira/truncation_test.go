@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,10 @@ func TestSnapshotCapMetadata(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", deployment, total), func(t *testing.T) {
 				calls := 0
 				reader, _ := newTestReader(t, deployment, func(w http.ResponseWriter, req *http.Request) {
+					if strings.Contains(req.URL.Query().Get("jql"), "statusCategory = Done") {
+						_, _ = w.Write([]byte(`{"issues":[],"isLast":true,"startAt":0,"total":0}`))
+						return
+					}
 					start := calls * 100
 					calls++
 					if deployment == "data_center" {

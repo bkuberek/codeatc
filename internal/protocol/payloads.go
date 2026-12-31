@@ -530,6 +530,7 @@ const (
 	CommandExpiredTimeout           = "timeout"
 	CommandExpiredLaneEnded         = "lane_ended"
 	CommandExpiredGenerationChanged = "generation_changed"
+	CommandExpiredRoleChanged       = "role_changed"
 )
 
 // CommandExpired is the data of session.command_expired: a pending command was dropped untyped.

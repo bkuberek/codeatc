@@ -354,7 +354,7 @@ func (a *applier) messageReport(ctx context.Context, tx *store.Tx, p *protocol.M
 		return nil
 	}
 	_, _, err = tx.TransitionMessage(ctx, p.MessageID, p.State, store.Transition{
-		Reason: p.Reason, Reply: p.Reply, DeliveredVia: p.DeliveredVia, Actor: a.actor(),
+		Reason: p.Reason, Reply: redactReply(p.Reply), DeliveredVia: p.DeliveredVia, Actor: a.actor(),
 	})
 	return err
 }
@@ -434,8 +434,8 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	return err
 }
 
-// usageWindow records a subscription window reading. The store drops one that arrives within a minute of a stored
-// reading of the same window, and that is not a refusal.
+// usageWindow records a subscription window reading. Within a minute of a stored reading of the same window, the
+// store replaces it with a newer reading and drops an older one; a drop is not a refusal.
 func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageWindow) error {
 	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
 	if err != nil {

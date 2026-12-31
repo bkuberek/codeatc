@@ -15,7 +15,6 @@ import (
 // projects.brief_template; and seeds no setting (data-model.md, "Migrations").
 func TestMigrate0011MovesProjectsToTrackersAndMemories(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0011 on data")
-	s := storetest.OpenUnmigrated(t)
 	ctx := context.Background()
 	migs, err := store.EmbeddedMigrations()
 	if err != nil {
@@ -24,9 +23,7 @@ func TestMigrate0011MovesProjectsToTrackersAndMemories(t *testing.T) {
 	if len(migs) < 11 || migs[10].Name() != "settings_access" {
 		t.Fatalf("migration 11 is not settings_access: %d migrations", len(migs))
 	}
-	if err := s.MigrateWith(ctx, migs[:10]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, 11)
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO machines (id, name, created_at, updated_at) VALUES ('01JE0000000000000000000ALF', 'alpha', 1, 1)`)
 	rawExec(t, url, `INSERT INTO projects (id, slug, name, beads_database, engram_project, created_at, updated_at) VALUES

@@ -8,17 +8,7 @@ import (
 )
 
 func TestMigration0030PreservesSessionsAndParentDeletion(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
-	migrations, err := store.EmbeddedMigrations()
-	if s.Backend() == "sqlite" {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MigrateWith(t.Context(), migrations[:len(migrations)-1]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, newestMigration(t))
 	for _, statement := range []string{
 		`INSERT INTO machines (id, name, created_at, updated_at) VALUES ('machine', 'alpha', 1, 1)`,
 		`INSERT INTO sessions (lane_id, machine_id, provider, kind, role, state, state_at, created_at, updated_at, handle, handle_set_at) VALUES ('parent', 'machine', 'claude', 'managed', 'worker', 'idle', 1, 1, 1, 'example-worker-1', 1)`,

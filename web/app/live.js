@@ -19,6 +19,7 @@
 
   function start() {
     if (source) return;
+    root.clearTimeout(retry);
     source = new root.EventSource(root.LabAPI.eventStreamURL);
     source.addEventListener('event', function (e) {
       var ev;
@@ -31,9 +32,21 @@
       // The browser gave up: the session may be over. Ask, which sends a signed-out browser to sign in.
       setStatus('closed');
       source = null;
-      root.clearTimeout(retry);
-      retry = root.setTimeout(function () { root.LabAPI.session().then(start, function () { /* the call handled it */ }); }, 5000);
+      check(5000);
     };
+  }
+
+  // check asks for the session after `wait` milliseconds and opens the feed again when it answers. A signed-out browser
+  // is on its way to sign in (LabAPI sends it); any other failure (the console restarting behind its proxy) asks again,
+  // the wait doubling up to a minute, so a page left open reconnects once the console is back.
+  function check(wait) {
+    root.clearTimeout(retry);
+    retry = root.setTimeout(function () {
+      root.LabAPI.session().then(start, function (e) {
+        if (source || (e && e.status === 401 && e.code === 'session_required')) return;
+        check(Math.min(wait * 2, 60000));
+      });
+    }, wait);
   }
 
   // watch calls fn (debounced) when an event whose type starts with one of the prefixes arrives, when the feed comes
