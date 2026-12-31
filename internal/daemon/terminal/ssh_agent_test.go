@@ -56,7 +56,10 @@ func TestPaneCommandClearsInheritedSSHAgent(t *testing.T) {
 		if enabled {
 			vars.set("SSH_AUTH_SOCK", "/tmp/beta.sock")
 		}
-		command := paneCommand(vars, "/bin/sh", []string{"-c", `test "${SSH_AUTH_SOCK-}" = "$1"`, "sh", ""})
+		command, _, err := paneCommand(t.TempDir(), vars, "/bin/sh", []string{"-c", `test "${SSH_AUTH_SOCK-}" = "$1"`, "sh", ""})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if enabled {
 			command[len(command)-1] = "/tmp/beta.sock"
 		}
