@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -388,5 +389,115 @@ func TestServeReadinessRefusesForeignHTTPServer(t *testing.T) {
 	case addr := <-bound:
 		t.Fatalf("foreign listener reported as owned: %s", addr)
 	default:
+	}
+}
+
+// A failed retention run is tried again after the retry wait, again and again until one succeeds, and only then
+// waits for the next 03:30 (data-model.md, "Retention"). Another SQLite writer makes the runs fail on the busy
+// timeout, so the test runs on SQLite only; the schedule it checks is the same on both databases.
+func TestFailedRetentionIsRetriedAfterTheRetryWait(t *testing.T) {
+	if storetest.Backend() != "sqlite" {
+		t.Skip("uses a second SQLite writer to make the runs fail")
+	}
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "atc-tower.db")
+	clock := storetest.NewClock(t0)
+	st, err := store.Open(ctx, store.SQLiteURL(path), store.WithClock(clock.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
+	cfg, err := console.LoadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := &fakeTimer{requests: make(chan timerRequest, 8)}
+	logs := &logBuffer{}
+	con, err := console.New(cfg, st, console.WithTimer(timer.after), console.WithLogger(testLogger(logs)),
+		console.WithWatchPoll(20*time.Millisecond), console.WithKeepalive(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(con.Handler())
+	t.Cleanup(srv.Close)
+	t.Cleanup(con.Close)
+	h := &harness{t: t, st: st, clock: clock, con: con, srv: srv, log: logs}
+
+	clock.Set(t0.AddDate(0, 0, -200))
+	ancient := appendEvent(t, h, "console.ancient")
+	clock.Set(t0)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	r := &running{cancel: cancel, done: make(chan error, 1)}
+	go func() { r.done <- con.Run(runCtx, ln) }()
+	first := timer.next(t)
+	nightly, err := store.NextRetentionRun(t0, storetest.TestTimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another writer holds the database through the night's run and its first retry, which both fail on SQLite's
+	// busy timeout.
+	other, err := store.Open(ctx, store.SQLiteURL(path), store.WithoutFileLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	held, release, otherDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		otherDone <- other.InTx(ctx, func(context.Context, *store.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	failedRun := func(fire timerRequest, at time.Time) timerRequest {
+		t.Helper()
+		clock.Set(at)
+		fire.fire <- at
+		select {
+		case retry := <-timer.requests: // after SQLite's 5-second busy timeout
+			if retry.wait != time.Hour {
+				t.Fatalf("wait after the failed run at %s = %s, want the 1h retry", at, retry.wait)
+			}
+			return retry
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the failed run at %s asked for no timer", at)
+		}
+		return timerRequest{}
+	}
+	retry := failedRun(first, nightly)
+	retry = failedRun(retry, nightly.Add(time.Hour))
+	close(release)
+	if err := <-otherDone; err != nil {
+		t.Fatal(err)
+	}
+
+	ran := nightly.Add(2 * time.Hour)
+	clock.Set(ran)
+	retry.fire <- ran
+	next := timer.next(t) // asked after the retry ran
+	if _, err := st.GetEvent(ctx, ancient.Rev); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the retry two hours after the failed run did not run (ancient event: %v); the next wait is %s",
+			err, next.wait)
+	}
+	following, err := store.NextRetentionRun(ran, storetest.TestTimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := following.Sub(ran); next.wait != want {
+		t.Errorf("the wait after the successful retry = %s, want %s, until the next 03:30", next.wait, want)
+	}
+	if err := r.stop(t); err != nil {
+		t.Error(err)
 	}
 }

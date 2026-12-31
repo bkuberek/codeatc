@@ -127,6 +127,9 @@ func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
 	} else if !protocol.ValidMachineName(o.machine) {
 		return o, setup.Usagef("--machine %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens", o.machine)
 	}
+	if protocol.ReservedMachineName(o.machine) {
+		return o, setup.Usagef("--machine %q: %s", o.machine, protocol.ReservedMachineNameMessage)
+	}
 	if o.dataDir != "" {
 		abs, err := filepath.Abs(o.dataDir)
 		if err != nil {

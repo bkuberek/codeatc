@@ -47,11 +47,13 @@ func (c *Console) routes() {
 	c.handleOwner("GET /v1/events/stream", c.streamEvents, true, routeConfig{streaming: true})
 }
 
-// healthz answers 200 while the database answers, so that a supervisor can tell a console that runs from one
-// that can serve. It reveals nothing and takes no credential.
+// healthz answers 200 while the database answers and 503 for any Ping error, whatever it is, so that a
+// supervisor can tell a console that runs from one that can serve. It reveals nothing (the error is logged, not
+// returned) and takes no credential; the Host check still applies.
 func (c *Console) healthz(w http.ResponseWriter, r *http.Request) error {
 	if err := c.st.Ping(r.Context()); err != nil {
-		return err
+		c.log.Error("healthz: the database did not answer", "error", err)
+		return protocol.NewError(protocol.CodeUnavailable, "the database could not answer").WaitFor(unavailableWait)
 	}
 	protocol.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil

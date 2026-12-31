@@ -82,3 +82,6 @@ func Sweeps(m *Module) int64 { return m.sweeps.Load() }
 
 // CommandFires is how many times the loop has handled a firing of the pending commands' timer.
 func CommandFires(m *Module) int64 { return m.commandFires.Load() }
+
+// WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
+func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
