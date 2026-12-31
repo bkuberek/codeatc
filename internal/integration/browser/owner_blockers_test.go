@@ -89,16 +89,18 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// ask stores an open request at the owner about the owner item Print budget, as atc ask --item does.
+			// ask opens a request at the owner about the owner item Print budget through the route atcd forwards atc ask
+			// --item to, so the console tells the open pages, as it does for a real ask.
 			ask := func() string {
 				t.Helper()
-				got, err := w.st.CreateRequest(ctx0, store.NewRequest{ID: w.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
-					ProjectID: w.project.ID, Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget past its cap?",
-					Options: []string{"Raise it", "Keep the cap"}, Detail: "The catalog run needs **two** more batches.", ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()})
+				got, err := w.client.AskRequest(ctx0, protocol.AskRequest{Epoch: w.machine.Epoch,
+					From: protocol.SendFrom{Kind: protocol.FromSession, LaneID: asker.LaneID, Generation: asker.Generation},
+					RequestAsk: protocol.RequestAsk{ID: w.st.NewID(), Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget past its cap?",
+						Options: []string{"Raise it", "Keep the cap"}, Detail: "The catalog run needs **two** more batches.", ExpiresInMs: time.Hour.Milliseconds()}})
 				if err != nil {
 					t.Fatal(err)
 				}
-				return got.Request.ID
+				return got.RequestID
 			}
 			labdCtx, stopLabd := context.WithCancel(context.Background())
 			defer stopLabd()

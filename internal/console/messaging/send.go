@@ -229,6 +229,7 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 		return protocol.SendReply{}, false, nil
 	}
 	var stored []store.Message
+	var skipped []protocol.SkippedRecipient
 	switch msg, err := tx.GetMessage(ctx, id); {
 	case err == nil:
 		stored = []store.Message{msg}
@@ -236,7 +237,7 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 		if stored, err = tx.MessagesByBroadcast(ctx, id); err != nil {
 			return protocol.SendReply{}, false, err
 		}
-		if stored, err = inRecordedOrder(ctx, tx, id, stored); err != nil {
+		if stored, skipped, err = inRecordedOrder(ctx, tx, id, stored); err != nil {
 			return protocol.SendReply{}, false, err
 		}
 	default:
@@ -248,31 +249,36 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 	if stored[0].FromKind != from.kind || stored[0].FromID != from.id {
 		return protocol.SendReply{}, false, protocol.Invalid("this message ID is in use")
 	}
-	reply := replyOf(stored, nil)
+	reply := replyOf(stored, skipped)
 	reply.Duplicate = true
 	return reply, true, nil
 }
 
 // inRecordedOrder gives the rows of a broadcast the order of its event, when it has one (an owner's project message
-// through a machine's route has), so that a retry answers them as the first answer did. A session's project message
-// has no event, and its rows stay as the store reads them.
-func inRecordedOrder(ctx context.Context, tx *store.Tx, id string, rows []store.Message) ([]store.Message, error) {
-	if len(rows) < 2 {
-		return rows, nil
+// through a machine's route has), and the sessions the event says it skipped, so that a retry answers as the first
+// answer did. A session's project message has no event: its rows stay as the store reads them, and it names no
+// skipped session.
+func inRecordedOrder(ctx context.Context, tx *store.Tx, id string, rows []store.Message) ([]store.Message, []protocol.SkippedRecipient, error) {
+	if len(rows) == 0 {
+		return rows, nil, nil
 	}
 	event, err := tx.EventOfSubject(ctx, protocol.EventMessageBroadcastSent, store.Subject{Kind: store.SubjectMessage, ID: id})
 	if errors.Is(err, store.ErrNotFound) {
-		return rows, nil
+		return rows, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sent, err := sentOf(event)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	inEventOrder(rows, sent)
-	return rows, nil
+	var skipped []protocol.SkippedRecipient
+	for _, s := range sent.Skipped {
+		skipped = append(skipped, protocol.SkippedRecipient{LaneID: s.LaneID, Reason: s.Reason})
+	}
+	return rows, skipped, nil
 }
 
 // replyOf describes what was stored.
@@ -487,10 +493,21 @@ func (b *book) resolveCoordinator(ctx context.Context, q *store.Queries, from se
 		return target{}, err
 	}
 	var found []store.Session
+	named := false
 	for _, s := range b.sessions {
-		if s.Role == store.RoleCoordinator && s.ProjectID != nil && *s.ProjectID == p.ID && s.LaneID != from.id {
-			found = append(found, s)
+		if s.Role != store.RoleCoordinator || s.ProjectID == nil || *s.ProjectID != p.ID {
+			continue
 		}
+		if s.LaneID != from.id {
+			found = append(found, s)
+		} else if p.CoordinatorLaneID != nil && *p.CoordinatorLaneID == s.LaneID {
+			named = true
+		}
+	}
+	// The coordinator the project names is the recipient when several are live, so when it is the sender, the
+	// message is to itself.
+	if named && len(found) > 0 {
+		return target{}, protocol.Invalid("a session cannot message itself")
 	}
 	switch len(found) {
 	case 0:

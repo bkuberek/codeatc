@@ -108,7 +108,10 @@
       };
     }
 
+    // The view may be left before the session is read: it then opens no stream (console-api.md, "Leaving a page").
+    var gone = false;
     API.sessionDetail(lane).then(function (r) {
+      if (gone) return;
       session = r.session;
       title.textContent = U.sessionName(session) + ' · ' + session.machine_name;
       sessionLink.setAttribute('href', U.sessionHref(session));
@@ -116,9 +119,9 @@
       if (session.kind === 'observed') observedRow.classList.remove('hidden');
       if (session.state === 'ended') status.textContent = 'This session has ended. Its last screen may still show.';
       open();
-    }, function (e) { status.textContent = UI.messageOf(e); });
+    }, function (e) { if (!gone) status.textContent = UI.messageOf(e); });
 
-    return function () { if (source) source.close(); };
+    return function () { gone = true; if (source) { source.close(); source = null; } };
   }
 
   root.LabPane = { paneView: paneView };

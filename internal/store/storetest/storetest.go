@@ -59,11 +59,10 @@ const (
 
 // server is a Postgres server that tests create databases on.
 type server struct {
-	adminURL     string // a database to run CREATE DATABASE on
-	stop         func() // nil for an external server
-	templateOnce sync.Once
-	templateName string
-	templateErr  error
+	adminURL    string // a database to run CREATE DATABASE on
+	stop        func() // nil for an external server
+	templatesMu sync.Mutex
+	templates   map[int]*pgTemplate // by version; latest is the migrated one
 }
 
 var (
@@ -73,7 +72,7 @@ var (
 	external map[string]*server // external servers used while Run is active
 )
 
-// Run runs a package, removes its migrated templates, and stops any shared
+// Run runs a package, removes its test templates, and stops any shared
 // cluster it started. Use it as os.Exit(storetest.Run(m)) in TestMain.
 func Run(m *testing.M) int {
 	mu.Lock()
@@ -83,14 +82,14 @@ func Run(m *testing.M) int {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, srv := range external {
-		if err := srv.dropTemplate(); err != nil {
-			fmt.Fprintf(os.Stderr, "drop migrated test template: %v\n", err)
+		if err := srv.dropTemplates(); err != nil {
+			fmt.Fprintf(os.Stderr, "drop test templates: %v\n", err)
 			code = 1
 		}
 	}
 	if shared != nil {
-		if err := shared.dropTemplate(); err != nil {
-			fmt.Fprintf(os.Stderr, "drop migrated test template: %v\n", err)
+		if err := shared.dropTemplates(); err != nil {
+			fmt.Fprintf(os.Stderr, "drop test templates: %v\n", err)
 			code = 1
 		}
 		if shared.stop != nil {
@@ -106,33 +105,51 @@ func Run(m *testing.M) int {
 // apply to it. The pool is small, because every test holds one.
 func New(t testing.TB, opts ...store.Option) *store.Store {
 	t.Helper()
+	return fromTemplate(t, latest, opts...)
+}
+
+// OpenAt returns a Store on a fresh database that holds the embedded migrations
+// of the run's backend before version, for a test that writes data in an older
+// schema and then migrates it. Like New, it copies a template, one per version
+// and backend, built on first use and dropped by Run. version must be one of the
+// backend's migrations.
+func OpenAt(t testing.TB, version int, opts ...store.Option) *store.Store {
+	t.Helper()
+	if version == latest {
+		t.Fatal("storetest.OpenAt: version 0 is no migration; use New for the migrated schema")
+	}
+	return fromTemplate(t, version, opts...)
+}
+
+func fromTemplate(t testing.TB, version int, opts ...store.Option) *store.Store {
+	t.Helper()
 	opts = append([]store.Option{store.WithMaxConns(testMaxConns)}, opts...)
 	if Backend() == "sqlite" {
-		return newSQLite(t, opts...)
+		return newSQLite(t, version, opts...)
 	}
 	mu.Lock()
 	useTemplate := active
 	mu.Unlock()
 	if !useTemplate {
 		s := OpenUnmigrated(t, opts...)
-		if err := s.Migrate(context.Background()); err != nil {
-			t.Fatalf("migrate: %v", err)
+		if err := migrateTemplate(s, version); err != nil {
+			t.Fatalf("migrate to %s: %v", templateLabel(version), err)
 		}
 		return s
 	}
 	srv := acquire(t)
-	srv.templateOnce.Do(func() { srv.templateName, srv.templateErr = srv.buildTemplate() })
-	if srv.templateErr != nil {
-		t.Fatalf("prepare migrated test template: %v", srv.templateErr)
+	name, err := srv.template(version)
+	if err != nil {
+		t.Fatalf("prepare %s test template: %v", templateLabel(version), err)
 	}
-	return openFixture(t, databaseURL(t, srv, srv.templateName), opts...)
+	return openFixture(t, databaseURL(t, srv, name), opts...)
 }
 
 // NewSQLite returns an isolated copy of the migrated SQLite template, whatever
 // the backend of the run, for tests that compare the two backends.
 func NewSQLite(t testing.TB, opts ...store.Option) *store.Store {
 	t.Helper()
-	return newSQLite(t, opts...)
+	return newSQLite(t, latest, opts...)
 }
 
 // OpenUnmigrated returns a Store on a fresh, empty database.
