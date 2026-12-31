@@ -24,6 +24,16 @@ Validation uses Go 1.26.12 under a temporary home:
 
 The tests use fixture processes and an advanced clock, with no sleeps. There is no UI change.
 
+## Review fixes
+
+The review asked for three changes.
+
+- **Bounded retirement.** A pending final scan whose transcript was deleted or cannot be read never finished, so it stayed in memory and in `lanes.json` forever. Each pending scan now records when its generation ended; one that has not finished 15 minutes later is abandoned without a report and logged, and the age survives a restart. At most 32 wait at once, oldest dropped first. Entries written before this change get their age stamped on the first cycle.
+- **Cost-only corrections.** The final report of a deferred generation compared token counters only, so a status-line cost that changed between the last report and the end of the scan was suppressed. The engine now remembers the last `usage.session` payload it emitted or held for the session, cost included, and the pending path selects the cost before comparing with it. The pending path builds its payload with `costOf`, which X147 keeps, rather than the engine's `usagePayload` method, which X147 turns into a package function. Deferral moved out of `emitRetired` into `deferRetired`, so `emitRetired` is again as on main and X147's edits to it apply unchanged.
+- **Restart with a prior report.** New scenarios combine a prior report with a restart during the final scan and a second restart after it finished, and a plain restart after completion; both assert the exact number of reports for the original lane and generation, the final counters, and no duplicate after the restart.
+
+New scenarios cover a deleted transcript and an unreadable one, each with and without a restart, and a transcript truncated during the final scan through a restart. `TestDeferredFinalUsageCarriesCostOnlyCorrection` reports at one cost, appends non-usage bytes, changes the old session's cost, clears, and expects the final report at the new cost with unchanged counters, while the next generation keeps its own cost. `TestPendingFinalScansAreBounded` loads 40 pending scans from `lanes.json` and checks the limit and the expiry. Disabling the age and count limits fails the missing, unreadable and bounded tests; dropping the cost from the final payload fails the cost test.
+
 ## Not done
 
 No full-suite or browser run; validation covers discovery and its integration callers.
