@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
+
 	daemonwork "github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/chromedp/cdproto/network"
 )
 
 // A Linear project in scope without a stream is proposed above the filters; Make a stream makes one, after which the
