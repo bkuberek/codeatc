@@ -118,7 +118,7 @@ type Session struct {
 	Entrypoint            *string         `db:"entrypoint"`
 	Subagents             int             `db:"subagents"`
 	Messaging             json.RawMessage `db:"messaging"`
-	SubagentList          json.RawMessage `db:"subagent_list"` // migration 0056; session-discovery.md, "Subagents"
+	SubagentList          json.RawMessage `db:"subagent_list"` // migration 0053; session-discovery.md, "Subagents"
 	Warnings              []string        `db:"warnings"`
 	LastActivityAt        *int64          `db:"last_activity_at"`
 	StopRequestedAt       *int64          `db:"stop_requested_at"`

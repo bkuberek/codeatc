@@ -286,7 +286,7 @@ CREATE TABLE sessions (
   title                TEXT,                         -- discovery's name; a managed Codex session keeps its launch's name
   model TEXT, effort TEXT, cli_version TEXT, entrypoint TEXT,
   subagents            INT     NOT NULL DEFAULT 0,
-  subagent_list        JSONB   NOT NULL DEFAULT '[]', -- migration 0056; the row's subagent_list (session-discovery.md, "Subagents")
+  subagent_list        JSONB   NOT NULL DEFAULT '[]', -- migration 0053; the row's subagent_list (session-discovery.md, "Subagents")
   messaging            JSONB   NOT NULL DEFAULT '{}', -- socket_path, peer_protocol, peer_features, queue_capable
   warnings             TEXT[]  NOT NULL DEFAULT '{}',
   last_activity_at     BIGINT,
