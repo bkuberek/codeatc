@@ -35,4 +35,14 @@ The branch's migrations stop at 0050 and then 0053; the tests ran with local no-
 ## Not done
 
 - W3b: starting, adopting and releasing a stream's coordinator, its brief, `standing_leads_allowed`, and the path and clash rules in the briefs.
-- `atc_queue` cancel keeps its project-wide rule: a stream's coordinator may cancel another stream's queued launch.
+
+## Review fix
+
+A security review of the slice asked for one required and three suggested changes. The branch first took W2's review fixes; `resolveCoordinator` keeps W2's `scoped` result, so `coordinator:<project>/` with an empty stream does not fall back to the project's coordinator.
+
+- **`atc_queue` follows the stream (required).** A stream's coordinator could cancel a launch queued into another stream, because the cancel checked only the project. It now lists, and cancels, only the queued launches whose stored request names its own stream (by ID or slug); another stream's, or one without a stream, is not listed, and canceling it is `403 forbidden` and leaves it queued. The project's coordinator and the owner are unchanged. Narrowing the listing as well was decided by the coordinator. Spec: coordinators.md ("Launch queue", "Streams"). Test: `TestAStreamCoordinatorSeesOnlyItsStreamsQueue`.
+- **`for_lane` is checked for reach.** A role launch serving another stream's lane was refused as `400 invalid` (naming "no other stream", which the caller had not named), and one serving a lane without a stream was accepted. A stream's coordinator's `for_lane` now passes the same reach check as the other tools, before the role and the limits: `403 forbidden` outside its stream. Spec: coordinators.md ("Streams"). Test: two cases and an allowed one in `TestAStreamCoordinatorLaunchesIntoItsOwnStream`.
+- **The schedule resume's stream cap has a test**: `TestResumeIsBoundByItsStreamsCap` (schedules) fails when the resume passes no stream to the limits.
+- **The supervised cap check counts approvals.** `TestAStreamsCapBindsBesideTheProjects` checked for a notice text that could never appear; it now counts the project's approvals in the store, and matches W2's approval text (`for the stream Billing (billing)`).
+
+Each new check was confirmed to fail with its fix reverted. Tests ran as above, with the same local placeholders for 0051 and 0052.

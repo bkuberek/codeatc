@@ -1019,6 +1019,16 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 	if in.Folder != "" {
 		return protocol.LabLaunchReply{}, protocol.Invalid("a role's session runs in the role's home: name no folder with role")
 	}
+	// A stream's coordinator serves only a lane in its reach (coordinators.md, "Streams"), before the role and the limits.
+	served, err := m.forLane(ctx, p, in.ForLane)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if served != nil {
+		if err := inReach(c.session, p, *served, "launches a role session to serve"); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+	}
 	r, err := m.roleForLaunch(ctx, p, in.Role, true)
 	if err != nil {
 		return protocol.LabLaunchReply{}, err

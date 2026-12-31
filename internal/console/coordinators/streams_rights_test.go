@@ -2,10 +2,14 @@ package coordinators_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -137,7 +141,7 @@ func TestAStreamCoordinatorLaunchesIntoItsOwnStream(t *testing.T) {
 	r := newRig(t)
 	alpha := r.machine("alpha", protocol.FeatureRoles)
 	p := roleProject(r, "shop", "autonomous", map[string]any{"max_workers": 10, "launches_per_hour": 0})
-	r.role("shop", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "shop", "mode": "worktree", "provider": "other"})
+	r.role("shop", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "shop", "mode": "worktree", "provider": "other", "max_sessions": 3})
 	billing := r.stream("shop", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}})
 	web := r.stream("shop", map[string]any{"name": "Web", "paths": []string{"services/web/"}})
 	project := r.coordinator(alpha, p.ID)
@@ -165,6 +169,22 @@ func TestAStreamCoordinatorLaunchesIntoItsOwnStream(t *testing.T) {
 	if err != nil || queued.LaneID == "" || streamOf(queued.LaneID) != billing.ID {
 		t.Fatalf("queued launch = %+v, %v", queued, err)
 	}
+	// A role session serves only a lane in the stream coordinator's reach.
+	if got := r.do(http.MethodPut, "/v1/machines/"+alpha.id+"/worker-cap", map[string]int{"worker_cap": 20}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	webWorker, err := alpha.launch(project.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: "web", Prompt: "Restyle it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainWorker, err := alpha.launch(project.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "Tidy it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serving, err := alpha.launch(streamCoord.LaneID, protocol.LabLaunch{Role: "reviewer", ForLane: queued.LaneID, Prompt: "Review it."})
+	if err != nil || streamOf(serving.LaneID) != billing.ID {
+		t.Fatalf("role launch serving a billing lane = %+v, %v", serving, err)
+	}
 
 	before, err := r.st.CountSessions(t.Context(), store.SessionFilter{ProjectID: p.ID})
 	if err != nil {
@@ -179,6 +199,8 @@ func TestAStreamCoordinatorLaunchesIntoItsOwnStream(t *testing.T) {
 		{"another stream by ID", protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: web.ID, Prompt: "x"}, protocol.CodeForbidden},
 		{"another stream, queued", protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: "web", Queue: true, Prompt: "x"}, protocol.CodeForbidden},
 		{"another stream, a role", protocol.LabLaunch{Role: "reviewer", Stream: "web", Prompt: "x"}, protocol.CodeForbidden},
+		{"a role serving another stream's lane", protocol.LabLaunch{Role: "reviewer", ForLane: webWorker.LaneID, Prompt: "x"}, protocol.CodeForbidden},
+		{"a role serving a lane without a stream", protocol.LabLaunch{Role: "reviewer", ForLane: plainWorker.LaneID, Prompt: "x"}, protocol.CodeForbidden},
 		{"a stream the project lacks", protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: "search", Prompt: "x"}, protocol.CodeNotFound},
 	} {
 		if _, err := alpha.launch(streamCoord.LaneID, c.in); codeOf(err) != c.code {
@@ -257,7 +279,10 @@ func TestAStreamsCapBindsBesideTheProjects(t *testing.T) {
 	if codeOf(err) != protocol.CodeLimitReached || !strings.Contains(err.Error(), "stream billing") {
 		t.Fatalf("a supervised launch into a full stream = %v", err)
 	}
-	if n := r.noticesWith(", for the stream billing"); n != 0 {
+	if approvals, err := r.st.ListApprovals(t.Context(), store.ApprovalFilter{ProjectID: q.ID}); err != nil || len(approvals) != 0 {
+		t.Fatalf("approvals made = %d, %v", len(approvals), err)
+	}
+	if n := r.noticesWith(", for the stream Billing (billing)"); n != 0 {
 		t.Fatalf("approvals asked = %d", n)
 	}
 }
@@ -299,5 +324,75 @@ func TestConcurrentLaunchesIntoAStreamAdmitOne(t *testing.T) {
 	live, err := r.st.CountSessions(t.Context(), store.SessionFilter{ProjectID: p.ID, StreamID: billing.ID, Role: store.RoleWorker, Live: true})
 	if admitted != 1 || err != nil || live != 1 {
 		t.Fatalf("admitted %d, live workers of the stream %d: %v", admitted, live, err)
+	}
+}
+
+// A stream's coordinator lists and cancels only the queued launches into its own stream: another stream's and a
+// launch without a stream are not listed, and canceling one is 403 forbidden and leaves it queued. The project's
+// coordinator lists and cancels every queued launch of the project (coordinators.md, "Launch queue").
+func TestAStreamCoordinatorSeesOnlyItsStreamsQueue(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha")
+	p := roleProject(r, "shop", "autonomous", map[string]any{"max_workers": 10, "launches_per_hour": 0})
+	billing := r.stream("shop", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}})
+	r.stream("shop", map[string]any{"name": "Web", "paths": []string{"services/web/"}})
+	project := r.coordinator(alpha, p.ID)
+	streamCoord := r.streamCoordinator(alpha, p.ID, billing.ID)
+	if got := r.do(http.MethodPut, "/v1/machines/"+alpha.id+"/worker-cap", map[string]int{"worker_cap": 0}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	enqueue := func(by, stream string) string {
+		t.Helper()
+		got, err := alpha.launch(by, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: stream, Queue: true, TTL: "15m", Prompt: "Queue it."})
+		if err != nil || !got.Queued {
+			t.Fatalf("queue into %q = %+v, %v", stream, got, err)
+		}
+		return got.QueueID
+	}
+	inBilling := enqueue(streamCoord.LaneID, "")
+	inBillingByProject := enqueue(project.LaneID, billing.Slug)
+	inWeb := enqueue(project.LaneID, "web")
+	plain := enqueue(project.LaneID, "")
+
+	queue := func(lane, id string) (protocol.QueueReply, error) {
+		return alpha.client.LabQueue(t.Context(), protocol.LabQueueRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromSession, LaneID: lane},
+			LabQueue: protocol.LabQueue{ID: id}})
+	}
+	ids := func(reply protocol.QueueReply) []string {
+		var out []string
+		for _, e := range reply.Entries {
+			out = append(out, e.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	sorted := func(s ...string) []string { slices.Sort(s); return s }
+
+	listed, err := queue(streamCoord.LaneID, "")
+	if err != nil || !slices.Equal(ids(listed), sorted(inBilling, inBillingByProject)) {
+		t.Fatalf("the stream's coordinator lists %v, %v; want only billing's", ids(listed), err)
+	}
+	listed, err = queue(project.LaneID, "")
+	if err != nil || !slices.Equal(ids(listed), sorted(inBilling, inBillingByProject, inWeb, plain)) {
+		t.Fatalf("the project's coordinator lists %v, %v; want all four", ids(listed), err)
+	}
+
+	for name, id := range map[string]string{"another stream's": inWeb, "a launch without a stream": plain} {
+		if _, err := queue(streamCoord.LaneID, id); codeOf(err) != protocol.CodeForbidden {
+			t.Errorf("the stream's coordinator cancels %s = %v, want forbidden", name, err)
+		}
+		if entry, err := r.st.GetQueuedLaunch(t.Context(), id); err != nil || entry.State != "queued" {
+			t.Errorf("%s after a refused cancel = %q, %v", name, entry.State, err)
+		}
+	}
+	for _, id := range []string{inBilling, inBillingByProject} {
+		if got, err := queue(streamCoord.LaneID, id); err != nil || !got.Canceled {
+			t.Errorf("the stream's coordinator cancels its stream's launch = %+v, %v", got, err)
+		}
+	}
+	for _, id := range []string{inWeb, plain} {
+		if got, err := queue(project.LaneID, id); err != nil || !got.Canceled {
+			t.Errorf("the project's coordinator cancels = %+v, %v", got, err)
+		}
 	}
 }
