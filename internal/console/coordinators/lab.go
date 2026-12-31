@@ -64,19 +64,29 @@ func (m *Module) coordinatorProject(ctx context.Context, c caller, named string)
 
 // gate refuses a coordinator's launch that the project's autonomy level or a kill switch forbids.
 func (m *Module) gate(ctx context.Context, p store.Project) error {
+	return gateWith(ctx, m.st.Queries, p)
+}
+
+// gateWith is gate reading hands-off through q. The launch transaction calls it with the project it read itself, so a
+// switch whose request returned before the launch is stored still refuses it (coordinators.md, "Kill switches").
+func gateWith(ctx context.Context, q *store.Queries, p store.Project) error {
 	if p.Autonomy == store.AutonomyManual {
 		return protocol.NewError(protocol.CodeForbidden, "%s is at the manual level: only the owner launches", p.Slug)
 	}
-	return m.switchedOff(ctx, p, "launch nothing")
+	return switchedOffWith(ctx, q, p, "launch nothing")
 }
 
 // switchedOff refuses what a coordinator asks for while the owner paused its project or turned hands-off on; what
 // says what the coordinator should not do meanwhile.
 func (m *Module) switchedOff(ctx context.Context, p store.Project, what string) error {
+	return switchedOffWith(ctx, m.st.Queries, p, what)
+}
+
+func switchedOffWith(ctx context.Context, q *store.Queries, p store.Project, what string) error {
 	if p.Paused {
 		return protocol.NewError(protocol.CodePaused, "the owner paused %s: %s, and wait until the owner resumes it", p.Slug, what)
 	}
-	handsOff, err := m.st.HandsOff(ctx)
+	handsOff, err := q.HandsOff(ctx)
 	if err != nil {
 		return err
 	}

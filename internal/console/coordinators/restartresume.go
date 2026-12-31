@@ -58,10 +58,21 @@ func (m *Module) restartPlan(ctx context.Context, p store.Project, current store
 	if known.skipped != "" {
 		return false, known, nil
 	}
-	if _, held, err := m.st.LiveConversationHolder(ctx, current.Provider, *current.ProviderSessionID); err != nil || held {
+	if _, held, err := m.st.LiveConversationHolder(ctx, current.Provider, resumeConversation(current)); err != nil || held {
 		return false, resumeVerdict{generation: current.Generation, skipped: SkipConversationInUse}, err
 	}
 	return true, known, nil
+}
+
+// resumeConversation is the conversation a resumed restart of a coordinator continues: the last generation's provider
+// session ID, else, for a resumed generation that bound none (its launch expired, or failed), the conversation its
+// launch tried to resume, which readResumeVerdict counts as its ID. The relaunch reads it again from the lane's row
+// (terminal.RelaunchRequest.ResumeAttempted).
+func resumeConversation(s store.Session) string {
+	if id := deref(s.ProviderSessionID); id != "" {
+		return id
+	}
+	return lastOptionsItem(s).ResumeProviderSessionID
 }
 
 // readResumeVerdict reads, for one ended generation, the start reason of the generation and its newest usage.

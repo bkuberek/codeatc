@@ -110,3 +110,16 @@ test('machine choice is independent of provider choice and round trips edits', (
   assert.deepEqual(R.roleBody({ ...v, machine: '' }, stored, project), { machine_choice: 'configured' });
   assert.match(R.summary({ ...stored, home_kind: 'repository' }), /coordinator chooses the machine/);
 });
+
+// The store counts the name, description and instructions in UTF-8 bytes (protocol.MaxRole*), so the browser does too.
+test('roleBody refuses a name, description or instructions over the store’s byte limits', () => {
+  const v = { slug: 'planner', name: 'Planner', home: 'lyra', max_sessions: 1 };
+  const description = 'é'.repeat(300); // 300 characters, 600 bytes
+  assert.equal(Buffer.byteLength(description), 600);
+  assert.throws(() => R.roleBody(Object.assign({}, v, { description }), null, project), /description is one line of at most 500 bytes/);
+  assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { description: 'é'.repeat(250) }), null, project));
+  assert.throws(() => R.roleBody(Object.assign({}, v, { name: 'é'.repeat(101) }), null, project), /name is one line of at most 200 bytes/);
+  assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { name: 'é'.repeat(100) }), null, project));
+  assert.throws(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(22000) }), null, project), /64 KiB/);
+  assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(21845) }), null, project));
+});

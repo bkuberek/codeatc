@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -105,10 +104,7 @@ func TestTheFileDeliveryRoutes(t *testing.T) {
 	}
 
 	// An unreachable machine takes no delivery.
-	time.Sleep(10 * time.Millisecond)
-	if _, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
+	markUnreachable(t, e)
 	if r := owner.post(path, body(protocol.NewULID(), []string{ownerUpload(t, e, "d.png")}, "observed")); r.code() != protocol.CodeMachineUnreachable {
 		t.Errorf("an unreachable machine: %d %s", r.StatusCode, r.Body)
 	}

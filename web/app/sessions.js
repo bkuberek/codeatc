@@ -761,11 +761,21 @@
         UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
     }
 
+    // load reads the sessions again. Only the server applies the machine filter and Show ended, so an answer is applied
+    // only if no read started after it: a slower, older answer (another machine's, or with the ended sessions) never
+    // comes back over the answer to the owner's latest choice.
+    var reads = 0;
     function load() {
       var params = { limit: 1000, live: opts.ended ? '0' : '1' };
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
-      return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; staleRead = false; }, function (e) {
+      var mine = ++reads;
+      function latest() { return mine === reads; }
+      return API.sessions(params).then(function (r) {
+        if (!latest()) return;
+        sessions = r.sessions || []; failure = null; staleRead = false;
+      }, function (e) {
+        if (!latest()) return;
         // A radar that shows sessions keeps them, and the composer with its text, through a read that fails (offline, a
         // restart): the error shows as a toast, once for each run of failures.
         if (loaded && view === 'radar' && !failure) {
@@ -773,8 +783,8 @@
           staleRead = true;
         } else failure = e;
       })
-        .then(function () { return cfg.views ? upkeepChosen() : null; })
-        .then(function () { loaded = true; draw(); });
+        .then(function () { return cfg.views && latest() ? upkeepChosen() : null; })
+        .then(function () { if (latest()) { loaded = true; draw(); } });
     }
 
     var stop = null, stopRadio = null, gone = false;
@@ -864,8 +874,11 @@
     } });
     // The panel filters by the lane ID, which the page knows once the session is read: the address may be a handle.
     var messages = null;
+    var stop = null, gone = false;
 
     function draw(detail, events) {
+      // A read that answers after the page was left draws nothing and starts no panel (console-api.md, "Leaving a page").
+      if (gone) return;
       var s = detail.session;
       current = s;
       if (!messages) messages = root.LabMessages.threadsPanel({ lane: s.lane_id }, { empty: 'No message to or from this session yet.', actions: messageButton });
@@ -966,12 +979,12 @@
       return API.sessionDetail(lane).then(function (detail) {
         return API.eventsFor('session', detail.session.lane_id).then(function (events) { return [detail, events]; });
       }).then(function (r) { draw(r[0], r[1]); }, function (e) {
+        if (gone) return;
         U.clear(body); U.clear(head);
         head.appendChild(h('h1', { text: 'Session' }));
         body.appendChild(UI.errorBox(e.status === 404 ? 'This session is not known to the console.' : e));
       });
     }
-    var stop = null, gone = false;
     context().then(function (c) { ctxCache = c; }, function () {}).then(load).then(function () {
       if (gone) return;
       stop = Live.watch({ types: ['session.', 'message.'], match: function (ev) { return ev.subject && (ev.subject.id === (current ? current.lane_id : lane) || ev.subject.kind === 'machine'); }, every: 30000 }, load);
