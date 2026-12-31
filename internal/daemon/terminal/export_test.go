@@ -56,3 +56,20 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
+
+// OnWatchLocked sets a function a start watch that found the pane dead runs once it holds the lane's cleanup lock,
+// before it checks whether the launch is still its to report. Set it before the launch.
+func (h *Handler) OnWatchLocked(hook func(laneID string)) { h.watchLocked = hook }
+
+// CleanupLockUsers is how many callers hold or wait for the lane's cleanup lock.
+func (h *Handler) CleanupLockUsers(laneID string) int {
+	h.laneCleanups.mu.Lock()
+	defer h.laneCleanups.mu.Unlock()
+	if l := h.laneCleanups.held[laneID]; l != nil {
+		return l.users
+	}
+	return 0
+}
+
+// FinishCleanup runs finishCleanup: the retry of a pending child cleanup, with the entry as the caller read it.
+func (h *Handler) FinishCleanup(e LedgerEntry) bool { return h.finishCleanup(h.ctx, e) }
