@@ -769,6 +769,10 @@ func (e *Engine) emitUsage(r *record, final bool) {
 // emitRetired reports the final usage of each generation that ended.
 func (e *Engine) emitRetired(r *record) {
 	for _, rt := range r.retired {
+		if r.provider == protocol.ProviderClaude && e.usageScanPending(rt.psid) {
+			e.deferUsage(r, rt.generation, rt.psid, rt.sent, rt.sentSet)
+			continue
+		}
 		if e.usageDue(rt.usage, rt.sent, rt.sentSet, time.Time{}, true) {
 			e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), rt.generation, e.usagePayload(r.provider, rt.psid, rt.usage, rt.generation))
 		}
@@ -788,7 +792,13 @@ func (e *Engine) end(r *record, evidence string) {
 	e.log.Info("session ended", "lane", r.laneID, "kind", r.kind, "provider", r.provider, "pid", r.proc.PID,
 		"process_started_at", r.proc.StartedAt(), "end_reason", reason, "evidence", evidence)
 	e.flush(r, true)
-	e.emitUsage(r, true)
+	r.usageNow = e.usageOf(r)
+	e.emitRetired(r)
+	if r.provider == protocol.ProviderClaude && r.psid != "" && e.usageScanPending(r.psid) {
+		e.deferUsage(r, r.generation, r.psid, r.usageSent, r.usageSentSet)
+	} else {
+		e.emitUsage(r, true)
+	}
 	row := r.cur
 	row.LaneID = protocol.NullString(r.laneID)
 	row.ReplacesProcess = nil
