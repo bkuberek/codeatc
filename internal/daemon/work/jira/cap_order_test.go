@@ -14,7 +14,7 @@ import (
 
 // capFake serves `open` open issues (keys 1..open) for the open query and `closed` resolved issues (keys after the
 // open ones) for the closed query, newest resolution first, the way Jira answers the two JQL queries.
-func capFake(t *testing.T, deployment string, open, closed int, jqls *[]string) http.HandlerFunc {
+func capFake(deployment string, open, closed int, jqls *[]string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		jql := q.Get("jql")
@@ -59,7 +59,7 @@ func TestOpenIssuesComeBeforeClosedAtTheCap(t *testing.T) {
 		} {
 			t.Run(deployment+"/"+tc.name, func(t *testing.T) {
 				var jqls []string
-				reader, _ := newTestReader(t, deployment, capFake(t, deployment, tc.open, tc.closed, &jqls))
+				reader, _ := newTestReader(t, deployment, capFake(deployment, tc.open, tc.closed, &jqls))
 				frame, err := reader.Snapshot(t.Context())
 				if err != nil {
 					t.Fatal(err)
@@ -84,7 +84,7 @@ func TestOpenIssuesComeBeforeClosedAtTheCap(t *testing.T) {
 				if !strings.Contains(jqls[0], "statusCategory != Done") || strings.Contains(jqls[0], "resolved") {
 					t.Fatalf("the first query is not the open one: %q", jqls[0])
 				}
-				if closed := jqls[len(jqls)-1]; !(deployment == "cloud" && tc.open > 500) && !strings.Contains(closed, "statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC") {
+				if closed := jqls[len(jqls)-1]; (deployment != "cloud" || tc.open <= 500) && !strings.Contains(closed, "statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC") {
 					t.Fatalf("the last query is not the closed one: %q", closed)
 				}
 			})
@@ -95,7 +95,7 @@ func TestOpenIssuesComeBeforeClosedAtTheCap(t *testing.T) {
 // The hunt's case: PRJ-1..500 resolved, PRJ-501 open.
 func TestOpenIssueKeptWhenManyClosed(t *testing.T) {
 	var jqls []string
-	reader, _ := newTestReader(t, "cloud", capFake(t, "cloud", 1, 700, &jqls))
+	reader, _ := newTestReader(t, "cloud", capFake("cloud", 1, 700, &jqls))
 	frame, err := reader.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
