@@ -3,7 +3,7 @@
 //	atc-tower serve                      run the console; configuration comes from the environment and a secrets file
 //	atc-tower setup local|console ...    install and start the console's user service (and atcd's, for local)
 //	atc-tower teardown [--purge]         stop and remove them
-//	atc-tower db copy --from URL --to URL
+//	atc-tower db copy --from SOURCE --to DEST
 //	atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep]
 //	atc-tower version                    print the version
 //
@@ -54,7 +54,7 @@ const (
 	exitUsage = 2
 )
 
-const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
+const usage = `usage: atc-tower serve | version | db copy --from SOURCE --to DEST
        atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep] [--verbose]
        atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
                                [--machine NAME] [--new-token]
@@ -77,7 +77,10 @@ http://codeatc.localhost:18741, six invented machines and fake agents acting out
 directory (default atc-demo in the temporary directory) that it removes when it stops. It prints the owner token.
 
 db copy copies the console's database to another backend, or to another database of the same backend, with the
-console stopped. Each URL is a postgres:// URL or sqlite:///absolute/path. The destination must hold no row.
+console stopped. Each end is a postgres:// URL or sqlite:///absolute/path, given as secrets (ATC_TOWER_DATABASE_URL
+in the secrets file), env:NAME (the variable NAME), - (the first line of standard input), or the URL itself when it
+holds no password. A URL with a password is refused, because every user of the machine can read the command line.
+--from and --to name different ends. The destination must hold no row.
 Copy notification-keys.json separately with mode 0600 to restore encrypted notification credentials.
 
 serve reads nonsecret settings from the environment and secrets directly from a private file:
@@ -115,14 +118,14 @@ func main() {
 		os.Exit(exitFatal)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
 // run is main with its inputs passed in, so that a test can run every path of it. The options adjust the console
 // the way a test needs and the process never passes any.
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, opts ...console.Option) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, opts ...console.Option) int {
 	getenv = compat.Wrap(getenv, stderr, "atc-tower")
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -145,7 +148,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprint(stdout, usage)
 		return exitOK
 	case "db":
-		return dbCommand(ctx, args[1:], stdout, stderr, migrate)
+		return dbCommand(ctx, args[1:], getenv, stdin, stdout, stderr, migrate)
 	case "demo":
 		return demoCommand(ctx, args[1:], stdout, stderr)
 	case "setup":
@@ -218,13 +221,13 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 	return exitFatal
 }
 
-// dbCommand runs `atc-tower db copy --from URL --to URL` (deployment.md, "The other commands"). It never prints a
-// URL, which can hold a password.
-func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
+// dbCommand runs `atc-tower db copy --from SOURCE --to DEST` (deployment.md, "The other commands"). Each end names
+// where its URL comes from, so that no password has to be on the command line, and it never prints a URL.
+func dbCommand(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, migrate func() error) int {
 	fs := flag.NewFlagSet("atc-tower db copy", flag.ContinueOnError)
-	from := fs.String("from", "", "the source database URL")
-	to := fs.String("to", "", "the destination database URL")
-	const synopsis = "atc-tower db copy --from URL --to URL"
+	from := fs.String("from", "", "the source: secrets, env:NAME, - (the first line of standard input), or a URL without a password")
+	to := fs.String("to", "", "the destination: secrets, env:NAME, - (the first line of standard input), or a URL without a password")
+	const synopsis = "atc-tower db copy --from SOURCE --to DEST"
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
 		fmt.Fprint(stdout, setup.FlagUsage(fs, synopsis))
 		return exitOK
@@ -237,19 +240,41 @@ func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer, mig
 		return code
 	}
 	if fs.NArg() > 0 || *from == "" || *to == "" {
-		fmt.Fprintln(stderr, "atc-tower: db copy needs --from URL and --to URL, and nothing else")
+		fmt.Fprintln(stderr, "atc-tower: db copy needs --from SOURCE and --to DEST, and nothing else")
 		return exitUsage
+	}
+	if *from == dbFromStdin && *to == dbFromStdin {
+		fmt.Fprintln(stderr, "atc-tower: db copy: only one of --from and --to can read standard input")
+		return exitUsage
+	}
+	if *from == *to {
+		fmt.Fprintln(stderr, "atc-tower: db copy: --from and --to name the same database")
+		return exitUsage
+	}
+	ends := []*dbEnd{{flag: "--from", value: *from}, {flag: "--to", value: *to}}
+	for _, end := range ends {
+		if err := end.resolve(getenv, stdin); err != nil {
+			fmt.Fprintf(stderr, "atc-tower: db copy: %v\n", err)
+			return exitUsage
+		}
 	}
 	if migrate() != nil {
 		return exitFatal
 	}
-	src, err := store.Open(ctx, *from)
+	// The secrets file is read after the move, which may have just brought it from the old configuration directory.
+	for _, end := range ends {
+		if err := end.resolveSecrets(getenv); err != nil {
+			fmt.Fprintf(stderr, "atc-tower: db copy: %v\n", err)
+			return exitUsage
+		}
+	}
+	src, err := store.Open(ctx, ends[0].url)
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: db copy: the source: %v\n", err)
 		return exitFatal
 	}
 	defer src.Close()
-	dst, err := store.Open(ctx, *to)
+	dst, err := store.Open(ctx, ends[1].url)
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: db copy: the destination: %v\n", err)
 		return exitFatal

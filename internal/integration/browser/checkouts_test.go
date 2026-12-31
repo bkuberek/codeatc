@@ -63,10 +63,9 @@ func checkoutRemote(t *testing.T, env []string) string {
 // test's own; beat sends a report that names its home and the checkouts.
 type checkoutMachine struct {
 	store.Machine
-	home  string
-	host  *clonehost.Host
-	beat  func(checked ...protocol.CheckoutStatus)
-	ready func() bool
+	home string
+	host *clonehost.Host
+	beat func(checked ...protocol.CheckoutStatus)
 }
 
 func (w *world) enrollCheckoutMachine(cookie *http.Cookie, env []string) checkoutMachine {

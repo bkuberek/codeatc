@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/testwait"
 	"github.com/bkuberek/codeatc/internal/tmux"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
@@ -210,27 +211,20 @@ func TestViaTmuxTypesIntoAnIdlePaneOnly(t *testing.T) {
 	if err := viaTmux(t.Context(), typer, target, sample, false); !errors.Is(err, errBusy) {
 		t.Fatalf("a session that is not idle: %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(out); err == nil {
 		t.Fatal("text was typed into a session that is not idle")
 	}
 
 	// The text has a line of 150 characters and a tab: the terminal of a fake program that reads lines takes it all.
+	// The program reads exactly this text: had the refused call typed anything, it would stand before it on the line.
 	text := strings.ReplaceAll(sample, "\t", " ")
 	if err := viaTmux(t.Context(), typer, target, text, true); err != nil {
 		t.Fatal(err)
 	}
 	want := text + "\n"
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		got, _ := os.ReadFile(out)
-		if string(got) == want {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the program read\n%q\nwant\n%q", got, want)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var got []byte
+	if !testwait.Until(10*time.Second, 20*time.Millisecond, func() bool { got, _ = os.ReadFile(out); return string(got) == want }) {
+		t.Fatalf("the program read\n%q\nwant\n%q", got, want)
 	}
 }
 
@@ -383,12 +377,8 @@ func TestViaTmuxWaitsForUnsentInputInRealTmux(t *testing.T) {
 	}
 	waitFor := func(what string, condition func() bool) {
 		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for !condition() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
-			time.Sleep(20 * time.Millisecond)
+		if !testwait.Until(10*time.Second, 20*time.Millisecond, condition) {
+			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
 	waitFor("the prompt", screenHas("❯"))

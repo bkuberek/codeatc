@@ -119,7 +119,7 @@ func (m *Module) adoptCoordinator(w http.ResponseWriter, r *http.Request, owner 
 	}
 	by := store.OwnerActor(owner.Login)
 	var sent []string
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		// What was read above is read again under the transaction, which every writer of the store takes in turn.
 		project, err := tx.GetProject(ctx, p.ID)
 		if err != nil {
@@ -247,7 +247,7 @@ func (m *Module) releaseCoordinator(w http.ResponseWriter, r *http.Request, owne
 // tells the session with text when it runs and text is not empty. It answers the project as it is after.
 func (m *Module) release(ctx context.Context, p store.Project, by store.Actor, text string) (store.Project, error) {
 	var released *store.Session
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		cur, err := tx.GetProject(ctx, p.ID)
 		if err != nil || cur.CoordinatorLaneID == nil {
 			return err
@@ -305,7 +305,7 @@ func (m *Module) restoreRoleFrom(ctx context.Context, tx *store.Tx, p store.Proj
 // again, so the project has none after it, and the owner is told once, unless the owner stopped it.
 func (m *Module) adoptedEnded(ctx context.Context, p store.Project, spec standing, s store.Session) error {
 	cleared := false
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		cur, err := spec.reread(ctx, tx.Queries)
 		if err != nil || !cur.adopted() || deref(cur.lane()) != s.LaneID {
 			return err

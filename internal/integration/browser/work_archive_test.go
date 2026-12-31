@@ -11,6 +11,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // The Work page archives done items (work.md, "The Work page", Archived done items): by default the ones older than 7
@@ -92,19 +93,16 @@ func TestWorkArchivedItems(t *testing.T) {
 				p.shoot("settings")
 				p.read(`String(__browserClick(document.querySelector('.settings-save button[type="submit"]')))`)
 				p.waitFor(`document.querySelector('.settings-save').classList.contains('hidden')`)
-				waitStored := time.Now().Add(10 * time.Second)
-				for {
-					saved, err := w.st.GetProject(t.Context(), w.project.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if saved.DoneMaxItems == 0 && saved.DoneKeepDays == 7 {
-						break
-					}
-					if time.Now().After(waitStored) {
-						t.Fatalf("the project keeps %d days and %d items, want 7 and 0", saved.DoneKeepDays, saved.DoneMaxItems)
-					}
-					time.Sleep(20 * time.Millisecond)
+				var saved store.Project
+				var readErr error
+				if !testwait.Until(10*time.Second, 20*time.Millisecond, func() bool {
+					saved, readErr = w.st.GetProject(t.Context(), w.project.ID)
+					return readErr != nil || saved.DoneMaxItems == 0 && saved.DoneKeepDays == 7
+				}) {
+					t.Fatalf("the project keeps %d days and %d items, want 7 and 0", saved.DoneKeepDays, saved.DoneMaxItems)
+				}
+				if readErr != nil {
+					t.Fatal(readErr)
 				}
 				p.navigate(work)
 				p.waitFor(`document.querySelector('` + line["radar"] + `')?.textContent==='2 archived · Show' && !(` + shownIn["radar"]("A4-stats") + `) && !(` + shownIn["radar"]("G3-old") + `)`)

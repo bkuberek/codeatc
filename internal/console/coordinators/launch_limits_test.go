@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"testing"
@@ -200,11 +201,11 @@ func TestLiveLaunchRacesRelaunchAndSchedule(t *testing.T) {
 					results <- err
 					return
 				}
-				results <- r.st.InTx(t.Context(), func(tx *store.Tx) error {
-					if err := r.coord.ProjectLimits(t.Context(), tx, project, machine, "claude"); err != nil {
+				results <- r.st.InTx(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+					if err := r.coord.ProjectLimits(ctx, tx, project, machine, "claude"); err != nil {
 						return err
 					}
-					_, _, err := tx.CreateLaunch(t.Context(), scheduled)
+					_, _, err := tx.CreateLaunch(ctx, scheduled)
 					return err
 				})
 			}()

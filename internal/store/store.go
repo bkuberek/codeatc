@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -118,8 +119,33 @@ type txStarter struct {
 	writer chan struct{}
 }
 
-// run runs fn in one transaction and commits when fn returns nil; otherwise, or when fn panics, it rolls back.
-func (b *txStarter) run(ctx context.Context, fn func(tx conn) error) (err error) {
+// ErrOuterWrite reports a write through the outer Store made with the context one of its own transaction callbacks
+// received, while that transaction is open (data-model.md, Storage). On SQLite the callback holds the store's writer
+// admission, so the write would wait for it forever; on Postgres it would wait for the events lock the callback holds,
+// or commit outside the transaction. The store refuses it at once on both. The callback writes through its transaction.
+var ErrOuterWrite = errors.New("store: write through the outer store inside its own transaction callback; use the callback's transaction")
+
+// admission marks the context a transaction callback receives while its transaction is open.
+type admission struct {
+	b    *txStarter
+	done atomic.Bool // set when the transaction ends, so a context kept past it marks nothing
+}
+
+type admissionKey struct{}
+
+// holds reports whether ctx is a callback's context whose transaction of b is still open.
+func (b *txStarter) holds(ctx context.Context) bool {
+	a, ok := ctx.Value(admissionKey{}).(*admission)
+	return ok && a.b == b && !a.done.Load()
+}
+
+// run runs fn in one transaction and commits when fn returns nil; otherwise, or when fn panics, it rolls back. fn
+// receives ctx marked with its transaction: a write of the same store made with that context outside the transaction
+// fails fast with ErrOuterWrite instead of waiting for what fn holds (SQLite's admission, Postgres's events lock).
+func (b *txStarter) run(ctx context.Context, fn func(ctx context.Context, tx conn) error) (err error) {
+	if b.holds(ctx) {
+		return ErrOuterWrite
+	}
 	if b.writer != nil {
 		select {
 		case b.writer <- struct{}{}:
@@ -128,6 +154,10 @@ func (b *txStarter) run(ctx context.Context, fn func(tx conn) error) (err error)
 		}
 		defer func() { <-b.writer }()
 	}
+	// Deferred after the slot's release, so it runs first: the mark ends before another writer can enter.
+	a := &admission{b: b}
+	defer a.done.Store(true)
+	ctx = context.WithValue(ctx, admissionKey{}, a)
 	c := conn{d: b.d, hook: b.hook}
 	c.trace(ctx, "begin", nil)
 	tx, err := b.db.BeginTx(ctx, nil)
@@ -142,7 +172,7 @@ func (b *txStarter) run(ctx context.Context, fn func(tx conn) error) (err error)
 			_ = tx.Rollback()
 		}
 	}()
-	if err := fn(c); err != nil {
+	if err := fn(ctx, c); err != nil {
 		return err
 	}
 	done = true
@@ -287,15 +317,16 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.PingContext(ctx)
 
 // InTx runs fn in one transaction and commits when fn returns nil. Like every
 // write transaction of the store it takes the events lock first (see atomic).
-// The callback must write only through tx. On SQLite, a write through the outer
-// Store waits for the callback's own writer admission and self-deadlocks.
-func (s *Store) InTx(ctx context.Context, fn func(tx *Tx) error) error {
-	return s.begin.run(ctx, func(t conn) error {
+// The callback must write only through tx, with the context it receives. On
+// SQLite the transaction holds the writer admission, so a write through the
+// outer Store with that context fails fast with ErrOuterWrite.
+func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
+	return s.begin.run(ctx, func(ctx context.Context, t conn) error {
 		q := s.txQueries(t, nil, 0)
 		if err := q.lockEvents(ctx); err != nil {
 			return err
 		}
-		return fn(&Tx{Queries: q})
+		return fn(ctx, &Tx{Queries: q})
 	})
 }
 
@@ -351,8 +382,9 @@ func (q *Queries) txQueries(t conn, evLock *bool, depth int) *Queries {
 }
 
 // atomic runs fn inside a transaction: the caller's, or a new one.
-// The callback must write only through its q handle. On SQLite, a write through
-// the outer Store waits for the callback's own admission and self-deadlocks.
+// The callback must write only through its q handle, with the context it
+// receives. On SQLite the transaction holds the writer admission, so a write
+// through the outer Store with that context fails fast with ErrOuterWrite.
 //
 // A new transaction takes the events lock before anything else, as data-model.md
 // says of every transaction that appends an event. The lock is what orders
@@ -360,24 +392,28 @@ func (q *Queries) txQueries(t conn, evLock *bool, depth int) *Queries {
 // place in one queue, so that two of them never wait for each other's rows: a
 // transaction that locked a session and then waited for the events lock could
 // otherwise deadlock with one that held the events lock and wanted that session.
-func (q *Queries) atomic(ctx context.Context, fn func(q *Queries) error) error {
+func (q *Queries) atomic(ctx context.Context, fn func(ctx context.Context, q *Queries) error) error {
 	if q.inScope {
-		return fn(q)
+		return fn(ctx, q)
 	}
-	return q.begin.run(ctx, func(t conn) error {
+	return q.begin.run(ctx, func(ctx context.Context, t conn) error {
 		tq := q.txQueries(t, nil, 0)
 		if err := tq.lockEvents(ctx); err != nil {
 			return err
 		}
-		return fn(tq)
+		return fn(ctx, tq)
 	})
 }
 
 // serialized holds SQLite's writer slot without opening a transaction. A
 // transaction scope already owns the slot; Postgres needs no admission here.
 // Transaction callbacks must write only through their transaction handle: a
-// write through the outer Store waits for its own admission and self-deadlocks.
+// write through the outer Store with a callback's context fails fast with
+// ErrOuterWrite instead of waiting for the admission the callback holds.
 func (q *Queries) serialized(ctx context.Context, fn func() error) error {
+	if !q.inScope && q.begin.holds(ctx) {
+		return ErrOuterWrite
+	}
 	if !q.inScope && q.begin.writer != nil {
 		select {
 		case q.begin.writer <- struct{}{}:

@@ -282,6 +282,11 @@ func Run(ctx context.Context, cfg Config) error {
 		defer wg.Done()
 		d.watchCheckouts(ctx)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.watchWorktrees(ctx)
+	}()
 	if cfg.Metrics != nil {
 		wg.Add(1)
 		go func() {

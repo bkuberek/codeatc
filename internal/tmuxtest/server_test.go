@@ -3,6 +3,7 @@ package tmuxtest
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -332,4 +333,129 @@ func TestATestServersPanesCarryTheTestRunMarker(t *testing.T) {
 		}
 		return
 	}
+}
+
+// A managed session's stop ends the descendants of its launch and every process that carries its lane markers, but
+// never a tmux process (terminal.md, "Stop"). When a test runs in such a session, the stop takes the test binary with
+// no cleanup run, and the watchdog still stops the test's server: it is neither a descendant of the test binary nor
+// marked with the lane.
+func TestAServerOutlivesNoLaneStop(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	// The parent owns the socket too, so that a failing watchdog leaves nothing behind.
+	socket := NewSocket(t)
+	paneFile := filepath.Join(t.TempDir(), "pane")
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lane = "01ALPHA0000000000000000000"
+	cmd := exec.Command(binary, "-test.run=^TestLaneStopHelper$")
+	cmd.Env = append(os.Environ(), "ATC_LANE_ID="+lane, "ATC_GENERATION=1", "ATC_TEST_SOCKET="+socket, "ATC_TEST_PANE_FILE="+paneFile)
+	hold, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Close() }()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	defer func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	pane := waitForPane(t, paneFile)
+
+	source := proc.System()
+	table, err := source.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, ok := table.Get(cmd.Process.Pid)
+	if !ok {
+		t.Fatal("the helper is not in the process table")
+	}
+	victims := map[int]bool{helper.PID: true}
+	for _, pid := range table.Descendants(helper.PID) {
+		victims[pid] = true
+	}
+	if reader, ok := source.(proc.LaneEnvironmentSource); ok {
+		for _, p := range table.All() {
+			if p.Start.Before(helper.Start) {
+				continue
+			}
+			if env, err := reader.LaneEnvironment(t.Context(), p.PID); err == nil && env.LaneID == lane && env.Generation == "1" {
+				victims[p.PID] = true
+			}
+		}
+	}
+	for pid := range victims {
+		if p, ok := table.Get(pid); ok && (filepath.Base(p.Comm) == "tmux" || strings.HasPrefix(p.Comm, "tmux:") || filepath.Base(p.Exe) == "tmux") {
+			continue
+		}
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	_ = cmd.Wait()
+	waited = true
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, statErr := os.Lstat(socket)
+		server := exec.Command("tmux", "-S", socket, "list-sessions").Run() == nil
+		alive := syscall.Kill(pane, 0) == nil && !zombie(pane)
+		if os.IsNotExist(statErr) && !server && !alive {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after the lane's stop: socket %v, server %v, pane process %d alive %v", statErr, server, pane, alive)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForPane waits for the helper to name its pane process.
+func waitForPane(t *testing.T, paneFile string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if raw, err := os.ReadFile(paneFile); err == nil && strings.HasSuffix(string(raw), "\n") {
+			pane, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pane
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the helper named no pane process")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestLaneStopHelper(t *testing.T) {
+	socket, paneFile := os.Getenv("ATC_TEST_SOCKET"), os.Getenv("ATC_TEST_PANE_FILE")
+	if socket == "" || paneFile == "" || os.Getenv("ATC_LANE_ID") == "" {
+		return
+	}
+	Own(t, socket)
+	if out, err := exec.Command("tmux", "-f", "/dev/null", "-S", socket, "new-session", "-d", "sh", "-c", "trap '' HUP TERM; sleep 300").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	out, err := exec.Command("tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := paneFile + ".part"
+	if err := os.WriteFile(partial, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(partial, paneFile); err != nil {
+		t.Fatal(err)
+	}
+	// The stop kills this process here, while it waits on its standard input.
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }

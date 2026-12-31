@@ -49,6 +49,7 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 		if r := report(machine); r != nil {
 			h.MemoryPressure, h.MemoryAvailableBytes = r.Machine.MemoryPressure, r.Machine.MemoryAvailableBytes
 			h.Load1, h.Cores, clis = r.Machine.Load1, r.Machine.Cores, r.Providers
+			h.Worktrees = r.Worktrees
 		}
 		if len(clis) == 0 {
 			clis = manifestProviders(machine.Manifest)
@@ -76,6 +77,9 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 		if h.Workers, err = m.liveWorkers(ctx, store.SessionFilter{MachineID: machine.ID}); err != nil {
 			return out, err
 		}
+		if h.CapCounted, err = m.st.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, CapCounted: true, Kind: store.KindManaged, Live: true}); err != nil {
+			return out, err
+		}
 		if h.Blocked, err = m.machineBlocks(ctx, machine); err != nil {
 			return out, err
 		}
@@ -84,7 +88,30 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 		}
 		out.Hosts = append(out.Hosts, h)
 	}
+	fairShares(out.Hosts)
 	return out, nil
+}
+
+// fairShares sets each host's fair share of the pool's cap-counted sessions, in proportion to its cap, and marks a
+// host that runs at least one session more than its share (coordinators.md, "Automatic placement"). The pool is the
+// reachable hosts marked for workers; the others have a share of 0.
+func fairShares(hosts []protocol.Host) {
+	sessions, caps := 0, 0
+	inPool := func(h protocol.Host) bool { return h.Status == "reachable" && h.AllowWorkers }
+	for _, h := range hosts {
+		if inPool(h) {
+			sessions, caps = sessions+h.CapCounted, caps+h.WorkerCap
+		}
+	}
+	for i := range hosts {
+		h := &hosts[i]
+		h.FairShare, h.OverFairShare = 0, false
+		if !inPool(*h) || caps == 0 {
+			continue
+		}
+		h.FairShare = float64(sessions*h.WorkerCap) / float64(caps)
+		h.OverFairShare = float64(h.CapCounted)-h.FairShare >= 1
+	}
 }
 
 // manifestProviders is the providers of a session-open manifest, for a machine that has not reported yet.

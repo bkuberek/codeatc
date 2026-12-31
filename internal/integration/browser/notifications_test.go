@@ -17,10 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bkuberek/codeatc/internal/console/notifications"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/console/notifications"
 )
 
 func TestNotificationsSettingsAndDevices(t *testing.T) {
@@ -33,7 +34,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			w := newWorld(t, notifications.New())
 			cookie := w.signIn()
 			var deliveries atomic.Int32
-			fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+			fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 				deliveries.Add(1)
 				writer.Header().Set("Content-Type", "application/json")
 				_, _ = writer.Write([]byte(`{"event_id":"$example"}`))
