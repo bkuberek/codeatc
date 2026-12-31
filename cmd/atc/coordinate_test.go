@@ -637,6 +637,13 @@ func TestProjectTextShowsTheTiers(t *testing.T) {
 			t.Errorf("atc project does not show %q:\n%s", want, text)
 		}
 	}
+	if strings.Contains(text, "reviews ") {
+		t.Errorf("review sizing off shows a reviews line:\n%s", text)
+	}
+	sized := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Tiers: protocol.ProjectTiers{ReviewSizing: true}})
+	if !strings.Contains(sized, "reviews      sized to the work") {
+		t.Errorf("review sizing on is not shown:\n%s", sized)
+	}
 	if status, _, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "huge", "Fix it."); status != exitUsage || !strings.Contains(stderr, "tier is light, standard or deep") {
 		t.Errorf("atc launch --tier huge = %d %q", status, stderr)
 	}

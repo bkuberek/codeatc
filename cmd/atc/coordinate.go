@@ -607,6 +607,9 @@ func tiersText(t protocol.ProjectTiers) string {
 	}
 	fmt.Fprintf(&b, "tiers        choice %s, default %s; risk labels %s\norder        %s\n", t.TierChoice, orDash(t.DefaultTier),
 		orDash(strings.Join(labels, ", ")), order)
+	if t.ReviewSizing {
+		b.WriteString("reviews      sized to the work: at its tier, after green CI, a fix round on the fix's range\n")
+	}
 	return b.String()
 }
 

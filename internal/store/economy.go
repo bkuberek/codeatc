@@ -50,6 +50,9 @@ type Economy struct {
 	// ReuseBelowTokens is the context under which the coordinator may give a finished worker its next task
 	// (coordinators.md, "Rules in the coordinator brief"); 0, the default, keeps the rule without a threshold.
 	ReuseBelowTokens int64 `json:"reuse_below_tokens"`
+	// ReviewSizing sizes reviews to the work they review (slice E3, economy_review.go): the reviewer at the work's
+	// tier, CI first, fix-range reviews. Off by default.
+	ReviewSizing bool `json:"review_sizing"`
 	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
 	Tiering
 	// Escalating is slice E3's escalation settings (economy_escalation.go).
@@ -104,6 +107,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
 	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
 	e.Tiering = parseTiering(doc)
+	e.ReviewSizing = parseReviewSizing(doc)
 	e.Escalating = parseEscalating(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)

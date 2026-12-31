@@ -110,3 +110,21 @@ test('machine choice is independent of provider choice and round trips edits', (
   assert.deepEqual(R.roleBody({ ...v, machine: '' }, stored, project), { machine_choice: 'configured' });
   assert.match(R.summary({ ...stored, home_kind: 'repository' }), /coordinator chooses the machine/);
 });
+
+test('the start dialog says when a review is sized to the work, and which tier it takes', () => {
+  const on = { economy: { review_sizing: true } }, off = { economy: { review_sizing: false } };
+  const lane = { handle: 'example-worker-1', tier: 'light' };
+  const chooses = { reviews: true, coordinator_chooses: true, tier: '' };
+  const deep = { reviews: true, coordinator_chooses: false, tier: 'deep' };
+  const own = { reviews: true, coordinator_chooses: false, tier: '', model: 'sonnet' };
+  assert.equal(R.reviewTier(on, chooses, lane).sized, 'light');
+  assert.match(R.reviewTier(on, deep, lane).text, /runs at Light, the tier of example-worker-1, unless you pick a tier/);
+  assert.equal(R.reviewTier(on, own, lane).sized, '');
+  assert.match(R.reviewTier(on, own, lane).text, /keeps them/);
+  assert.equal(R.reviewTier(on, deep, null).sized, '');
+  assert.match(R.reviewTier(on, deep, null).text, /Otherwise its own tier, Deep/);
+  assert.equal(R.reviewTier(on, deep, { handle: 'example', tier: 'coordinator' }).sized, '');
+  assert.equal(R.reviewTier(off, deep, lane).sized, '');
+  assert.equal(R.reviewTier(off, deep, lane).text, 'Blank: its own tier, Deep.');
+  assert.equal(R.reviewTier(on, { ...deep, reviews: false }, lane).sized, '');
+});
