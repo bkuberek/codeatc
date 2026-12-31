@@ -95,7 +95,7 @@ func RefusedFolderPlaceAtRoot(p, home string, foldCase bool, root string) (strin
 	}
 	dir := path.Clean(p)
 	if foldCase {
-		root, dir = strings.ToLower(root), strings.ToLower(dir)
+		root, dir = FoldCase(root), FoldCase(dir)
 	}
 	if Holds(root, dir) {
 		return "the worktree root or a path inside it, which belongs to launches", true

@@ -759,18 +759,20 @@ func (e *Engine) usageDue(u, sent usageSnap, sentSet bool, sentAt time.Time, fin
 // emitUsage reports the cumulative counters of the session's generation: at most once per minute while they
 // change, and once more when the generation ends. Totals that are still being scanned are not reported.
 func (e *Engine) emitUsage(r *record, final bool) {
-	if !e.usageDue(r.usageNow, r.usageSent, r.usageSentSet, r.usageSentAt, final) {
+	u := e.withCost(r.provider, r.psid, r.usageNow)
+	if !e.usageDue(u, r.usageSent, r.usageSentSet, r.usageSentAt, final) {
 		return
 	}
-	e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), r.generation, e.usagePayload(r.provider, r.psid, r.usageNow, r.generation))
-	r.usageSent, r.usageSentAt, r.usageSentSet = r.usageNow, e.now, true
+	e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), r.generation, usagePayload(r.provider, u, r.generation))
+	r.usageSent, r.usageSentAt, r.usageSentSet = u, e.now, true
 }
 
 // emitRetired reports the final usage of each generation that ended.
 func (e *Engine) emitRetired(r *record) {
 	for _, rt := range r.retired {
-		if e.usageDue(rt.usage, rt.sent, rt.sentSet, time.Time{}, true) {
-			e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), rt.generation, e.usagePayload(r.provider, rt.psid, rt.usage, rt.generation))
+		u := e.withCost(r.provider, rt.psid, rt.usage)
+		if e.usageDue(u, rt.sent, rt.sentSet, time.Time{}, true) {
+			e.fact(r, protocol.EventUsageSession, e.now.UnixMilli(), rt.generation, usagePayload(r.provider, u, rt.generation))
 		}
 	}
 	r.retired = nil

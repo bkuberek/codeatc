@@ -95,7 +95,7 @@ func (p *codexProbe) maybe(ctx context.Context) {
 	for _, w := range windows {
 		readings = append(readings, Reading{Window: w, ObservedAt: now.UnixMilli()})
 	}
-	p.c.emitWindows(ctx, p.c.limits.due(readings, now))
+	p.c.emitWindows(ctx, readings)
 }
 
 // codexRateLimitsResult is the `result` of account/rateLimits/read: GetAccountRateLimitsResponse of the

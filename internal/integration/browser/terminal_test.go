@@ -102,6 +102,9 @@ func (w *terminalWorld) openTerminalPage(t *testing.T, path, size, scheme string
 	t.Cleanup(cancel)
 	var mu sync.Mutex
 	var errs []string
+	if _, err := tracePage(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
 			mu.Lock()

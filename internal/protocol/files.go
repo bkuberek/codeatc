@@ -73,7 +73,7 @@ func ValidWorktreeName(s string) bool { return worktreeName.MatchString(s) && s 
 
 // ValidBrowsePath checks the shape of a path relative to a root (files.md, "Confinement"): empty for the root
 // itself; otherwise at most 1,024 bytes, no control character, no empty, . or .. element, no leading or trailing
-// slash, and no .git element.
+// slash, and no .git element in any case (.GIT is .git on a case-insensitive file system).
 func ValidBrowsePath(p string) error {
 	if p == "" {
 		return nil
@@ -92,8 +92,9 @@ func ValidBrowsePath(p string) error {
 			return errors.New("a path has no empty element and no leading or trailing slash")
 		case ".", "..":
 			return errors.New("a path has no . or .. element")
-		case ".git":
-			return errors.New("a path has no .git element")
+		}
+		if IsGitName(part) {
+			return errors.New("a path has no .git element, in any case")
 		}
 	}
 	return nil

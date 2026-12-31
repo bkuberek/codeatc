@@ -351,7 +351,7 @@ func (c *Console) listEvents(w http.ResponseWriter, r *http.Request, _ Owner) er
 
 // streamEvents is the live feed of the browser: every event after the revision the reader names, as it is
 // written, with the revision as the event ID so that a reconnecting reader resumes. A reader that names none
-// starts at the newest event.
+// starts at the newest event. The stream ends with the owner session that opened it.
 func (c *Console) streamEvents(w http.ResponseWriter, r *http.Request, _ Owner) error {
 	ctx := r.Context()
 	last, ok := lastEventID(r)
@@ -367,6 +367,9 @@ func (c *Console) streamEvents(w http.ResponseWriter, r *http.Request, _ Owner) 
 	}
 	for {
 		wake := c.hub.Wait()
+		if c.SessionEnded(ctx) {
+			return nil
+		}
 		events, err := c.st.EventsAfter(ctx, last, 100)
 		if err != nil {
 			c.log.Debug("event stream could not read the log", "error", err)
