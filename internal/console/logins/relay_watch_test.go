@@ -1,21 +1,29 @@
 package logins_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/logins"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // The watch poll is an hour in this rig. No heartbeat or polling Desired call can deliver this relay.
+//
+// The test measures nothing against the clock: the sign-in's open wait is an hour too, so the login cannot fail
+// before the machine dials, and the test waits on the hint itself under the test's own context. A slow machine
+// makes it slow, never red; a lost hint leaves it waiting until go test's -timeout names the stuck goroutines.
 func TestASignInRelayWakesTheMachineWithoutAHeartbeat(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, logins.WithTiming(time.Hour, 20*time.Second, time.Hour, 5*time.Second))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the console's log:\n%s", r.log.String())
+		}
+	})
 	m := r.machine("beta", protocol.FeatureProviderLogin)
 	m.beat(signedOut(protocol.ProviderClaude))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	before, err := m.client.Desired(ctx, m.epoch, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -29,13 +37,9 @@ func TestASignInRelayWakesTheMachineWithoutAHeartbeat(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("start = %d %s", status, body)
 	}
-	select {
-	case rev, ok := <-hints:
-		if !ok || rev <= before.Rev {
-			t.Fatalf("hint = %d, open = %v", rev, ok)
-		}
-	case <-ctx.Done():
-		t.Fatal("the sign-in did not push a watch hint")
+	rev, ok := <-hints
+	if !ok || rev <= before.Rev {
+		t.Fatalf("hint = %d, open = %v: the sign-in did not push a watch hint", rev, ok)
 	}
 	desired, err := m.client.Desired(ctx, m.epoch, before.Rev)
 	if err != nil {
