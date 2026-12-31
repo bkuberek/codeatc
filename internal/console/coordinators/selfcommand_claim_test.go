@@ -58,7 +58,7 @@ func TestSelfCommandClaimsBeforeDispatch(t *testing.T) {
 				}
 				cancel()
 				if outcome == "pre-dispatch" {
-					return protocol.NewError(protocol.CodeMachineUnreachable, "machine is disconnected")
+					return &terminal.CommandError{Stage: terminal.CommandNotTyped, Err: protocol.NewError(protocol.CodeMachineUnreachable, "machine is disconnected")}
 				}
 				return terminal.ErrCommandDispatched
 			})

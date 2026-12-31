@@ -27,8 +27,20 @@ const screenOfPane = "\x1b[1mworking\x1b[0m\n\nDo you want to proceed?\n\x1b[36m
 type panes struct {
 	closeCommand bool
 	commandError string
-	mu           sync.Mutex
-	inputs       []protocol.Input
+	// commandCode is the code of commandError's frame (command_submit when empty), and refusals how many command
+	// inputs get it before the others are acknowledged (all of them when 0).
+	commandCode string
+	refusals    int
+	// screen is the screen sent when a relay opens (screenOfPane when empty), and afterEnter the one sent after
+	// an Enter that is not part of a command, or after an acknowledged guarded Enter (command_enter); enterCode is the
+	// code atcd refuses a guarded Enter with (acknowledged when empty), and screens more screens sent, one each 50
+	// milliseconds, after the opening one.
+	screen, afterEnter string
+	enterCode          string
+	screens            []string
+	enters             []protocol.CommandEnter
+	mu                 sync.Mutex
+	inputs             []protocol.Input
 }
 
 func (m *machine) servePanes() *panes {
@@ -60,10 +72,34 @@ func (m *machine) servePanes() *panes {
 
 func (f *panes) serve(ctx context.Context, conn *websocket.Conn, item protocol.RelayItem) {
 	defer func() { _ = conn.CloseNow() }()
-	if screen, err := protocol.EncodeFrame(protocol.NewScreen(item.LaneID, item.Generation, screenOfPane)); err == nil {
+	f.mu.Lock()
+	opening := f.screen
+	f.mu.Unlock()
+	if opening == "" {
+		opening = screenOfPane
+	}
+	if screen, err := protocol.EncodeFrame(protocol.NewScreen(item.LaneID, item.Generation, opening)); err == nil {
 		if err := conn.Write(ctx, websocket.MessageText, screen); err != nil {
 			return
 		}
+	}
+	f.mu.Lock()
+	more := f.screens
+	f.mu.Unlock()
+	if len(more) > 0 {
+		go func() {
+			for _, next := range more {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+				screen, _ := protocol.EncodeFrame(protocol.NewScreen(item.LaneID, item.Generation, next))
+				if conn.Write(ctx, websocket.MessageText, screen) != nil {
+					return
+				}
+			}
+		}()
 	}
 	for {
 		_, data, err := conn.Read(ctx)
@@ -74,27 +110,75 @@ func (f *panes) serve(ctx context.Context, conn *websocket.Conn, item protocol.R
 		if err != nil {
 			continue
 		}
+		if enter, ok := frame.(protocol.CommandEnter); ok {
+			if !f.enter(ctx, conn, item, enter) {
+				return
+			}
+			continue
+		}
 		in, ok := frame.(protocol.Input)
 		if !ok {
 			continue
 		}
 		f.mu.Lock()
 		f.inputs = append(f.inputs, in)
-		commandError := f.commandError
+		commandError, commandCode, afterEnter := f.commandError, f.commandCode, f.afterEnter
+		if in.Command && commandError != "" && f.refusals > 0 {
+			if f.refusals--; f.refusals == 0 {
+				f.commandError = ""
+			}
+		}
 		closeCommand := f.closeCommand
 		f.mu.Unlock()
+		if commandCode == "" {
+			commandCode = "command_submit"
+		}
 		if in.Command && closeCommand {
 			return
 		}
 		var response protocol.Frame = protocol.NewAck(in.ReqID)
 		if in.Command && commandError != "" {
-			response = protocol.NewErrorFrame(in.ReqID, "command_submit", commandError)
+			response = protocol.NewErrorFrame(in.ReqID, commandCode, commandError)
 		}
 		ack, _ := protocol.EncodeFrame(response)
 		if err := conn.Write(ctx, websocket.MessageText, ack); err != nil {
 			return
 		}
+		if !in.Command && afterEnter != "" && strings.Join(in.Keys, ",") == "Enter" {
+			screen, _ := protocol.EncodeFrame(protocol.NewScreen(item.LaneID, item.Generation, afterEnter))
+			if err := conn.Write(ctx, websocket.MessageText, screen); err != nil {
+				return
+			}
+		}
 	}
+}
+
+// enter answers a guarded Enter: refused with enterCode, or acknowledged and followed by afterEnter.
+func (f *panes) enter(ctx context.Context, conn *websocket.Conn, item protocol.RelayItem, enter protocol.CommandEnter) bool {
+	f.mu.Lock()
+	f.enters = append(f.enters, enter)
+	code, afterEnter := f.enterCode, f.afterEnter
+	f.mu.Unlock()
+	var response protocol.Frame = protocol.NewAck(enter.ReqID)
+	if code != "" {
+		response = protocol.NewErrorFrame(enter.ReqID, code, "refused")
+	}
+	answer, _ := protocol.EncodeFrame(response)
+	if conn.Write(ctx, websocket.MessageText, answer) != nil {
+		return false
+	}
+	if code == "" && afterEnter != "" {
+		screen, _ := protocol.EncodeFrame(protocol.NewScreen(item.LaneID, item.Generation, afterEnter))
+		return conn.Write(ctx, websocket.MessageText, screen) == nil
+	}
+	return true
+}
+
+// guardedEnters is the guarded Enters the console asked for.
+func (f *panes) guardedEnters() []protocol.CommandEnter {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]protocol.CommandEnter(nil), f.enters...)
 }
 
 func (f *panes) typed() []protocol.Input {

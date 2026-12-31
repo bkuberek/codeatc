@@ -268,7 +268,7 @@ A subscription's display name is, in this order:
 2. The account's email, as last detected for the subscription.
 3. The generated name, numbered per provider: "Codex subscription 1".
 
-One SQL expression in the store (`subscriptionDisplayName`) implements the rule, and every reader gets the result in its `name` field. The Usage page (totals, limit cards, window charts and the Subscriptions tab), the Machines list and Details, a machine's Subscriptions panel, and `atc hosts` and `atc_hosts` show the display name. Nothing else decides it, and no notification names a subscription.
+One SQL expression in the store (`subscriptionDisplayName`) implements the rule, and every reader gets the result in its `name` field. The Usage page (totals, limit cards, window charts and the Subscriptions tab), the Machines list (as each provider chip's title, the chip showing an email's domain or the name cut short) and Details, a machine's Subscriptions panel, and `atc hosts` and `atc_hosts` show the display name. Nothing else decides it, and no notification names a subscription.
 
 - The owner's name is plain text of 1 to 80 characters, with no line break. It stays when the email changes. The Subscriptions tab shows the email under it ("Signed in as ...").
 - An empty name (after trimming) in a rename clears the owner's name: the subscription shows its email again, or, with no email, a generated name, the next free "Codex subscription N", as for a new detection. The Subscriptions tab offers it as "Use the email", or "Use the generated name" when there is no email, for a subscription the owner named. Clearing a name the owner did not set changes nothing.
@@ -620,7 +620,7 @@ Shares have one decimal, load per core two and the load one, and sizes are GiB w
 
 - **The state, the reasons and the tiles** come from the machine view that the machine page reads already, on its own refresh: on a `machine.`, `session.`, `terminal.` or `launch.` event and every 30 seconds ([console-api.md](./console-api.md#web-ui)). A heartbeat writes no event, so the readings move with the 30-second refresh.
 - **The charts** are the resource ring, `GET /v1/stats/machines/{id}/resources`, read from memory. The panel sends it when it first comes into view (an `IntersectionObserver`; at once without one) and every 5 minutes, never while the document is hidden, and once when it shows again if the 5 minutes fell due meanwhile: the scheduler of the stats panels with no trigger event. The console keeps the answer 60 seconds ([When the panels read](#when-the-panels-read)). A revoked machine's panel sends nothing.
-- **The Machines list** reads `GET /v1/machines` as it does already: on a `machine.` or `join_grant.` event and every 20 seconds.
+- **The Machines list** reads `GET /v1/machines` as it does already, with the weekly windows of `GET /v1/usage/windows` for its provider chips: on a `machine.` or `join_grant.` event and every 20 seconds.
 
 ### Tests of machine health
 
@@ -630,7 +630,7 @@ Shares have one decimal, load per core two and the load one, and sizes are GiB w
 - **Ring:** as [Tests of the stats panels](#tests-of-the-stats-panels) says; `LatestResourceSamples` answers only the minutes asked for.
 - **Health,** a table test of `health.Evaluate`: each rule just inside and just outside each threshold; each unknown reason; a reading that is absent leaves its rule out and does not make the state unknown; swap ignored on `darwin` and counted on `linux` only while memory is short; the memory level used only without `memory_pressure_some_avg60`; `cpu_busy` with 10 full minutes at 90 or more, and not with 9 or with a gap; one reason per volume; the order of the reasons; the texts of the table above.
 - **Console:** `GET /v1/machines` and `GET /v1/machines/{id}` carry `health` for each machine, `unknown` with `unreachable` once the heartbeat is 30 seconds old and with `report_stale` for an old report; a counting store sees no more queries than without health; the resources route answers the new columns, with `null` where a sample lacks a reading.
-- **UI,** with `node --test web/app`: the badge of each state, the tiles' texts and marks from the reasons (a disk tile by its path), "—" for a reading that is absent, the Machines list's key numbers, which charts draw (no CPU or pressure chart while the ring holds none of them), and that an update reads nothing. A browser test (`TestTheMachineHealthInABrowser`) shows the panel and the list in both themes at a desk's and a phone's size ([console-api.md](./console-api.md#tests-of-the-ui)).
+- **UI,** with `node --test web/app`: the badge of each state, the tiles' texts and marks from the reasons (a disk tile by its path), "—" for a reading that is absent, which charts draw (no CPU or pressure chart while the ring holds none of them), and that an update reads nothing. The Machines list's meters and statuses are `fleet.js`'s and its tests' ([console-api.md](./console-api.md#web-ui)). A browser test (`TestTheMachineHealthInABrowser`) shows the panel and the list in both themes at a desk's and a phone's size ([console-api.md](./console-api.md#tests-of-the-ui)).
 - **Demo:** the running demo's machines have the states [demo.md](./demo.md#machines) gives them.
 
 ## Backfill with ccusage

@@ -23,6 +23,40 @@ import (
 // starts, the daemon may have received it even when no acknowledgement arrives.
 var ErrCommandDispatched = errors.New("the command may not have been submitted; check the screen before trying again")
 
+// CommandStage says how far a failed command attempt is known to have got (terminal.md, "Slash command input").
+type CommandStage int
+
+const (
+	// CommandUnknown: the request may have reached atcd, but no answer says what it did (a lost answer, a closed
+	// relay or a timeout after the write began, or an answer the console does not know).
+	CommandUnknown CommandStage = iota
+	// CommandNotTyped: nothing of the command reached the pane. The relay never took the request, atcd's request
+	// queue was full, atcd refused it before its first keystroke (command_not_typed), or the pane is gone.
+	CommandNotTyped
+	// CommandTyped: atcd began typing the command and sent no Enter (command_input, or a failure while typing).
+	CommandTyped
+	// CommandEntered: atcd sent the command's Enter, and its submission was not confirmed (command_submit).
+	CommandEntered
+)
+
+// CommandError is a failed command attempt, with how far it got.
+type CommandError struct {
+	Stage CommandStage
+	Err   error
+}
+
+func (e *CommandError) Error() string { return e.Err.Error() }
+func (e *CommandError) Unwrap() error { return e.Err }
+
+// CommandStageOf says how far a failed command attempt got: CommandUnknown when its error does not say.
+func CommandStageOf(err error) CommandStage {
+	var failure *CommandError
+	if errors.As(err, &failure) {
+		return failure.Stage
+	}
+	return CommandUnknown
+}
+
 // commandDispatchError puts the warning in the protocol detail, not only in the
 // error chain: the HTTP router serializes the first nested protocol.Error.
 func commandDispatchError(cause error) error {
@@ -277,7 +311,13 @@ func (h *paneHub) request(ctx context.Context, build func(reqID string) protocol
 		return nil, protocol.NewError(protocol.CodeMachineUnreachable, "the pane relay is not open")
 	}
 	ambiguous := func(err error) error {
-		if input, ok := frame.(protocol.Input); ok && input.Command {
+		switch f := frame.(type) {
+		case protocol.Input:
+			if f.Command {
+				return commandDispatchError(err)
+			}
+		case protocol.CommandEnter:
+			// atcd may have pressed the Enter.
 			return commandDispatchError(err)
 		}
 		return err
@@ -472,44 +512,74 @@ func (m *Module) paneInput(w http.ResponseWriter, r *http.Request, _ console.Own
 func (m *Module) Type(ctx context.Context, laneID string, in protocol.PaneInput, observedConfirmed bool) error {
 	return m.typeInto(ctx, laneID, "", in, observedConfirmed)
 }
+
+// typeInto types an input; a failed command says how far it got (CommandError).
 func (m *Module) typeInto(ctx context.Context, laneID, terminalID string, in protocol.PaneInput, observedConfirmed bool) error {
+	stage, err := m.typeIntoPane(ctx, laneID, terminalID, in, observedConfirmed)
+	if err != nil && in.Command {
+		return &CommandError{Stage: stage, Err: err}
+	}
+	return err
+}
+
+func (m *Module) typeIntoPane(ctx context.Context, laneID, terminalID string, in protocol.PaneInput, observedConfirmed bool) (CommandStage, error) {
 	action, err := in.Action()
 	if err != nil {
-		return protocol.Invalid("%s", err.Error())
+		return CommandNotTyped, protocol.Invalid("%s", err.Error())
 	}
 	s, machine, err := m.viewable(ctx, laneID, terminalID)
 	if err != nil {
-		return err
+		return CommandNotTyped, err
 	}
 	if s.Kind == store.KindObserved && !observedConfirmed {
-		return protocol.NewError(protocol.CodeObservedConfirmationRequired, "typing into an observed session needs confirm=%s", protocol.ConfirmObserved)
+		return CommandNotTyped, protocol.NewError(protocol.CodeObservedConfirmationRequired, "typing into an observed session needs confirm=%s", protocol.ConfirmObserved)
 	}
 	hub, err := m.acquirePane(ctx, s, machine)
 	if err != nil {
-		return err
+		return CommandNotTyped, err
 	}
 	defer hub.release()
 	answer, err := hub.request(ctx, func(reqID string) protocol.Frame { return action.Frame(reqID) })
-	if err != nil {
-		return err
+	switch {
+	case errors.Is(err, ErrCommandDispatched):
+		// The request may have reached atcd, but no answer says what it did.
+		return CommandUnknown, err
+	case err != nil:
+		return CommandNotTyped, err
 	}
 	switch f := answer.(type) {
 	case protocol.Ack:
-		return nil
+		return 0, nil
 	case protocol.ErrorFrame:
 		err := paneError(f)
-		// Queue-full is an explicit refusal before input handling. Other command
-		// refusals may follow partial typing, so they must not trigger a resend.
-		if in.Command && f.Code != "busy" {
-			return commandDispatchError(err)
+		stage := commandStageOf(f.Code)
+		// Queue-full and a refusal before the first keystroke are explicit refusals before input handling. Other
+		// command refusals may follow typing, so they must not trigger a resend.
+		if in.Command && stage != CommandNotTyped {
+			return stage, commandDispatchError(err)
 		}
-		return err
+		return stage, err
 	}
 	err = protocol.NewError(protocol.CodeInternal, "atcd answered the input in a way the console does not know")
 	if in.Command {
-		return commandDispatchError(err)
+		return CommandUnknown, commandDispatchError(err)
 	}
-	return err
+	return CommandUnknown, err
+}
+
+// commandStageOf is how far a command got that atcd refused with an error frame's code. An older atcd sends
+// command_input, and failed, also for a refusal from before its first keystroke: the console takes both as typed,
+// which only ever means a notice instead of a retry.
+func commandStageOf(code string) CommandStage {
+	switch code {
+	case "busy", protocol.PaneCodeCommandNotTyped, "not_found":
+		return CommandNotTyped
+	case "command_input", "failed", "invalid":
+		return CommandTyped
+	case "command_submit":
+		return CommandEntered
+	}
+	return CommandUnknown
 }
 
 // ScreenWait is how long Screen waits for atcd's first screen of a pane it just opened.
@@ -570,6 +640,8 @@ func bottomLines(screen string, lines int) string {
 // paneError maps an error frame of atcd to the answer of the owner's request.
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
+	case protocol.PaneCodeCommandNotTyped:
+		return protocol.NewError(protocol.CodeBusy, "%s", f.Message)
 	case "command_input", "command_submit":
 		message := f.Message
 		if f.Cleared != "" {

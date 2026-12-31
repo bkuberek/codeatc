@@ -106,9 +106,11 @@
     // --- settings (console-api.md, "Settings") ---
     settings: function () { return get('/v1/settings'); },                                  // {"settings", "set", "defaults", "console"}
     // updateSettings sends only the keys that changed; null resets a setting to its default. The answer is the GET's.
-    // consoleInfo is the console's bootstrap info ({"version", "commit", "built", ...}); it is read once and kept, for the footer, the More menu and the Machines page.
-    consoleInfo: function () {
-      if (!consoleInfo) consoleInfo = get('/v1/settings').then(function (r) { return r.console || {}; }, function (e) { consoleInfo = null; throw e; });
+    // consoleInfo is the console's bootstrap info ({"version", "commit", "built", ...}); it is read once and kept, for the
+    // footer and the More menu. fresh reads it again and keeps the new answer: the Machines pages compare each atcd
+    // with the console that runs now, which an upgrade changes under an open tab.
+    consoleInfo: function (fresh) {
+      if (!consoleInfo || fresh) consoleInfo = get('/v1/settings').then(function (r) { return r.console || {}; }, function (e) { consoleInfo = null; throw e; });
       return consoleInfo;
     },
     updateSettings: function (patch) { return request('PATCH', '/v1/settings', patch); },
@@ -221,6 +223,8 @@
     },
 
     // --- usage (metrics.md) is read by LabUsage.mount, which makes its own calls ---
+    // usageWindows is the limit cards ({as_of, windows}), for the weekly use on the Machines list's provider chips.
+    usageWindows: function () { return get('/v1/usage/windows'); },
 
     // --- projects, approvals and switches (console-api.md, "Projects, approvals and switches") ---
     projects: function () { return get('/v1/projects'); },                                  // {"projects": [...]}
