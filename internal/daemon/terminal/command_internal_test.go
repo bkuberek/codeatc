@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -44,10 +45,11 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 				}
 			case prompt == "›":
 				// A bare Codex prompt is not its slash-command layout: Enter would run whatever a popup highlights.
-				if !errors.Is(err, tmux.ErrCommandInput) || slices.Contains(keys, "Enter") {
+				// It was typed, so its refusal is not one from before the first keystroke.
+				if !errors.Is(err, tmux.ErrCommandInput) || errors.As(err, new(commandNotTyped)) || slices.Contains(keys, "Enter") {
 					t.Fatalf("bare Codex prompt: typing=%v keys=%v err=%v", chunks, keys, err)
 				}
-			case !errors.Is(err, tmux.ErrCommandInput) || len(chunks) > 0 || len(keys) > 0:
+			case !errors.Is(err, tmux.ErrCommandInput) || !errors.As(err, new(commandNotTyped)) || len(chunks) > 0 || len(keys) > 0:
 				t.Fatalf("dirty input: typing=%v keys=%v err=%v", chunks, keys, err)
 			}
 		})
@@ -82,7 +84,14 @@ func TestCommandRefusalUsesItsOwnFrameCode(t *testing.T) {
 	for _, tc := range []struct {
 		code string
 		err  error
-	}{{"command_input", tmux.ErrCommandInput}, {"command_submit", tmux.ErrCommandSubmit}} {
+	}{
+		{"command_input", tmux.ErrCommandInput},
+		{"command_submit", tmux.ErrCommandSubmit},
+		{protocol.PaneCodeCommandNotTyped, commandNotTyped{tmux.ErrCommandInput}},
+		{"not_found", commandNotTyped{tmux.ErrNotFound}},
+		{protocol.PaneCodeCommandNoEnter, tmux.ErrCommandNoEnter},
+		{protocol.PaneCodeCommandNotTyped, commandNotTyped{errors.New("the idle stop could not be invalidated")}},
+	} {
 		t.Run(tc.code, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := websocket.Accept(w, r, nil)
@@ -166,4 +175,69 @@ func TestClearFrameReturnsPartialTextOnError(t *testing.T) {
 		t.Fatalf("frame=%+v", frame)
 	}
 	finish()
+}
+
+// idleGuardDown is a host whose idle-stop guard cannot be invalidated.
+type idleGuardDown struct{ daemon.HandlerHost }
+
+func (idleGuardDown) InvalidateIdleStop(context.Context, string, int) error {
+	return errors.New("the idle stop could not be invalidated")
+}
+
+// A command atcd refuses before its first keystroke, because its idle-stop guard failed, is one that typed nothing
+// (command_not_typed), not a failure that may have typed (X72); a guarded Enter refused the same way sends no key.
+func TestARefusalBeforeTypingIsNotTyped(t *testing.T) {
+	input := protocol.NewInput("command", "/compact", "Enter")
+	input.Command = true
+	for _, tc := range []struct {
+		frame protocol.Frame
+		code  string
+	}{
+		{input, protocol.PaneCodeCommandNotTyped},
+		{protocol.NewCommandEnter("command", 1, "/compact"), protocol.PaneCodeCommandNoEnter},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.CloseNow() }()
+				h := &Handler{ctx: r.Context(), host: idleGuardDown{}}
+				untouched := func(context.Context, string) error { t.Error("typed into the pane"); return nil }
+				term := paneTerm{lane: "lane-alpha", generation: 1, typing: untouched,
+					keys: func(context.Context, ...string) error { t.Error("pressed a key"); return nil },
+					screen: func(context.Context) (string, error) {
+						return "────\n❯ /compact\n────\n  ? for shortcuts", nil
+					},
+				}
+				requests := make(chan protocol.Frame, 1)
+				requests <- tc.frame
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				go h.servePaneRequests(ctx, conn, term, requests)
+				_, _, _ = conn.Read(r.Context())
+			}))
+			defer server.Close()
+			conn, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.CloseNow() }()
+			_, raw, err := conn.Read(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var frame protocol.ErrorFrame
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Code != tc.code || frame.ReqID != "command" {
+				t.Fatalf("frame=%+v, want code %s", frame, tc.code)
+			}
+		})
+	}
 }

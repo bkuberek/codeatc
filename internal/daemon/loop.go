@@ -123,7 +123,8 @@ func (l *linkLoop) run(ctx context.Context) error {
 // (work relays, BEADS_ACTOR and atc progress), and `folders` (a launch's folders, the registry's folders and folder
 // relays), `files` (files relays), `roles` (a launch item whose role is a project role's slug) and `terminal_files`
 // (the file_deliveries item), `launch_effort` (the effort flag), `provider_login` (providers and login relays),
-// `checkouts` (the report's checkouts and clone relays) and `all_permission_modes` (every provider permission mode), in
+// `checkouts` (the report's checkouts and clone relays), `all_permission_modes` (every provider permission mode) and
+// `command_enter` (the pane relay's guarded Enter on a command left unsent), in
 // KnownFeatures order.
 func features() []string {
 	return []string{
@@ -142,6 +143,7 @@ func features() []string {
 		protocol.FeatureProviderLogin,
 		protocol.FeatureCheckouts,
 		protocol.FeatureAllPermissionModes,
+		protocol.FeatureCommandEnter,
 	}
 }
 

@@ -99,8 +99,8 @@ func TestAttachRefusalsComeBeforeTheUpgrade(t *testing.T) {
 	if _, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	conn, refused = owner.dial(attachPath(observed, protocol.AttachParams{Cols: 80, Rows: 24, ReadOnly: true}))
-	if conn != nil || refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeMachineUnreachable {
+	refused = owner.dialRefused("an attach to an unreachable machine", attachPath(observed, protocol.AttachParams{Cols: 80, Rows: 24, ReadOnly: true}))
+	if refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeMachineUnreachable {
 		t.Errorf("an unreachable machine: %d %s", refused.StatusCode, refused.Body)
 	}
 }
@@ -114,8 +114,13 @@ func (m *machine) desired() protocol.DesiredState {
 	return d
 }
 
+// relayCapWait is how long a relay that atcd never opens holds its place in the limit tests. Such a relay is
+// released when its wait ends, so a wait shorter than the test lets a later attach in under the limit; the console's
+// close ends the waits when the test is over.
+const relayCapWait = time.Hour
+
 func TestASessionHoldsAtMostFourAttachRelays(t *testing.T) {
-	e := newEnv(t, terminal.WithOpenWait(5*time.Second))
+	e := newEnv(t, terminal.WithOpenWait(relayCapWait))
 	m := pendingMachine(t, e, "beta")
 	owner := e.owner()
 	lane := observedLane(t, m, 4242)
@@ -125,8 +130,8 @@ func TestASessionHoldsAtMostFourAttachRelays(t *testing.T) {
 			t.Fatalf("attach %d refused: %d %s", i+1, refused.StatusCode, refused.Body)
 		}
 	}
-	conn, refused := owner.dial(attachPath(lane, p))
-	if conn != nil || refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeTooManyRelays {
+	refused := owner.dialRefused("the fifth attach", attachPath(lane, p))
+	if refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeTooManyRelays {
 		t.Errorf("the fifth attach: %d %s", refused.StatusCode, refused.Body)
 	}
 	if relays := m.desired().Relays; len(relays) != protocol.MaxAttachPerSession {
@@ -135,7 +140,7 @@ func TestASessionHoldsAtMostFourAttachRelays(t *testing.T) {
 }
 
 func TestAMachineHoldsAtMostSixteenRelays(t *testing.T) {
-	e := newEnv(t, terminal.WithOpenWait(10*time.Second))
+	e := newEnv(t, terminal.WithOpenWait(relayCapWait))
 	m := pendingMachine(t, e, "beta")
 	owner := e.owner()
 	p := protocol.AttachParams{Cols: 80, Rows: 24, ReadOnly: true}
@@ -146,8 +151,8 @@ func TestAMachineHoldsAtMostSixteenRelays(t *testing.T) {
 		}
 	}
 	lane := observedLane(t, m, 6000)
-	conn, refused := owner.dial(attachPath(lane, p))
-	if conn != nil || refused.code() != protocol.CodeTooManyRelays {
+	refused := owner.dialRefused("the seventeenth relay", attachPath(lane, p))
+	if refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeTooManyRelays {
 		t.Errorf("the seventeenth relay: %d %s", refused.StatusCode, refused.Body)
 	}
 }

@@ -227,6 +227,102 @@ func TestCurrentProviderWindowsFollowDetectionAndManualAssignment(t *testing.T) 
 	}
 }
 
+// A machine that joins a subscription other machines already report for has the subscription's windows before it
+// reports any of its own, and the newest reading of a window counts whichever machine reported it. Unattributed
+// readings stay with the machine that reported them.
+func TestCurrentProviderWindowsOfAMachineThatJoinsASubscription(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	beta := f.machine(t, "beta")
+	gamma := f.machine(t, "gamma")
+	delta := f.machine(t, "delta")
+	key := strings.Repeat("cd", 32)
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", key, "max", ""); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := f.ResolveSubscription(f.ctx, alpha.ID, "claude", key, "max")
+	if err != nil || shared == nil {
+		t.Fatal("missing subscription", err)
+	}
+	record := func(machine string, sub *string, window string, pct float64, at int64) {
+		t.Helper()
+		w := store.ProviderWindow{
+			MachineID: machine, SubscriptionID: sub, Provider: "claude", WindowName: window, UsedPct: pct,
+			Source: store.SourceStatusline, ObservedAt: at,
+		}
+		if stored, err := f.RecordProviderWindow(f.ctx, w); err != nil || !stored {
+			t.Fatalf("store reading: %t, %v", stored, err)
+		}
+	}
+	start := f.ms()
+	record(alpha.ID, shared, "weekly", 61, start)
+	record(alpha.ID, shared, "five_hour", 20, start)
+	record(gamma.ID, nil, "weekly", 75, start)
+	current := func() map[string]float64 {
+		t.Helper()
+		rows, err := f.CurrentProviderWindows(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, row := range rows {
+			name := map[string]string{alpha.ID: "alpha", beta.ID: "beta", gamma.ID: "gamma", delta.ID: "delta"}[row.MachineID]
+			if _, dup := got[name+"/"+row.WindowName]; dup {
+				t.Fatalf("two readings of %s on %s: %+v", row.WindowName, name, rows)
+			}
+			got[name+"/"+row.WindowName] = row.UsedPct
+		}
+		return got
+	}
+	want := func(got, want map[string]float64) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("current windows = %v, want %v", got, want)
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("current windows = %v, want %v", got, want)
+			}
+		}
+	}
+	want(current(), map[string]float64{"alpha/weekly": 61, "alpha/five_hour": 20, "gamma/weekly": 75})
+
+	// beta signs in to the same account: it has the account's windows at once.
+	if err := f.DetectSubscription(f.ctx, beta.ID, "claude", key, "max", ""); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := f.ResolveSubscription(f.ctx, beta.ID, "claude", key, "max"); err != nil || id == nil || *id != *shared {
+		t.Fatalf("beta joined %v, want %s: %v", id, *shared, err)
+	}
+	want(current(), map[string]float64{
+		"alpha/weekly": 61, "alpha/five_hour": 20, "beta/weekly": 61, "beta/five_hour": 20, "gamma/weekly": 75,
+	})
+
+	// A newer reading from beta is the account's newest, for alpha too.
+	record(beta.ID, shared, "weekly", 63, start+120000)
+	want(current(), map[string]float64{
+		"alpha/weekly": 63, "alpha/five_hour": 20, "beta/weekly": 63, "beta/five_hour": 20, "gamma/weekly": 75,
+	})
+
+	// delta has no subscription and no reading: gamma's unattributed reading is not delta's.
+	if err := f.DetectSubscription(f.ctx, delta.ID, "claude", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := current(); len(got) != 5 || got["delta/weekly"] != 0 {
+		t.Fatalf("an unattributed machine took another's reading: %v", got)
+	}
+
+	// An owner's assignment of beta to another subscription leaves it without the shared readings.
+	other, err := f.CreateSubscription(f.ctx, "claude", "Other login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AssignSubscription(f.ctx, beta.ID, "claude", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	want(current(), map[string]float64{"alpha/weekly": 63, "alpha/five_hour": 20, "gamma/weekly": 75})
+}
+
 // subscriptionByID returns the listed subscription and the name that machine's assignment shows for it.
 func (f *fixture) subscriptionByID(t *testing.T, id string) store.Subscription {
 	t.Helper()
