@@ -100,6 +100,11 @@ type LabLaunch struct {
 	// a worker launch that names none takes the project's default_tier. TierReason is the coordinator's one line on why.
 	Tier       string `json:"tier,omitempty"`
 	TierReason string `json:"tier_reason,omitempty"`
+	// Escalates names the lane of a failed attempt this launch escalates to a higher tier (coordinators.md,
+	// "Escalation"), and Findings what that attempt tried, what failed and the last review's points, which the console
+	// puts at the end of the opening prompt.
+	Escalates string `json:"escalates,omitempty"`
+	Findings  string `json:"findings,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -110,6 +115,9 @@ func (l LabLaunch) Options() LaunchOptions {
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
 	if err := CheckTier(l.Tier, l.TierReason); err != nil {
+		return err
+	}
+	if err := CheckEscalation(l.Escalates, l.Findings, l.Role); err != nil {
 		return err
 	}
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {

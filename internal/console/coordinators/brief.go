@@ -82,6 +82,8 @@ type briefData struct {
 	// ReviewSizing is the project's review_sizing (coordinators.md, "Review sizing"): step 6 and the reviewer's brief
 	// gain its rules.
 	ReviewSizing bool
+	// Escalation is the project's rule for a failed attempt (coordinators.md, "Escalation").
+	Escalation briefEscalation
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -341,8 +343,8 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles),
 		ReviewSizing: p.EconomySettings().ReviewSizing,
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{

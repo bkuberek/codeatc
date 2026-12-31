@@ -7,10 +7,10 @@ import (
 
 // checkTierChoice refuses a coordinator's launch that names a tier other than the project's default_tier while
 // tier_choice is fixed (coordinators.md, "Tiers"): the owner fixed every launch's tier. The owner's own launches may
-// name any tier.
-func checkTierChoice(p store.Project, tier string) error {
+// name any tier, and so may an escalation, which must raise the tier (coordinators.md, "Escalation").
+func checkTierChoice(p store.Project, tier, escalates string) error {
 	t := p.EconomySettings().Tiering
-	if t.TierChoice != store.TierChoiceFixed || tier == "" || tier == t.DefaultTier {
+	if t.TierChoice != store.TierChoiceFixed || tier == "" || tier == t.DefaultTier || escalates != "" {
 		return nil
 	}
 	return protocol.Invalid("tier_choice is fixed: every launch runs at the default tier, %s; name no tier, or %s", t.DefaultTier, t.DefaultTier)

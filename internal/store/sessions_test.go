@@ -668,3 +668,29 @@ func TestSetSessionStateRejectsStaleSnapshotUnderLock(t *testing.T) {
 		}
 	}
 }
+
+// A launch stores the lane it escalates in its transaction, and a relaunch of that launch keeps it (migration 0060;
+// coordinators.md, "Escalation").
+func TestALaunchKeepsTheLaneItEscalates(t *testing.T) {
+	f := newFixture(t)
+	m := f.machine(t, "alpha")
+	p := f.project(t, "example")
+	failed := f.launch(t, m.ID, p.ID)
+	if failed.EscalatedFromLaneID != nil {
+		t.Fatalf("a launch that escalates nothing: %v", *failed.EscalatedFromLaneID)
+	}
+	up, created, err := f.CreateLaunch(f.ctx, store.LaunchRequest{
+		LaunchID: f.NewID(), MachineID: m.ID, ProjectID: p.ID, Provider: store.ProviderCodex, Role: store.RoleWorker,
+		Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(owner), Tier: "deep", EscalatedFromLaneID: failed.LaneID,
+	})
+	if err != nil || !created || up.EscalatedFromLaneID == nil || *up.EscalatedFromLaneID != failed.LaneID {
+		t.Fatalf("escalation: %+v, created %v, %v", up.EscalatedFromLaneID, created, err)
+	}
+	if _, _, err := f.EndSession(f.ctx, up.LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := f.RelaunchSession(f.ctx, store.Relaunch{LaneID: up.LaneID, LaunchID: f.NewID(), Reason: store.StartRelaunch, RequestedBy: store.OwnerActor(owner)})
+	if err != nil || again.EscalatedFromLaneID == nil || *again.EscalatedFromLaneID != failed.LaneID {
+		t.Fatalf("relaunch: %v, %v", again.EscalatedFromLaneID, err)
+	}
+}

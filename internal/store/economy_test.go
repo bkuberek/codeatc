@@ -83,6 +83,35 @@ func TestEconomyPatchMergesChecksAndRemoves(t *testing.T) {
 	}
 }
 
+// The escalation settings: the coordinator picks the higher tier after 2 review rounds by default; owner and off are
+// the other choices, and the rounds run from 1 to 10 (coordinators.md, "Escalation").
+func TestEscalationSettings(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	if e := p.EconomySettings(); e.Escalation != store.EscalationCoordinator || e.EscalateAfterReviewRounds != 2 {
+		t.Fatalf("defaults = %+v", e.Escalating)
+	}
+	patch := func(doc string) (store.Project, error) {
+		raw := json.RawMessage(doc)
+		return f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{Economy: &raw}, owner)
+	}
+	got, err := patch(`{"escalation": "owner", "escalate_after_review_rounds": 3}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := got.EconomySettings(); e.Escalation != store.EscalationOwner || e.EscalateAfterReviewRounds != 3 {
+		t.Fatalf("after the patch = %+v", e.Escalating)
+	}
+	for _, bad := range []string{`{"escalation": "always"}`, `{"escalation": 1}`, `{"escalate_after_review_rounds": 0}`, `{"escalate_after_review_rounds": 11}`} {
+		if _, err := patch(bad); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("patch %s: %v, want ErrInvalid", bad, err)
+		}
+	}
+	if got, err = patch(`{"escalation": null}`); err != nil || got.EconomySettings().Escalation != store.EscalationCoordinator {
+		t.Fatalf("null takes the default back: %v", err)
+	}
+}
+
 func TestReviewSizingIsOffUntilTheOwnerTurnsItOn(t *testing.T) {
 	f := newFixture(t)
 	p := f.project(t, "example")

@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 	"strings"
@@ -223,6 +224,86 @@ func TestRoleTiers(t *testing.T) {
 	s, item, err = launch(protocol.LabLaunch{Role: "reviewer", ForLane: coord.LaneID, Provider: "claude", Tier: protocol.TierLight})
 	if err != nil || s.Tier != protocol.TierLight || item.Model != "haiku" || item.Effort != "low" {
 		t.Fatalf("a role the coordinator chooses for, at light: %v, tier %q, item %s/%s", err, s.Tier, item.Model, item.Effort)
+	}
+}
+
+// A launch that escalates a failed attempt must name a tier above the one that attempt ran at: then it is linked to
+// that lane, takes its issue, and carries the findings at the end of its prompt; the same or a lower tier is 400, an
+// unknown lane 404, and another project's lane 400 (coordinators.md, "Escalation").
+func TestAnEscalationRaisesTheTier(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureLaunchEffort)
+	repos := []map[string]any{{"repo_url": "https://github.com/example/repo"}}
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": repos,
+		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": alpha.id, "max_workers": 9, "launches_per_hour": 0})
+	coord := r.coordinator(alpha, p.ID)
+	launch := func(in protocol.LabLaunch) (store.Session, error) {
+		t.Helper()
+		in.Machine, in.Provider = "alpha", protocol.ProviderClaude
+		in.Prompt = cmp.Or(in.Prompt, "Fix the bug.")
+		got, err := alpha.launch(coord.LaneID, in)
+		if err != nil {
+			return store.Session{}, err
+		}
+		return r.st.GetSession(t.Context(), got.LaneID)
+	}
+	failed, err := launch(protocol.LabLaunch{Tier: protocol.TierStandard, IssueRef: "example-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []string{protocol.TierStandard, protocol.TierLight, ""} {
+		_, err := launch(protocol.LabLaunch{Tier: tier, Escalates: failed.Handle, Findings: "x"})
+		if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "an escalation raises the tier; "+failed.Handle+" ran at standard") {
+			t.Errorf("escalation at %q: %v", tier, err)
+		}
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: "01JF3ZZZZZZZZZZZZZZZZZZZZZ"}); codeOf(err) != protocol.CodeNotFound {
+		t.Errorf("an unknown lane: %v", err)
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Findings: "x"}); codeOf(err) != protocol.CodeInvalid {
+		t.Errorf("findings without escalates: %v", err)
+	}
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle, Findings: strings.Repeat("x", protocol.MaxFindings+1)}); codeOf(err) != protocol.CodeInvalid {
+		t.Errorf("findings over 3 KB: %v", err)
+	}
+
+	up, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.LaneID, Findings: "Tried the cache; the race stays.", Prompt: "Task: fix the race."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.EscalatedFromLaneID == nil || *up.EscalatedFromLaneID != failed.LaneID || deref(up.IssueRef) != "example-1" {
+		t.Fatalf("escalation: from %v, issue %v", up.EscalatedFromLaneID, up.IssueRef)
+	}
+	if prompt := itemOf(t, up).Prompt; !strings.HasSuffix(prompt, "Task: fix the race.\n\nFindings: this task escalates the failed attempt "+failed.Handle+", at standard.\n\nTried the cache; the race stays.") {
+		t.Errorf("prompt = %q", prompt)
+	}
+	if ev := r.lastLaunchRequested(up.LaneID); ev.Escalates != failed.LaneID {
+		t.Errorf("session.launch_requested escalates = %q", ev.Escalates)
+	}
+	type sessionRow struct {
+		LaneID        string `json:"lane_id"`
+		EscalatedFrom string `json:"escalated_from"`
+		EscalatedLane string `json:"escalated_from_lane_id"`
+	}
+	var one struct {
+		Sessions []sessionRow `json:"sessions"`
+	}
+	r.do(http.MethodGet, "/v1/sessions", nil).json(t, &one)
+	if i := slices.IndexFunc(one.Sessions, func(s sessionRow) bool { return s.LaneID == up.LaneID }); i < 0 || one.Sessions[i].EscalatedFrom != failed.Handle || one.Sessions[i].EscalatedLane != failed.LaneID {
+		t.Errorf("the session view of the escalation = %+v", one.Sessions)
+	}
+	// tier_choice fixed leaves an escalation free to raise the tier.
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed"})
+	if _, err := launch(protocol.LabLaunch{Tier: protocol.TierDeep, Escalates: failed.Handle}); err != nil {
+		t.Errorf("an escalation under tier_choice fixed: %v", err)
+	}
+
+	// The owner's launch of another project cannot escalate this one's lane.
+	r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/other"}}})
+	_, err = alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
+		LabLaunch: protocol.LabLaunch{Project: "zeta", Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout, Tier: protocol.TierDeep, Escalates: failed.LaneID}})
+	if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "another project") {
+		t.Errorf("another project's lane: %v", err)
 	}
 }
 
