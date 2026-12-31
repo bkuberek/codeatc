@@ -52,8 +52,9 @@ type Opened struct {
 	Size  int64
 }
 
-// beforeOpen runs between the check of a file and its open, for the tests that swap the file there.
-var beforeOpen func(target string)
+// afterCheck runs between the check of a file and its lstat, and beforeOpen between the lstat and the open, for the
+// tests that swap the file or a directory above it there.
+var afterCheck, beforeOpen func(target string)
 
 // Check decides whether a path may be attached, and answers its real path (every symbolic link resolved). given is
 // an absolute path. It refuses with 403 forbidden, naming the path and the rule, when the path as given or its real
@@ -78,7 +79,7 @@ func (r Rules) Check(given string, allowDelivered bool) (string, error) {
 // secretName says whether a file name looks like a secret, and names the rule it breaks, for the refusal's message.
 func secretName(name string, fold bool) (string, bool) {
 	if fold {
-		name = strings.ToLower(name)
+		name = protocol.FoldCase(name)
 	}
 	switch {
 	case name == ".env" || strings.HasPrefix(name, ".env."):
@@ -114,31 +115,63 @@ func (r Rules) refusal(p string, allowDelivered bool) string {
 		return "a file named " + rule + " is never attached"
 	}
 	// The exception for a send: a file atcd delivered. It lifts the refusal of atcd's state directory and nothing
-	// else, and not for the directory itself.
-	if allowDelivered && r.inDelivered(p, fold) {
-		return ""
-	}
+	// else.
+	delivered := allowDelivered && r.inDelivered(p, fold)
 	for _, home := range r.homes() {
-		if rule, ok := protocol.RefusedPlace(filepath.ToSlash(p), filepath.ToSlash(home), fold); ok {
+		rule, ok := protocol.RefusedPlace(filepath.ToSlash(p), filepath.ToSlash(home), fold)
+		lifted := delivered && within(p, filepath.Join(home, defaultStateDir), fold)
+		if ok && !lifted {
 			return "it is in " + rule
 		}
 	}
 	for _, state := range r.states() {
-		if within(p, state, fold) {
-			return "it is in atcd's state directory, which holds its credential"
+		if within(p, state, fold) && !delivered {
+			return stateRefusal
 		}
 	}
 	return ""
 }
 
-// inDelivered says whether p is a file below the directory of delivered attachments.
+// defaultStateDir is atcd's state directory below the home, one of protocol.RefusedDirectories.
+const defaultStateDir = ".local/state/atcd"
+
+// stateRefusal is the reason a file in atcd's state directory is refused.
+const stateRefusal = "it is in atcd's state directory, which holds its credential"
+
+// inDelivered says whether p is a file atcd delivered: <attachments>/<message id>/<name>, and nothing deeper or
+// shallower. The attachments directory must be a directory of its own, not a link: links on the way to it are
+// resolved, its own never.
 func (r Rules) inDelivered(p string, fold bool) bool {
-	for _, dir := range resolved(r.AttachmentsDir) {
-		if p != dir && within(p, dir, fold) {
+	message := filepath.Dir(p)
+	if !protocol.ValidULID(filepath.Base(message)) {
+		return false
+	}
+	for _, dir := range r.attachmentsDirs() {
+		if sameSpelling(filepath.Dir(message), dir, fold) {
 			return true
 		}
 	}
 	return false
+}
+
+// attachmentsDirs are the forms of the attachments directory, as configured and with the links of its parents
+// resolved, when it is a directory and not a link; none otherwise.
+func (r Rules) attachmentsDirs() []string {
+	if r.AttachmentsDir == "" {
+		return nil
+	}
+	if info, err := os.Lstat(r.AttachmentsDir); err != nil || !info.IsDir() {
+		return nil
+	}
+	return resolved(r.AttachmentsDir)
+}
+
+// sameSpelling says whether two clean paths are spelled the same, ignoring case with fold.
+func sameSpelling(a, b string, fold bool) bool {
+	if fold {
+		return protocol.FoldCase(a) == protocol.FoldCase(b)
+	}
+	return a == b
 }
 
 // homes are the forms of the home directory a path may be below: as configured, and with its links resolved.
@@ -167,7 +200,7 @@ func within(path, dir string, fold bool) bool {
 		return false
 	}
 	if fold {
-		path, dir = strings.ToLower(path), strings.ToLower(dir)
+		path, dir = protocol.FoldCase(path), protocol.FoldCase(dir)
 	}
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -181,6 +214,9 @@ func (r Rules) Open(given string, allowDelivered bool) (*Opened, error) {
 	target, err := r.Check(given, allowDelivered)
 	if err != nil {
 		return nil, err
+	}
+	if afterCheck != nil {
+		afterCheck(target)
 	}
 	before, err := os.Lstat(target)
 	switch {
@@ -196,13 +232,19 @@ func (r Rules) Open(given string, allowDelivered bool) (*Opened, error) {
 	if beforeOpen != nil {
 		beforeOpen(target)
 	}
-	f, err := os.OpenFile(target, os.O_RDONLY|noFollow, 0)
-	if err != nil {
+	f, steps, err := openNoLinks(target)
+	switch {
+	case errors.Is(err, errLinked):
+		return nil, protocol.Invalid("%s: the file changed while it was read", given)
+	case err != nil:
 		return nil, protocol.Invalid("%s cannot be read: %s", given, Reason(err))
 	}
 	fail := func(e *protocol.Error) (*Opened, error) {
 		_ = f.Close()
 		return nil, e
+	}
+	if why := r.placeRefusal(steps, allowDelivered); why != "" {
+		return fail(protocol.NewError(protocol.CodeForbidden, "%s is not attached: %s", given, why))
 	}
 	after, err := f.Stat()
 	switch {
@@ -302,8 +344,11 @@ func ReadRegular(target string, limit int64) ([]byte, os.FileInfo, error) {
 	if beforeOpen != nil {
 		beforeOpen(target)
 	}
-	f, err := os.OpenFile(target, os.O_RDONLY|noFollow, 0)
-	if err != nil {
+	f, _, err := openNoLinks(target)
+	switch {
+	case errors.Is(err, errLinked):
+		return nil, nil, ErrChanged
+	case err != nil:
 		return nil, nil, err
 	}
 	defer func() { _ = f.Close() }()

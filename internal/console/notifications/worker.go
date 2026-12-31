@@ -110,7 +110,13 @@ func (m *Module) dispatch(ctx context.Context) error {
 	groups := map[string][]store.NotificationJob{}
 	order := []string{}
 	for _, j := range jobs {
-		key := j.DestinationID + "/" + j.ProjectID + "/" + j.Kind + "/" + j.BatchID
+		batch := j.BatchID
+		// A claim made before a hold must not fragment the eventual digest.
+		// Prepared payloads and attempted batches retain their delivery identity.
+		if j.Attempts == 0 && j.Payload == "" {
+			batch = ""
+		}
+		key := j.DestinationID + "/" + j.ProjectID + "/" + j.Kind + "/" + batch
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
 		}

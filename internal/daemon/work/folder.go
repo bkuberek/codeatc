@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -73,6 +74,10 @@ func CheckFolder(path, home, goos string, configured ...string) protocol.FolderC
 	check.Exists, check.RealPath = true, resolved
 	if check.Refused == "" {
 		check.Refused = refused(resolved)
+	}
+	if check.Refused == "" {
+		// Another name for a refused directory, such as the Data volume's firmlink on macOS, is refused by what it is.
+		check.Refused = attachpath.PlaceRefusal(resolved, home)
 	}
 	info, err := os.Stat(resolved)
 	check.Dir = err == nil && info.IsDir()
