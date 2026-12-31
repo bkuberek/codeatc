@@ -659,8 +659,8 @@ const (
 	DialogTheme  = "theme"
 	DialogLogin  = "login"
 	DialogAPIKey = "api_key"
-	// DialogAutoMode is Claude Code's "Make auto mode your default permission mode?", which atcd answers with "No,
-	// keep …", the launch's own mode, when the console's answer_first_run_dialogs setting is on.
+	// DialogAutoMode is Claude Code's "Make auto mode your default permission mode?", which atcd declines with Escape,
+	// keeping the launch's own mode, when the console's answer_first_run_dialogs setting is on.
 	DialogAutoMode = "auto_mode"
 	// DialogBypass is Claude Code's Bypass Permissions mode warning, which atcd accepts for a launch the console
 	// runs in bypassPermissions, and declines for any other, when answer_first_run_dialogs is on.
@@ -678,6 +678,9 @@ const (
 	// DialogAnswersOff: the console's "atcd answers Claude's first-run dialogs to match the console's permission mode"
 	// is off, or the console that sent the launch does not know it.
 	DialogAnswersOff = "answers_off"
+	// DialogModeChanged: atcd declined the auto mode offer, and the prompt then showed auto mode, not the mode the console
+	// gave the launch.
+	DialogModeChanged = "mode_changed"
 	// DialogNotAnswered: atcd never answers this dialog (theme, login, API key).
 	DialogNotAnswered = "not_answered"
 	// DialogNotRecognized: atcd does not know the dialog, and never answers it.
@@ -710,12 +713,14 @@ func (p DialogWaiting) Validate() error {
 
 // dialogCauses are the causes a dialog can be left for: the trust dialog's three, an
 // unknown dialog not_recognized, and every other one not_answered. The auto mode and bypass dialogs take
-// answers_off and unanswered.
+// answers_off and unanswered, and the auto mode offer also mode_changed.
 func dialogCauses(dialog string) []string {
 	switch dialog {
 	case DialogTrust:
 		return []string{DialogTrustOff, DialogOutsideProject, DialogUnanswered}
-	case DialogAutoMode, DialogBypass:
+	case DialogAutoMode:
+		return []string{DialogAnswersOff, DialogUnanswered, DialogModeChanged}
+	case DialogBypass:
 		return []string{DialogAnswersOff, DialogUnanswered}
 	case DialogUnknown:
 		return []string{DialogNotRecognized}

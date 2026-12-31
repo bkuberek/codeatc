@@ -10,13 +10,17 @@ import (
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
-// claudeDialogTries bounds the keys atcd presses on a dialog it answers (trust, the auto mode offer): Down to move the
-// selection to its answer, and Enter to confirm it, each at most this many times.
+// claudeDialogTries bounds the keys atcd presses on a dialog it answers with the selection (trust, the bypass warning):
+// Down to move the selection to its answer, and Enter to confirm it, each at most this many times. The auto mode offer
+// gets one Escape and no other key.
 const claudeDialogTries = 3
 
 // claudeDialogSettle is how long a dialog atcd answers must stay after a key before atcd presses one again: the TUI
 // redraws in a moment, and a key pressed into the next screen could answer a dialog atcd did not read.
 const claudeDialogSettle = 2 * time.Second
+
+// claudeAutoModeShown is the footer of a Claude Code 2.1.353 prompt in auto mode (internal/tmux/testdata/command-prompts).
+const claudeAutoModeShown = "⏵⏵ auto mode on"
 
 // claudeBypass is the Claude permission mode whose launch atcd accepts the Bypass Permissions warning for.
 const claudeBypass = "bypassPermissions"
@@ -35,8 +39,10 @@ func claudePromptShown(screen string) bool {
 // selected, Enter. A signed-in account that has not seen it yet gets "Make auto mode your default permission mode?",
 // with "Yes" selected, and a configuration that has not accepted Bypass Permissions mode its warning. When the launch
 // carries the console's "atcd answers Claude's first-run dialogs to match the console's permission mode", atcd answers
-// both the same way: Down, then Enter once the answer is selected: "No, keep …" of the offer, which keeps the launch's
-// own mode, and of the warning "Yes, I accept" for a launch in bypassPermissions, else "No, exit". Any other
+// both: the offer with one Escape ("esc to decline"), which keeps the launch's own mode and needs no selection, so no
+// queued key can move it onto "Yes"; atcd then watches for the offer to go and, for a launch in a mode of its own,
+// for the prompt to show that mode and not auto mode. The warning gets Down, then Enter once the answer is selected:
+// "Yes, I accept" for a launch in bypassPermissions, else "No, exit". Any other
 // first-run dialog, one it may not answer, and one that stays after its answer are reported once, as
 // session.dialog_waiting, and left to the owner or the coordinator; the watch then ends. A launch whose prompt never
 // showed by the deadline, with its pane still there, waits on a dialog atcd does not know (added directories, an MCP
@@ -47,6 +53,7 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 	var promptSince, keyAt time.Time
 	var answered tmux.FirstRun // the dialog as it was when atcd last pressed Enter on it
 	lastKey, sawPrompt, answering, at := "", false, "", ""
+	declined := false // atcd pressed Escape on the auto mode offer
 	for now := h.cfg.Now(); now.Before(deadline); now = h.cfg.Now() {
 		screen, err := h.console.Capture(ctx, session)
 		if err != nil {
@@ -64,6 +71,10 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 		selected := onAnswer(item, d)
 		switch {
 		case !ok && claudePromptShown(screen):
+			if declined && autoModeTaken(item, screen) {
+				h.reportDialog(item, protocol.DialogAutoMode, protocol.DialogModeChanged)
+				return
+			}
 			sawPrompt = true
 			if promptSince.IsZero() {
 				promptSince = now
@@ -85,6 +96,15 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 		case d.Kind == tmux.DialogTrust && !namesOwnDirectory(item, ws, d):
 			h.reportDialog(item, protocol.DialogTrust, protocol.DialogOutsideProject)
 			return
+		case d.Kind == tmux.DialogAutoMode && declined:
+			// Escape was pressed once: the offer may take a moment to go. One still there at the deadline is reported
+			// unanswered below; no other key is pressed on it.
+		case d.Kind == tmux.DialogAutoMode:
+			if err := h.console.Keys(ctx, session, "Escape"); err != nil {
+				h.cfg.Logger.Warn("a first-run dialog of a Claude Code launch could not be answered", "lane", item.LaneID, "dialog", d.Kind, "error", err)
+			}
+			h.logAnswer(item, ws, d)
+			declined = true
 		case now.Sub(keyAt) < claudeDialogSettle && (selected == (lastKey == "Enter")):
 			// The last key may not show yet: Down that has not moved the selection, or Enter on a dialog still drawn.
 		case !selected && downs < claudeDialogTries:
@@ -184,26 +204,41 @@ func answers(kind string) bool {
 	return kind == tmux.DialogTrust || kind == tmux.DialogAutoMode || kind == tmux.DialogBypass
 }
 
-// onAnswer says the dialog's selection is on the choice atcd answers it with: "Yes" of the trust dialog, "No, keep …"
-// of the auto mode offer, and of the Bypass Permissions warning "Yes, I accept" for a launch the console runs in
-// bypassPermissions and "No, exit" for any other.
+// onAnswer says the dialog's selection is on the choice atcd answers it with: "Yes" of the trust dialog, and of the
+// Bypass Permissions warning "Yes, I accept" for a launch the console runs in bypassPermissions and "No, exit" for any
+// other. The auto mode offer is answered with Escape, whatever its selection.
 func onAnswer(item protocol.LaunchItem, d tmux.FirstRun) bool {
-	switch d.Kind {
-	case tmux.DialogAutoMode:
-		return !d.Yes
-	case tmux.DialogBypass:
+	if d.Kind == tmux.DialogBypass {
 		return d.Yes == (item.PermissionMode == claudeBypass)
 	}
 	return d.Yes
 }
 
-// logAnswer logs the first Enter atcd presses on a dialog.
+// autoModeTaken says the prompt of a launch atcd declined the auto mode offer for shows auto mode, in its footer (the
+// last rows with text), though the console gave the launch another mode of its own: the offer's "Yes" was taken
+// after all. A launch in "default" or with no mode is not judged, because Claude Code's own default can be auto mode.
+func autoModeTaken(item protocol.LaunchItem, screen string) bool {
+	switch item.PermissionMode {
+	case "acceptEdits", "plan", claudeBypass:
+	default:
+		return false
+	}
+	lines := strings.Split(strings.TrimRight(screen, " \n"), "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-3; i-- {
+		if strings.Contains(lines[i], claudeAutoModeShown) {
+			return true
+		}
+	}
+	return false
+}
+
+// logAnswer logs the first Enter atcd presses on a dialog, and its Escape on the auto mode offer.
 func (h *Handler) logAnswer(item protocol.LaunchItem, ws workspace, d tmux.FirstRun) {
 	switch {
 	case d.Kind == tmux.DialogTrust:
 		h.cfg.Logger.Info("answered Claude Code's trust dialog for the launch's own directory", "lane", item.LaneID, "dir", ws.dir)
 	case d.Kind == tmux.DialogAutoMode:
-		h.cfg.Logger.Info("declined Claude Code's offer to make auto mode the default", "lane", item.LaneID, "keeps", d.Keep)
+		h.cfg.Logger.Info("declined Claude Code's offer to make auto mode the default", "lane", item.LaneID, "key", "Escape", "keeps", d.Keep)
 	case d.Yes:
 		h.cfg.Logger.Info("accepted Claude Code's Bypass Permissions warning: the console runs the launch in bypassPermissions", "lane", item.LaneID)
 	default:

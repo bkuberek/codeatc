@@ -29,8 +29,8 @@ const (
 	// does not trust), "trust" (a fake Claude Code stops at its trust dialog: Down and Up move the selection, Enter on
 	// "Yes" goes on, Enter on "No, exit" or Escape exits with status 1), "theme" (a fake Claude Code stops at its theme
 	// picker for good), "automode" (a fake Claude Code stops at "Make auto mode your default permission mode?",
-	// selection on "Yes": Down and Up move it, Enter goes on, printing "auto mode set as the default" after "Yes";
-	// fakeTrustStuckEnv makes Enter on "No" leave it as it is), "trustauto" (the trust dialog, then the auto mode dialog),
+	// selection on "Yes": Down and Up move it and wrap, Enter goes on, printing "auto mode set as the default" after "Yes",
+	// and Escape declines; fakeTrustStuckEnv makes Enter on "No" and Escape leave it as it is), "trustauto" (the trust dialog, then the auto mode dialog),
 	// "bypass" (the Bypass Permissions warning, selection on "No, exit": Down and Up move it, Enter on "Yes, I accept" goes
 	// on, Enter on "No, exit" exits with status 1)
 	// or "daemon-child" (starts a stubborn child in a new session, which writes its record to the
@@ -49,6 +49,11 @@ const (
 	// the fake appends each key it reads to, one name a line, in "trust" and "adddir" modes.
 	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
 	fakeKeysEnv       = "ATC_FAKE_KEYS"
+	// fakeKeyDelayEnv, a duration, makes a fake Claude Code in "automode" or "trustauto" mode apply each key it reads on the
+	// auto mode offer that long after reading it, as a TUI that stalls under load does, and fakeEscYesEnv makes Escape on
+	// the offer take "Yes" (a Claude Code whose Escape did not decline).
+	fakeKeyDelayEnv = "ATC_FAKE_KEY_DELAY"
+	fakeEscYesEnv   = "ATC_FAKE_ESC_YES"
 )
 
 // fakeRecord is what a fake CLI writes of its start.
@@ -152,8 +157,13 @@ func fakeCLI(name string, args []string) int {
 	if mode == "trustauto" && name == "claude" && !awaitTrust(cwd, os.Getenv(fakeTrustRepoEnv)) {
 		return 1
 	}
-	if (mode == "automode" || mode == "trustauto") && name == "claude" && awaitAutoMode() {
-		fmt.Print("auto mode set as the default\r\n")
+	if (mode == "automode" || mode == "trustauto") && name == "claude" {
+		// The prompt's footer shows the session's mode, as Claude Code 2.1.353 does.
+		if awaitAutoMode() {
+			fmt.Print("auto mode set as the default\r\n  ⏵⏵ auto mode on (shift+tab to cycle)\r\n")
+		} else {
+			fmt.Print("  ⏵⏵ bypass permissions on (shift+tab to cycle)\r\n")
+		}
 	}
 	if mode == "adddir" && name == "claude" {
 		// Claude Code 2.1.353's "Adding a new directory" dialog, which atcd does not read: it reads keys for good.
@@ -340,9 +350,12 @@ func readKeys(next func(key string) bool) {
 
 // awaitAutoMode draws Claude Code 2.1.353's "Make auto mode your default permission mode?" (internal/tmux/testdata/
 // first-run) with the selection on "Yes", as Claude Code does, and reads keys one at a time: Down and Up move the
-// selection, Enter confirms it. It returns whether the answer was "Yes"; Escape declines.
+// selection and wrap around its two choices, Enter confirms it, and Escape declines. It returns whether the answer was
+// "Yes". fakeTrustStuckEnv makes Enter on "No" and Escape leave it as it is, fakeKeyDelayEnv applies each key late, and
+// fakeEscYesEnv makes Escape take "Yes".
 func awaitAutoMode() bool {
-	yes, stuck := true, os.Getenv(fakeTrustStuckEnv) != ""
+	yes, stuck, escYes := true, os.Getenv(fakeTrustStuckEnv) != "", os.Getenv(fakeEscYesEnv) != ""
+	delay, _ := time.ParseDuration(os.Getenv(fakeKeyDelayEnv))
 	draw := func() {
 		ok, no := "  ❯ Yes, set auto mode as my default permission mode", "    No, keep bypass permissions"
 		if !yes {
@@ -355,11 +368,10 @@ func awaitAutoMode() bool {
 	draw()
 	answer := false
 	readKeys(func(in string) bool {
+		time.Sleep(delay) // a stalled TUI: the key waits, and the keys after it queue in the terminal
 		switch in {
-		case "Down":
-			yes = false
-		case "Up":
-			yes = true
+		case "Down", "Up":
+			yes = !yes
 		case "Enter":
 			if stuck && !yes {
 				break
@@ -368,7 +380,11 @@ func awaitAutoMode() bool {
 			answer = yes
 			return false
 		case "Escape":
+			if stuck {
+				break
+			}
 			fmt.Print("\033[2J\033[H")
+			answer = escYes
 			return false
 		}
 		draw()

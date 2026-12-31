@@ -334,8 +334,8 @@ func TestADialogAnsweredWithinTheGraceIsNotToldToTheOwner(t *testing.T) {
 	}
 }
 
-// A session no coordinator launched is told to the owner as soon as the batch window ends, and the grace period set to
-// 0 tells the owner of a coordinator's worker as soon too.
+// A session no coordinator launched is told to the owner at once, at the next sweep with no batch window, and the grace
+// period set to 0 tells the owner of a coordinator's worker at once too.
 func TestADialogWithNoCoordinatorOrNoGraceGoesToTheOwnerAtOnce(t *testing.T) {
 	r := newRig(t)
 	alpha := r.machine("alpha")
@@ -348,7 +348,6 @@ func TestADialogWithNoCoordinatorOrNoGraceGoesToTheOwnerAtOnce(t *testing.T) {
 	got.json(t, &launched)
 	own := r.started(launched, store.StateStarting, "")
 	reportDialog(t, alpha, 1, own)
-	r.clock.Advance(console.DialogBatchWindow)
 	r.sweepDialogs()
 	if told := ownerNotices(t, r, "lane:"+own.LaneID); len(told) != 1 || strings.Contains(told[0].Body, "coordinator") {
 		t.Fatalf("owner notices = %+v", told)
@@ -361,10 +360,73 @@ func TestADialogWithNoCoordinatorOrNoGraceGoesToTheOwnerAtOnce(t *testing.T) {
 	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateIdle, "")
 	worker := launchWorker(t, r, alpha, coord)
 	reportDialog(t, alpha, 2, worker)
-	r.clock.Advance(console.DialogBatchWindow)
 	r.sweepDialogs()
 	if told := ownerNotices(t, r, "lane:"+worker.LaneID); len(told) != 1 {
 		t.Fatalf("with no grace, owner notices = %+v", told)
+	}
+}
+
+// When the coordinator that was told ends inside the grace period, no one handles the dialog: the owner is told at
+// the next sweep, and the notice says the coordinator ended.
+func TestADialogWhoseCoordinatorEndsGoesToTheOwnerAtOnce(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateIdle, "")
+	worker := launchWorker(t, r, alpha, coord)
+	reportDialog(t, alpha, 1, worker)
+	r.clock.Advance(time.Minute)
+	r.sweepDialogs()
+	if told := ownerNotices(t, r, "lane:"+worker.LaneID); len(told) != 0 {
+		t.Fatalf("the owner was told inside the grace period: %+v", told)
+	}
+	r.end(coord.LaneID)
+	r.sweepDialogs()
+	told := ownerNotices(t, r, "lane:"+worker.LaneID)
+	if len(told) != 1 || !strings.Contains(told[0].Body, "Its coordinator was told and has ended") {
+		t.Fatalf("owner notices = %+v", told)
+	}
+}
+
+// atcd's report that the auto mode offer's "Yes" was taken after all (mode_changed) reaches the owner at once, though
+// the worker went on past the offer, and the coordinator is told not to change the mode itself.
+func TestAnAutoModeOfferTakenGoesToTheOwnerAtOnce(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateIdle, "")
+	worker := launchWorker(t, r, alpha, coord)
+	uploadDialog(t, alpha, 1, protocol.NewULID(), worker.LaneID, protocol.DialogWaiting{
+		LaunchID: deref(worker.LaunchID), Generation: worker.Generation, Dialog: protocol.DialogAutoMode, Cause: protocol.DialogModeChanged,
+	})
+	row := dialogRow(r, worker)
+	row.State, row.StateReason, row.StateAt = protocol.StateIdle, "", r.clock.Now().UnixMilli()
+	ev, err := protocol.NewEvent(2, protocol.NewULID(), protocol.EventSessionUpdated, r.clock.Now().UnixMilli(), worker.LaneID, worker.Generation, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := alpha.client.Upload(t.Context(), protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{ev}}); err != nil || len(reply.Rejected) != 0 {
+		t.Fatalf("upload: %+v %v", reply, err)
+	}
+	coordTold := notices(t, r, coord.LaneID)
+	if len(coordTold) != 1 || !strings.Contains(coordTold[0].Body, "do not change its permission mode yourself") {
+		t.Fatalf("coordinator notices = %+v", coordTold)
+	}
+	r.sweepDialogs()
+	told := ownerNotices(t, r, "lane:"+worker.LaneID)
+	if len(told) != 1 {
+		t.Fatalf("owner notices = %+v", told)
+	}
+	for _, want := range []string{"stopped at Claude Code's offer to make auto mode", "showed auto mode", "Its coordinator was told.", "check its permission mode"} {
+		if !strings.Contains(told[0].Body, want) {
+			t.Errorf("the owner's notice lacks %q: %s", want, told[0].Body)
+		}
+	}
+	r.sweepDialogs()
+	if got := len(ownerNotices(t, r, "lane:"+worker.LaneID)); got != 1 {
+		t.Errorf("the owner was told %d times", got)
 	}
 }
 

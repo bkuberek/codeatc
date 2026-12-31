@@ -65,9 +65,12 @@ func (q *Queries) SetDialogNotice(ctx context.Context, laneID string, n DialogNo
 	return err
 }
 
-// DialogNoticeSessions are the live managed sessions whose current generation was told about a dialog: the sessions
-// the console may still owe the owner a notice about.
+// DialogNoticeSessions are the live managed sessions whose current generation was told about a dialog and whose owner
+// is not settled: the sessions the console may still owe the owner a notice about. A settled one is left out in the
+// query, so the sweep does not decode it every 5 seconds. The JSON value reads as 1 on SQLite and as 'true' on Postgres.
 func (q *Queries) DialogNoticeSessions(ctx context.Context) ([]Session, error) {
 	return queryAll[Session](ctx, q.db, `SELECT `+sessionCols+` FROM sessions
-WHERE kind = 'managed' AND state <> 'ended' AND dialog_noticed_generation = generation ORDER BY lane_id`)
+WHERE kind = 'managed' AND state <> 'ended' AND dialog_noticed_generation = generation
+  AND coalesce(CAST(launch_spec -> 'dialog_notice' ->> 'owner_settled' AS TEXT), '') NOT IN ('1', 'true')
+ORDER BY lane_id`)
 }

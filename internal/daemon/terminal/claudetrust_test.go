@@ -1,6 +1,7 @@
 package terminal_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ const (
 	fakeTrustRepoEnv  = "ATC_FAKE_TRUST_REPO"
 	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
 	fakeKeysEnv       = "ATC_FAKE_KEYS"
+	fakeKeyDelayEnv   = "ATC_FAKE_KEY_DELAY"
+	fakeEscYesEnv     = "ATC_FAKE_ESC_YES"
 )
 
 func trustRig(t *testing.T) *rig { return trustRigWaiting(t, 20*time.Second) }
@@ -160,24 +163,28 @@ func TestAClaudeLaunchReportsADialogItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// "Make auto mode your default permission mode?" starts on "Yes". With the console's answer_first_run_dialogs, atcd moves the
-// selection to "No, keep …" and confirms it, so the launch keeps its own permission mode and no default is set; the
-// session goes on, and nothing is reported. A trust dialog before it gets its own keys first.
+// "Make auto mode your default permission mode?" starts on "Yes". With the console's answer_first_run_dialogs, atcd
+// declines it with one Escape ("esc to decline"), which needs no selection, so the launch keeps its own permission
+// mode and no default is set; the session goes on, its prompt shows its own mode, and nothing is reported. A trust
+// dialog before it gets its own keys first. A TUI that stalls applies the Escape late, and still gets no other key.
 func TestAClaudeLaunchDeclinesTheAutoModeOffer(t *testing.T) {
-	for _, c := range []struct{ name, mode, keys string }{
-		{"the offer alone", "automode", "Down Enter"},
-		{"after the trust dialog", "trustauto", "Down Enter Down Enter"},
+	for _, c := range []struct{ name, mode, delay, keys string }{
+		{"the offer alone", "automode", "", "Escape"},
+		{"after the trust dialog", "trustauto", "", "Down Enter Escape"},
+		{"a stalled TUI", "automode", "3s", "Escape"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := trustRig(t)
 			rp := r.newRepo("example")
 			keys := filepath.Join(t.TempDir(), "keys")
-			r.writeEnv(map[string]string{fakeModeEnv: c.mode, fakeKeysEnv: keys})
-			item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.TrustOwnDirs, l.AnswerFirstRunDialogs = true, true })
+			r.writeEnv(map[string]string{fakeModeEnv: c.mode, fakeKeysEnv: keys, fakeKeyDelayEnv: c.delay})
+			item := r.launchItem(rp, func(l *protocol.LaunchItem) {
+				l.TrustOwnDirs, l.AnswerFirstRunDialogs, l.PermissionMode = true, true, "bypassPermissions"
+			})
 			r.applyLaunch(item)
 			r.launched(item)
 			waitFor(t, "the session past the offer", func() bool { return r.screenHas(session(item.LaneID), "fake claude ready") })
-			if r.screenHas(session(item.LaneID), "auto mode set as the default") {
+			if r.screenHas(session(item.LaneID), "auto mode set as the default") || !r.screenHas(session(item.LaneID), "bypass permissions on") {
 				t.Fatal("atcd answered Yes")
 			}
 			if read := keysRead(t, keys, len(strings.Fields(c.keys))); strings.Join(read, " ") != c.keys {
@@ -193,22 +200,25 @@ func TestAClaudeLaunchDeclinesTheAutoModeOffer(t *testing.T) {
 	}
 }
 
-// With the setting off, the offer is reported (auto_mode, answers_off) and no key reaches it; one that stays after
-// "No" gets Down once and Enter at most three times, and is reported unanswered.
+// With the setting off, the offer is reported (auto_mode, answers_off) and no key reaches it. One that stays after the
+// Escape, stalled or not, gets no second key: atcd watches it to the deadline and reports it unanswered. A key the
+// test presses after the report reaches the fake after every key atcd pressed (the terminal keeps their order), so the
+// keys read up to it are all atcd pressed.
 func TestAClaudeLaunchReportsAnAutoModeOfferItLeaves(t *testing.T) {
 	for _, c := range []struct {
-		name, cause, keys string
-		decline, stuck    bool
+		name, cause, delay, keys string
+		decline                  bool
 	}{
-		{"the setting is off", protocol.DialogAnswersOff, "", false, false},
-		{"the offer stays", protocol.DialogUnanswered, "Down Enter Enter Enter", true, true},
+		{"the setting is off", protocol.DialogAnswersOff, "", "Up", false},
+		{"the offer stays", protocol.DialogUnanswered, "", "Escape Up", true},
+		{"the offer stays in a stalled TUI", protocol.DialogUnanswered, "3s", "Escape Up", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := trustRig(t)
+			r := trustRigWaiting(t, 5*time.Second)
 			rp := r.newRepo("example")
 			keys := filepath.Join(t.TempDir(), "keys")
-			env := map[string]string{fakeModeEnv: "automode", fakeKeysEnv: keys}
-			if c.stuck {
+			env := map[string]string{fakeModeEnv: "automode", fakeKeysEnv: keys, fakeKeyDelayEnv: c.delay}
+			if c.decline {
 				env[fakeTrustStuckEnv] = "1"
 			}
 			r.writeEnv(env)
@@ -220,19 +230,33 @@ func TestAClaudeLaunchReportsAnAutoModeOfferItLeaves(t *testing.T) {
 			if got != want {
 				t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
 			}
-			if c.keys == "" {
-				if raw, err := os.ReadFile(keys); err == nil || len(raw) != 0 {
-					t.Errorf("keys reached the dialog: %q", raw)
-				}
-				if !r.screenHas(session(item.LaneID), "❯ Yes, set auto mode") {
-					t.Error("the dialog is not where Claude Code drew it")
-				}
-				return
+			if !c.decline && !r.screenHas(session(item.LaneID), "❯ Yes, set auto mode") {
+				t.Error("the dialog is not where Claude Code drew it")
+			}
+			if err := r.console.Keys(context.Background(), session(item.LaneID), "Up"); err != nil {
+				t.Fatal(err)
 			}
 			if read := keysRead(t, keys, len(strings.Fields(c.keys))); strings.Join(read, " ") != c.keys {
 				t.Errorf("the dialog read %q, want %q", read, c.keys)
 			}
 		})
+	}
+}
+
+// A Claude Code whose Escape took the offer's "Yes" after all shows auto mode at its prompt, though the console gave
+// the launch bypassPermissions: atcd reports the offer with the cause mode_changed. A launch in "default" is not
+// judged, because Claude Code's own default can be auto mode.
+func TestAClaudeLaunchReportsTheAutoModeOfferTaken(t *testing.T) {
+	r := trustRig(t)
+	rp := r.newRepo("example")
+	r.writeEnv(map[string]string{fakeModeEnv: "automode", fakeEscYesEnv: "1"})
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.AnswerFirstRunDialogs, l.PermissionMode = true, "bypassPermissions" })
+	r.applyLaunch(item)
+	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+	got := decode[protocol.DialogWaiting](t, r.waitEvent(protocol.EventSessionDialogWaiting, 1))
+	want := protocol.DialogWaiting{LaunchID: item.LaunchID, Generation: item.Generation, Dialog: protocol.DialogAutoMode, Cause: protocol.DialogModeChanged}
+	if got != want {
+		t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
 	}
 }
 

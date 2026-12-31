@@ -91,6 +91,9 @@ func (a *applier) tellDialog(ctx context.Context, tx *store.Tx, s store.Session,
 // dialogFactsLine says which session waits on which dialog, and why atcd left it.
 func dialogFactsLine(s store.Session, machine, dialog, cause string) string {
 	what, why := dialogFacts(dialog, cause)
+	if cause == protocol.DialogModeChanged {
+		return fmt.Sprintf("%s (lane:%s) on %s stopped at %s before its first prompt: %s.", SessionRef(s), s.LaneID, machine, what, why)
+	}
 	return fmt.Sprintf("%s (lane:%s) on %s waits on %s before its first prompt: %s.", SessionRef(s), s.LaneID, machine, what, why)
 }
 
@@ -101,19 +104,34 @@ func waitsOnDialog(s store.Session) bool {
 		s.State == store.StateWaitingForInput && deref(s.StateReason) == protocol.StateReasonAwaitingDialog)
 }
 
+// owedOwner says the owner is still owed a notice about the session's dialog: it still waits on it, or atcd saw the
+// auto mode offer's "Yes" taken (mode_changed), which the owner hears of though the session went on past it.
+func owedOwner(s store.Session, n store.DialogNotice) bool {
+	if n.Cause == protocol.DialogModeChanged {
+		return s.Live()
+	}
+	return waitsOnDialog(s)
+}
+
 // dialogOwed is a session the owner may be owed a dialog notice about.
 type dialogOwed struct {
 	s      store.Session
 	notice store.DialogNotice
 	due    int64
+	// atOnce says the notice is not held for the grace period: no coordinator was told, the grace is 0, the
+	// coordinator that was told has ended, or the cause is mode_changed.
+	atOnce bool
+	// coordinatorGone says the coordinator that was told ended before the grace period was over.
+	coordinatorGone bool
 }
 
 // SweepDialogNotices tells the owner about the dialogs sessions still wait on (terminal.md, "First-run dialogs"). A
-// notice is due when the console learned of the dialog, when no coordinator was told, or dialog_owner_grace_minutes
-// after it told the coordinator. Due notices of one machine and project are held for DialogBatchWindow after the first
-// of them was due and then sent as one owner notice, with one operational notification, listing every session of
-// theirs still waiting; a session past its dialog, ended, or in a later generation is settled without telling the
-// owner.
+// notice is due at once when the console learned of the dialog with no coordinator told, with
+// dialog_owner_grace_minutes 0, or for mode_changed; when the coordinator that was told has ended; and otherwise
+// dialog_owner_grace_minutes after it told the coordinator. The due notices of one machine and project go as one owner
+// notice, with one operational notification, listing every session of theirs still waiting: at once when every one of
+// them was due at once, else held for DialogBatchWindow after the first of them was due. A session past its dialog,
+// ended, or in a later generation is settled without telling the owner.
 func (c *Console) SweepDialogNotices(ctx context.Context) error {
 	settings, err := c.st.GetSettings(ctx)
 	if err != nil {
@@ -131,35 +149,42 @@ func (c *Console) SweepDialogNotices(ctx context.Context) error {
 		if !ok || n.OwnerSettled {
 			continue
 		}
-		if !waitsOnDialog(s) {
+		if !owedOwner(s, n) {
 			n.OwnerSettled = true
 			if err := c.st.SetDialogNotice(ctx, s.LaneID, n); err != nil {
 				return err
 			}
 			continue
 		}
-		due := n.At
-		if n.Coordinator {
-			due += grace
+		o := dialogOwed{s: s, notice: n, due: n.At, atOnce: true}
+		if n.Coordinator && grace > 0 && n.Cause != protocol.DialogModeChanged {
+			gone, err := c.coordinatorGone(ctx, s)
+			if err != nil {
+				return err
+			}
+			o.atOnce, o.coordinatorGone = gone, gone
+			if !gone {
+				o.due += grace
+			}
 		}
-		if due > now {
+		if o.due > now {
 			continue
 		}
 		key := s.MachineID + "/" + deref(s.ProjectID)
 		if _, ok := groups[key]; !ok {
 			keys = append(keys, key)
 		}
-		groups[key] = append(groups[key], dialogOwed{s: s, notice: n, due: due})
+		groups[key] = append(groups[key], o)
 	}
 	sort.Strings(keys)
 	var errs []error
 	for _, key := range keys {
 		group := groups[key]
-		first := group[0].due
-		for _, o := range group[1:] {
-			first = min(first, o.due)
+		first, atOnce := group[0].due, true
+		for _, o := range group {
+			first, atOnce = min(first, o.due), atOnce && o.atOnce
 		}
-		if now < first+DialogBatchWindow.Milliseconds() {
+		if !atOnce && now < first+DialogBatchWindow.Milliseconds() {
 			continue
 		}
 		if err := c.tellOwnerDialogs(ctx, group); err != nil {
@@ -174,6 +199,22 @@ func (c *Console) SweepDialogNotices(ctx context.Context) error {
 	return nil
 }
 
+// coordinatorGone says the coordinator that was told about the session's dialog is no longer live: no one handles the
+// dialog, so the owner is told without waiting out the grace period.
+func (c *Console) coordinatorGone(ctx context.Context, s store.Session) (bool, error) {
+	if s.CoordinatorLaneID == nil {
+		return true, nil
+	}
+	coordinator, err := c.st.GetSession(ctx, *s.CoordinatorLaneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !coordinator.Live(), nil
+}
+
 // tellOwnerDialogs sends the owner one notice about sessions of one machine and project that still wait on a dialog,
 // with an operational notification (transition worker_dialog) when they have a project, and settles them. The notice is
 // about the session when there is one, and lists them when there are several.
@@ -186,8 +227,8 @@ func (c *Console) tellOwnerDialogs(ctx context.Context, group []dialogOwed) erro
 				return err
 			}
 			n, ok := store.SessionDialogNotice(s)
-			if ok && !n.OwnerSettled && waitsOnDialog(s) {
-				owed = append(owed, dialogOwed{s: s, notice: n})
+			if ok && !n.OwnerSettled && owedOwner(s, n) {
+				owed = append(owed, dialogOwed{s: s, notice: n, coordinatorGone: o.coordinatorGone})
 			}
 		}
 		if len(owed) == 0 {
@@ -205,10 +246,20 @@ func (c *Console) tellOwnerDialogs(ctx context.Context, group []dialogOwed) erro
 			o := owed[0]
 			msg.AboutLaneID = o.s.LaneID
 			body = dialogFactsLine(o.s, machine, o.notice.Dialog, o.notice.Cause)
-			if o.notice.Coordinator {
+			changed := o.notice.Cause == protocol.DialogModeChanged
+			switch {
+			case o.notice.Coordinator && o.coordinatorGone:
+				body += " Its coordinator was told and has ended."
+			case o.notice.Coordinator && changed:
+				body += " Its coordinator was told."
+			case o.notice.Coordinator:
 				body += " Its coordinator was told and it is still waiting."
 			}
-			body += " Open its terminal to read and answer it."
+			if changed {
+				body += " Open its terminal to check its permission mode."
+			} else {
+				body += " Open its terminal to read and answer it."
+			}
 		} else {
 			var b strings.Builder
 			fmt.Fprintf(&b, "%d sessions on %s wait on a dialog before their first prompt:", len(owed), machine)
@@ -247,6 +298,8 @@ func coordinatorAdvice(dialog, cause, lane string) string {
 		return screen + "; it names the worker's own worktree or checkout, so atc answer -key 'Down Enter' trusts it, once the screen still shows it."
 	case dialog == protocol.DialogTrust && cause == protocol.DialogTrustOff && ownerAnswersTrustOff:
 		return "The owner must answer it: do not answer it yourself."
+	case cause == protocol.DialogModeChanged:
+		return "The owner is told and decides: do not change its permission mode yourself."
 	}
 	return screen + " and tell the owner, who decides: do not answer it yourself."
 }
@@ -267,6 +320,7 @@ func dialogFacts(dialog, cause string) (what, why string) {
 		protocol.DialogOutsideProject: "it names a directory other than the worker's own worktree or checkout",
 		protocol.DialogUnanswered:     "atcd answered it and it stayed",
 		protocol.DialogAnswersOff:     "the setting \"atcd answers Claude's first-run dialogs to match the console's permission mode\" is off",
+		protocol.DialogModeChanged:    "atcd declined it, and the session then showed auto mode instead of the mode the console gave it",
 		protocol.DialogNotAnswered:    "atcd never answers it",
 		protocol.DialogNotRecognized:  "atcd never answers a dialog it does not know",
 	}[cause]

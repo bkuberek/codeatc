@@ -223,6 +223,21 @@ func autoModeScreen(t *testing.T) string {
 	return string(raw)
 }
 
+// The one verbatim capture of the offer (claude-2.1.353-automode-manual.ansi): Claude Code 2.1.353 in a disposable tmux
+// server under a temporary home on December 28, 2026, 120 columns, in "default" (manual) mode, so its choice is "No,
+// keep manual mode". It shows the layout the rebuilt fixture assumes: the blank rows, no numbers, the footer last.
+func TestReadFirstRunAutoModeCapture(t *testing.T) {
+	for name, s := range map[string]string{"plain": plainCapture(t, "automode-manual"), "styled": firstRunCapture(t, "automode-manual")} {
+		d, ok := tmux.ReadFirstRun(s)
+		if !ok || d.Kind != tmux.DialogAutoMode || !d.Yes || d.Keep != "manual mode" {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", name, d, ok)
+		}
+		if !tmux.StartDialog(s) {
+			t.Errorf("%s: not a start dialog", name)
+		}
+	}
+}
+
 func TestReadFirstRunAutoMode(t *testing.T) {
 	screen := autoModeScreen(t)
 	var squeezed []string // as the X156 capture printed it: no blank rows
