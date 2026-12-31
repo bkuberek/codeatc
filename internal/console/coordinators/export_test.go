@@ -91,7 +91,7 @@ func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.place
 // read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
 // owner commits in between reaches the step only through what the step reads again itself.
 func SuperviseRead(ctx context.Context, m *Module, p store.Project, roles []store.Role, handsOff bool) error {
-	return m.supervise(ctx, p, handsOff, roles)
+	return m.supervise(ctx, p, handsOff, roles, nil)
 }
 
 // SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
@@ -102,7 +102,7 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 			err = fmt.Errorf("the supervisor panicked: %v", v)
 		}
 	}()
-	return m.supervise(ctx, p, handsOff, nil)
+	return m.supervise(ctx, p, handsOff, nil, nil)
 }
 
 // SuperviseRecovered runs f as superviseAll runs one project's step: a panic becomes an error.
@@ -127,3 +127,6 @@ func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.Pro
 
 // QueueCompactions runs one tick of the compaction of coordinators between tasks.
 func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }
+
+// SuperviseAll runs one pass of the supervisor, for a test that stopped the loop and checks what a pass does not do.
+func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }

@@ -93,11 +93,19 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		return
 	}
+	// The streams that name a coordinator, in one read beside them (coordinators.md, "Streams").
+	streams, err := m.st.ListCoordinatedStreams(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("the streams could not be read", "error", err)
+		}
+		return
+	}
 	if err := m.noticeGuardWindows(ctx, projects); err != nil && ctx.Err() == nil {
 		m.log.Warn("the budget guard's notifications could not be sent", "error", err)
 	}
 	for _, p := range projects {
-		err := m.recovered(func() error { return m.supervise(ctx, p, handsOff, roles) })
+		err := m.recovered(func() error { return m.supervise(ctx, p, handsOff, roles, streams) })
 		if ctx.Err() != nil {
 			return
 		}
@@ -140,12 +148,18 @@ func (m *Module) recovered(f func() error) (err error) {
 }
 
 // supervise looks after the standing sessions a project has: its coordinator, and each of its standing roles
-// (roles.md, "Standing and on demand"), through one loop body, superviseStanding.
-func (m *Module) supervise(ctx context.Context, p store.Project, handsOff bool, roles []store.Role) error {
+// (roles.md, "Standing and on demand"), and each of its streams' coordinators (coordinators.md, "Streams"), through one
+// loop body, superviseStanding.
+func (m *Module) supervise(ctx context.Context, p store.Project, handsOff bool, roles []store.Role, streams []store.Stream) error {
 	err := m.superviseStanding(ctx, p, coordinatorSpec{p: p}, handsOff)
 	for _, r := range roles {
 		if r.ProjectID == p.ID && r.Standing() {
 			err = errors.Join(err, m.superviseStanding(ctx, p, roleSpec{p: p, r: r}, handsOff))
+		}
+	}
+	for _, s := range streams {
+		if s.ProjectID == p.ID {
+			err = errors.Join(err, m.superviseStanding(ctx, p, streamSpec{p: p, s: s}, handsOff))
 		}
 	}
 	return err
@@ -215,7 +229,7 @@ func (m *Module) superviseStanding(ctx context.Context, p store.Project, spec st
 
 // restartCoordinator is the console's own restart of a coordinator it launched that ended: resumed or fresh, by the
 // project's coordinator_restart_resume (restartresume.go).
-func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, current store.Session) error {
+func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, spec standing, current store.Session) error {
 	resume, verdict, err := m.restartPlan(ctx, p, current)
 	if err != nil {
 		return err
@@ -226,7 +240,7 @@ func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, c
 		body.Prompt, body.notice = &notice, true
 	}
 	body.guard = func(ctx context.Context, q *store.Queries) error {
-		return stillRestarts(ctx, q, coordinatorSpec{p: p}, current.LaneID)
+		return stillRestarts(ctx, q, spec, current.LaneID)
 	}
 	_, err = m.restart(ctx, nil, p, current, body, verdict, store.SystemActor)
 	if errors.Is(err, errSuperseded) {
@@ -266,6 +280,19 @@ func stillRestarts(ctx context.Context, q *store.Queries, spec standing, lane st
 		}
 		s.r.LaneID, s.r.Adopted = r.LaneID, r.Adopted
 		fresh, projectID = s, s.p.ID
+	case streamSpec:
+		stream, err := q.LockStream(ctx, s.s.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errSuperseded
+		}
+		if err != nil {
+			return err
+		}
+		if stream.Lead != protocol.StreamLeadStanding {
+			return errSuperseded
+		}
+		s.s = stream
+		fresh, projectID = s, s.p.ID
 	}
 	p, err := q.LockProject(ctx, projectID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -277,6 +304,9 @@ func stillRestarts(ctx context.Context, q *store.Queries, spec standing, lane st
 	if c, ok := spec.(coordinatorSpec); ok {
 		c.p = p
 		fresh = c
+	}
+	if _, ok := spec.(streamSpec); ok && !p.StandingLeadsAllowed {
+		return errSuperseded
 	}
 	handsOff, err := q.HandsOff(ctx)
 	if err != nil {

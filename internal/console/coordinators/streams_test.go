@@ -46,7 +46,7 @@ func TestStreamRoutes(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"no scope or paths": {"name": "x"},
 		"no name":           {"paths": []string{"a/"}},
-		"a lead before W3":  {"name": "x", "paths": []string{"a/"}, "lead": "standing"},
+		"a lead before W4":  {"name": "x", "paths": []string{"a/"}, "lead": "on_demand"},
 		"a coordinator":     {"name": "x", "paths": []string{"a/"}, "coordinator_lane_id": "01JE0000000000000000LANE01"},
 		"bad notes":         {"name": "x", "paths": []string{"a/"}, "notes": map[string]any{"root": "shop", "path": "../x.md"}},
 		"a label scope ref": {"name": "x", "scope": map[string]any{"kind": "label"}},

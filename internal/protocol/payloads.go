@@ -475,6 +475,8 @@ type SessionRoleChanged struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	ProjectID string `json:"project_id,omitempty"`
+	// StreamID is the stream a session adopted as a stream's coordinator takes (slice W3b of proposal 0012).
+	StreamID string `json:"stream_id,omitempty"`
 }
 
 // CommandSent is the data of session.command_sent: a coordinator typed a slash command at its worker's prompt

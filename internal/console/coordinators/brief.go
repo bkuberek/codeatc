@@ -34,6 +34,9 @@ func executeBrief(source string, d briefData) (string, error) {
 	if source == "" {
 		source = coreTemplate
 	}
+	if d.Address == "" {
+		d.Address = protocol.AddressCoordinator + d.Slug
+	}
 	var tools []string
 	if d.Tracker.Kind == "beads" {
 		tools = append(tools, "bd")
@@ -97,6 +100,12 @@ type briefData struct {
 	ReviewSizing bool
 	// Escalation is the project's rule for a failed attempt (coordinators.md, "Escalation").
 	Escalation briefEscalation
+	// Stream is the stream a stream coordinator's brief is for, nil in every other brief; Address is the address that
+	// reaches the coordinator the brief is for, coordinator:<project> or coordinator:<project>/<stream> (slice W3b of
+	// proposal 0012). StreamsOwnPaths says a stream owns paths, for the reviewer's rule.
+	Stream          *briefStream
+	Address         string
+	StreamsOwnPaths bool
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -112,8 +121,10 @@ type briefRoleEntry struct {
 // when the console knows it, Notes the notes file as "<path> in <root>", and MaxWorkers nil without a cap of its own.
 type briefStream struct {
 	Slug, Name, ScopeKind, ScopeRef, ScopeName, Notes, Lead, Address string
-	Paths                                                            []string
-	MaxWorkers                                                       *int
+	// Earlier is the labels of the label streams before it, for a label stream coordinator's scope.
+	Earlier    string
+	Paths      []string
+	MaxWorkers *int
 }
 
 // briefRole is the role a role brief is for: who it is, where it runs, and to whom it answers.
@@ -382,11 +393,13 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 			d.Reviewer = entry.Address
 		}
 	}
-	if roleID == "" {
-		if d.Streams, err = briefStreams(ctx, q, p); err != nil {
-			return briefData{}, err
-		}
+	if d.Streams, err = briefStreams(ctx, q, p); err != nil {
+		return briefData{}, err
 	}
+	for _, s := range d.Streams {
+		d.StreamsOwnPaths = d.StreamsOwnPaths || len(s.Paths) > 0
+	}
+	d.Address = protocol.AddressCoordinator + p.Slug
 	switch p.Autonomy {
 	case store.AutonomySupervised:
 		d.AutonomyText = "Each atc_launch becomes an approval request in the owner's inbox; it proceeds when the owner approves it, and expires after 2 hours."
@@ -440,7 +453,7 @@ func setReviewPolicy(d *briefData) {
 		requirement = "a session of the reviewer role (" + d.Reviewer + ") of the other provider"
 		d.CycleReview = reviewerStep + " It must review as the other provider, following the role's existing launch rules."
 	}
-	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work. Tell the reviewer to answer coordinator:" + d.Slug + " in the same thread with [review approve] <branch>@<sha> or [review changes] <branch>@<sha>, naming the exact reviewed head commit."
+	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work. Tell the reviewer to answer " + cmpOr(d.Address, protocol.AddressCoordinator+d.Slug) + " in the same thread with [review approve] <branch>@<sha> or [review changes] <branch>@<sha>, naming the exact reviewed head commit."
 	if d.ReviewSizing {
 		d.CycleReview += " " + reviewSizingText(reviewerTierText(d, policy))
 	}
