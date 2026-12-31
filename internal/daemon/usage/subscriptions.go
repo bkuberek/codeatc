@@ -30,6 +30,7 @@ type subscriptionDetector struct {
 	current        map[string]protocol.UsageSubscription
 	wake           chan struct{}
 	since          map[string]int64
+	first          map[string]int64       // when detection first answered for a provider since the secret came (epoch ms)
 	emails         map[string]emailLookup // Codex's, by provider
 	claude         claudeState
 	mismatchLogged bool // the log line about a stale Claude file has been written
@@ -62,7 +63,7 @@ const (
 func newSubscriptionDetector(now time.Time) *subscriptionDetector {
 	return &subscriptionDetector{
 		current: map[string]protocol.UsageSubscription{}, wake: make(chan struct{}, 1), since: map[string]int64{},
-		emails: map[string]emailLookup{}, started: now,
+		first: map[string]int64{}, emails: map[string]emailLookup{}, started: now,
 	}
 }
 
@@ -127,9 +128,9 @@ func usageKey(event daemon.EventSpec) (provider, key string, ok bool) {
 	return "", "", false
 }
 
-// HoldUsage keeps a usage.window or usage.session event out of the journal while its provider's detection is
-// pending, and reports whether it did. releaseWindows journals it once detection has run, or detectionWait after
-// atcd started.
+// HoldUsage keeps a usage.window or usage.session event out of the journal, and reports whether it did. It holds the
+// event while its provider's detection is pending: releaseWindows journals it once detection has run, or
+// detectionWait after atcd started. It discards a status line reading that predates the detection (staleReplay).
 func (c *Collector) HoldUsage(event daemon.EventSpec) bool {
 	provider, key, ok := usageKey(event)
 	if !ok || key != "" {
@@ -138,11 +139,29 @@ func (c *Collector) HoldUsage(event daemon.EventSpec) bool {
 	d := c.subscriptions
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopping || len(d.held) >= maxHeldWindows || !d.pending(provider, c.now()) {
+	if d.stopping {
 		return false
+	}
+	if len(d.held) >= maxHeldWindows || !d.pending(provider, c.now()) {
+		return d.staleReplay(event)
 	}
 	d.held = append(d.held, event)
 	return true
+}
+
+// staleReplay says whether event is a status line reading that atcd read again after a start, and that has no
+// account to go to. The reader keeps no memory of what it reported across a restart, so it reads the newest reading
+// of each window again, and one written more than a minute before the first detection can no longer be told from
+// a reading of another login: it would go out unattributed, a second row beside the one the console has or dropped
+// as too close to its neighbor. It is discarded when detection has a key. A reading that predates a later change of
+// login is not one: this run has seen the change. The caller holds d.mu.
+func (d *subscriptionDetector) staleReplay(event daemon.EventSpec) bool {
+	w, ok := usageWindow(event)
+	if !ok || w.Source != protocol.WindowSourceStatusline || event.At.IsZero() {
+		return false
+	}
+	first, known := d.first[w.Provider]
+	return known && d.current[w.Provider].SubscriptionKey != "" && event.At.UnixMilli() < first-time.Minute.Milliseconds()
 }
 
 // releaseWindows journals the held readings whose provider no longer waits, in the order they came. A reading whose
@@ -223,6 +242,7 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 	if changed {
 		c.subscriptions.current = map[string]protocol.UsageSubscription{}
 		c.subscriptions.since = map[string]int64{}
+		c.subscriptions.first = map[string]int64{}
 		// Every key changes with the secret, so no lookup stands for the new ones.
 		c.subscriptions.emails = map[string]emailLookup{}
 		c.subscriptions.claude = claudeState{}
@@ -443,6 +463,9 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 		c.subscriptions.current[reading.Provider] = reading
 		if !exists || prev.SubscriptionKey != reading.SubscriptionKey {
 			c.subscriptions.since[reading.Provider] = c.now().UnixMilli()
+		}
+		if !exists {
+			c.subscriptions.first[reading.Provider] = c.now().UnixMilli()
 		}
 		c.subscriptions.mu.Unlock()
 		if exists && prev == reading {
