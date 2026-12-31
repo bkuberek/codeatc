@@ -51,6 +51,51 @@ func TestCoordinatorAdoptionMustReleaseStandingRoleFirst(t *testing.T) {
 	}
 }
 
+func TestSameLaneOverlappingAdoptionsAreIdempotent(t *testing.T) {
+	var armed atomic.Bool
+	var r *rig
+	var lane string
+	r = newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, query string, _ []any) {
+		// Commit the second adoption after the first read but before its transaction.
+		if strings.Contains(query, "WHERE coordinator_lane_id = $1") && armed.Swap(false) {
+			got := r.do(http.MethodPut, "/v1/projects/lyra/coordinator", map[string]string{"lane_id": lane, "brief": "Committed brief"})
+			var reply adopted
+			got.json(t, &reply)
+			if got.status != http.StatusOK || len(reply.MessageIDs) != 1 {
+				t.Errorf("second adoption: %d %s", got.status, got.body)
+			}
+		}
+	})})
+	coordinators.StopSupervisor(r.coord)
+	alpha := r.machine("alpha")
+	p := roleProject(r, "lyra", "supervised", nil)
+	lane = alpha.beat(r.observedRow(100, p.ID))[100]
+	armed.Store(true)
+	got := r.do(http.MethodPut, "/v1/projects/lyra/coordinator", map[string]string{"lane_id": lane, "brief": "Repeat brief"})
+	if armed.Load() {
+		t.Fatal("query hook did not run")
+	}
+	var reply adopted
+	got.json(t, &reply)
+	if got.status != http.StatusOK || len(reply.MessageIDs) != 0 || deref(reply.Project.CoordinatorLaneID) != lane || !reply.Project.CoordinatorAdopted {
+		t.Fatalf("overlapping adoption: %d %s", got.status, got.body)
+	}
+	session, err := r.st.GetSession(t.Context(), lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Role != store.RoleCoordinator || !session.Live() {
+		t.Fatalf("session role=%s state=%s", session.Role, session.State)
+	}
+	messages, err := r.st.ListOpenMessages(t.Context(), lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].Body != "Committed brief" {
+		t.Fatalf("brief messages: %+v", messages)
+	}
+}
+
 func TestAdoptionMustRecheckManualInTransaction(t *testing.T) {
 	var armed atomic.Bool
 	var r *rig

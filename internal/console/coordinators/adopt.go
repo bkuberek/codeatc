@@ -133,6 +133,9 @@ func (m *Module) adoptCoordinator(w http.ResponseWriter, r *http.Request, owner 
 		if err != nil {
 			return err
 		}
+		if project.Autonomy != store.AutonomyManual && deref(project.CoordinatorLaneID) == session.LaneID && session.Live() {
+			return nil
+		}
 		if err := adoptable(ctx, tx.Queries, project, session); err != nil {
 			return err
 		}
