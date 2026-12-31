@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 const owner = "owner@example.com"
@@ -161,4 +162,17 @@ func jsonFieldOK(t *testing.T, raw json.RawMessage, key string) (any, bool) {
 	}
 	v, ok := m[key]
 	return v, ok
+}
+
+// newestMigration is the version of the newest embedded migration of the run's backend.
+func newestMigration(t *testing.T) int {
+	t.Helper()
+	migrations, err := store.EmbeddedMigrations()
+	if storetest.Backend() == "sqlite" {
+		migrations, err = store.EmbeddedSQLiteMigrations()
+	}
+	if err != nil || len(migrations) == 0 {
+		t.Fatalf("embedded migrations: %d, %v", len(migrations), err)
+	}
+	return migrations[len(migrations)-1].Version()
 }

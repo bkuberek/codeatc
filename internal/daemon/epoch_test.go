@@ -56,12 +56,13 @@ func TestSecondStaleEpochWithinTheWindowExitsWithFour(t *testing.T) {
 
 func TestStaleEpochAfterTheWindowOpensAnotherSession(t *testing.T) {
 	r := newRig(t)
-	run := r.start()
+	clock := newFakeClock()
+	run := r.start(func(c *daemon.Config) { c.Now = clock.Now })
 	eventually(t, "the first session", func() bool { return len(r.console.Sessions()) == 1 })
 	r.console.BumpEpoch()
 	eventually(t, "the second session", func() bool { return len(r.console.Sessions()) == 2 })
-	// The window is 60 s of the spec, 600 ms here.
-	time.Sleep(900 * time.Millisecond)
+	// The window is 60 s of the spec, 600 ms here: the clock moves past it.
+	clock.Advance(daemon.Timing{Scale: scale}.D(protocol.StaleEpochWindow) + time.Millisecond)
 	r.console.BumpEpoch()
 	eventually(t, "a third session", func() bool { return len(r.console.Sessions()) == 3 })
 	select {
@@ -96,23 +97,38 @@ func TestProtocolRefusedMidSessionExitsWithThree(t *testing.T) {
 
 func TestRefusedCredentialStopsEveryCallAndKeepsRunning(t *testing.T) {
 	r := newRig(t)
-	run := r.start()
+	clock := newFakeClock()
+	var calls callCounter
+	run := r.start(func(c *daemon.Config) {
+		c.Timing = c.Timing.WithTimer(clock.timer)
+		c.Dial = calls.dial
+	})
 	host := r.source.Host(t)
 	eventually(t, "a heartbeat", func() bool { return len(r.console.Heartbeats()) > 0 })
 	r.console.RevokeMachine(r.identity.MachineID)
 
-	eventually(t, "atcd to say so", func() bool { return strings.Contains(r.logs.String(), "machine credential refused: join again") })
-	// Every call stops: nothing more reaches the console, whatever atcd has to say.
-	count := func() int {
-		return r.console.Calls(fakeconsole.RouteSessions) + r.console.Calls(fakeconsole.RouteHeartbeat) +
-			r.console.Calls(fakeconsole.RouteEvents) + r.console.Calls(fakeconsole.RouteDesired)
-	}
-	time.Sleep(100 * time.Millisecond)
-	calls := count()
+	// The next heartbeat is refused. The clock moves a heartbeat interval (1 s of the spec) at a time until it comes.
+	interval := daemon.Timing{Scale: scale}.D(time.Second)
+	eventually(t, "atcd to say so", func() bool {
+		clock.Advance(interval)
+		return strings.Contains(r.logs.String(), "machine credential refused: join again")
+	})
+	// The epoch has ended, and with it every timer but the poll for a new credential.
+	eventually(t, "the poll for a new credential", func() bool { return clock.Pending() == 1 })
+	// Every call stops: atcd starts none, whatever it has to say. The epoch's calls have all returned, so the count
+	// is final; the console's own count is not, as a call cut short may still reach it.
+	count := calls.started.Load
+	before := count()
 	emitStopped(t, host, 3)
-	time.Sleep(400 * time.Millisecond)
-	if got := count(); got != calls {
-		t.Fatalf("atcd called the console %d more times after its credential was refused", got-calls)
+	// Three polls (10 s each of the spec) go by with events to send.
+	poll := daemon.Timing{Scale: scale}.D(10 * time.Second)
+	for range 3 {
+		made := clock.Made()
+		clock.Advance(poll)
+		clock.timerMade(t, made+1)
+	}
+	if got := count(); got != before {
+		t.Fatalf("atcd called the console %d more times after its credential was refused", got-before)
 	}
 	select {
 	case err := <-run.done:
