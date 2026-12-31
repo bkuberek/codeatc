@@ -12,9 +12,8 @@ import (
 // Migration 0013 creates terminals and widens the subject kinds of events once, for terminal, schedule and request.
 func TestMigrate0013WidensTheSubjectKinds(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0013 on data")
-	s := storetest.OpenUnmigrated(t)
+	s := openMigratedTo(t, 12, "session_handles")
 	ctx := context.Background()
-	migrateTo(t, s, 12, "session_handles")
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO events (id, type, actor_kind, actor_id, subject_kind, subject_id, recorded_at)
 		VALUES ('01JE0000000000000000EVENT1', 'machine.revoked', 'owner', 'o', 'machine', 'm', 1)`)
@@ -46,9 +45,8 @@ func TestMigrate0013WidensTheSubjectKinds(t *testing.T) {
 // approval be a relaunch.
 func TestMigrate0014TakesTheRelaunchApproval(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0014 on data")
-	s := storetest.OpenUnmigrated(t)
+	s := openMigratedTo(t, 13, "terminals")
 	ctx := context.Background()
-	migrateTo(t, s, 13, "terminals")
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES ('01JE000000000000000000000A', 'codeatc', 'CodeATC', 1, 1)`)
 	rawExec(t, url, `INSERT INTO approvals (id, project_id, kind, launch_id, request, state, created_at, expires_at)
@@ -76,9 +74,8 @@ func TestMigrate0014TakesTheRelaunchApproval(t *testing.T) {
 // owner request.
 func TestMigrate0015KeepsMessagesAndTakesMarkdownAndHTML(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0015 on data")
-	s := storetest.OpenUnmigrated(t)
+	s := openMigratedTo(t, 14, "session_resume")
 	ctx := context.Background()
-	migrateTo(t, s, 14, "session_resume")
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO machines (id, name, created_at, updated_at) VALUES ('01JE0000000000000000000ALF', 'alpha', 1, 1)`)
 	rawExec(t, url, `INSERT INTO sessions (lane_id, handle, handle_set_at, machine_id, provider, kind, role, state, state_at, created_at, updated_at)

@@ -77,13 +77,20 @@ func (m *Module) fireSchedule(ctx context.Context, due store.Schedule) error {
 		return err
 	}
 	var f fired
+	var paused bool
 	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		paused = false
 		s, err := tx.LockSchedule(ctx, due.ID)
 		if err != nil {
 			return err
 		}
 		if s.NextRunAt == nil || due.NextRunAt == nil || *s.NextRunAt != *due.NextRunAt {
 			return store.ErrScheduleMoved
+		}
+		if s.Paused {
+			// A row the pre-X103 race left paused with a next run: clear it and fire nothing.
+			paused = true
+			return tx.ClearPausedScheduleNext(ctx, s.ID)
 		}
 		timing, err := timingOf(s, loc)
 		if err != nil {
@@ -93,7 +100,7 @@ func (m *Module) fireSchedule(ctx context.Context, due store.Schedule) error {
 		f, err = m.fireIn(ctx, tx, s, timing, now)
 		return err
 	})
-	if err != nil {
+	if err != nil || paused {
 		return err
 	}
 	m.afterRun(ctx, f, true)

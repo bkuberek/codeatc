@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +14,10 @@ func TestReviewJiraCapReportsDropped(t *testing.T) {
 		t.Run(deployment, func(t *testing.T) {
 			calls := 0
 			reader, _ := newTestReader(t, deployment, func(w http.ResponseWriter, req *http.Request) {
+				if strings.Contains(req.URL.Query().Get("jql"), "statusCategory = Done") {
+					_, _ = w.Write([]byte(`{"issues":[],"isLast":true,"startAt":0,"total":0}`))
+					return
+				}
 				start := calls * 100
 				calls++
 				if deployment == "data_center" {
