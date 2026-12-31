@@ -99,14 +99,24 @@ func TestProviderWindowsKeepAtMostOneReadingPerMinute(t *testing.T) {
 	if !store1(w(0, "gamma", 10)) {
 		t.Fatal("first reading dropped")
 	}
-	if store1(w(30*time.Second, "gamma", 11)) {
-		t.Fatal("a reading 30 s later was stored")
+	// A newer reading within the minute replaces the row; an older one is dropped.
+	if !store1(w(30*time.Second, "gamma", 11)) {
+		t.Fatal("a reading 30 s later did not replace the row")
 	}
-	if store1(w(-30*time.Second, "gamma", 9)) {
-		t.Fatal("a reading 30 s earlier was stored")
+	if store1(w(-20*time.Second, "gamma", 9)) {
+		t.Fatal("a reading 50 s older than the stored one was stored")
+	}
+	if store1(w(30*time.Second, "gamma", 13)) {
+		t.Fatal("a reading of the stored row's instant was stored")
 	}
 	if !store1(w(time.Minute, "gamma", 12)) {
-		t.Fatal("a reading a minute later was dropped")
+		t.Fatal("a reading 30 s after the stored one did not replace it")
+	}
+	if !store1(w(3*time.Minute, "gamma", 14)) {
+		t.Fatal("a reading two minutes later was dropped")
+	}
+	if store1(w(2*time.Minute+30*time.Second, "gamma", 13)) {
+		t.Fatal("a reading 30 s older than the newest was stored")
 	}
 	if !store1(w(30*time.Second, "beta", 40)) {
 		t.Fatal("another machine's reading was dropped")
@@ -128,7 +138,7 @@ func TestProviderWindowsKeepAtMostOneReadingPerMinute(t *testing.T) {
 	for _, r := range latest {
 		seen[r.WindowName+"/"+r.MachineID] = r.UsedPct
 	}
-	if !approx(seen["five_hour/gamma"], 12) || !approx(seen["five_hour/beta"], 40) || !approx(seen["weekly/gamma"], 50) {
+	if !approx(seen["five_hour/gamma"], 14) || !approx(seen["five_hour/beta"], 40) || !approx(seen["weekly/gamma"], 50) {
 		t.Fatalf("latest readings = %v", seen)
 	}
 	series, err := f.ListProviderWindows(f.ctx, store.ProviderClaude, "five_hour", 0, 100)
@@ -138,6 +148,41 @@ func TestProviderWindowsKeepAtMostOneReadingPerMinute(t *testing.T) {
 	bad := w(0, "x", 101)
 	if _, err := f.RecordProviderWindow(f.ctx, bad); !errors.Is(err, store.ErrInvalid) {
 		t.Fatalf("used_pct 101: %v", err)
+	}
+}
+
+// X84: atcd holds a changed reading until a minute after its last report but stamps it with its observed time,
+// so 85% and then 100% can arrive 50 s apart in observed time; the 100% must become the current reading.
+func TestProviderWindowNewerReadingWithinAMinuteIsKept(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	at := f.ms()
+	resets := at + 2*3600*1000
+	for _, w := range []struct {
+		at  int64
+		pct float64
+	}{{at, 85}, {at + 50000, 100}} {
+		if _, err := f.RecordProviderWindow(f.ctx, store.ProviderWindow{Provider: "claude", WindowName: "five_hour",
+			ObservedAt: w.at, MachineID: alpha.ID, UsedPct: w.pct, ResetsAt: &resets, Source: "statusline"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := f.CurrentProviderWindows(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range current {
+		if w.MachineID == alpha.ID && w.WindowName == "five_hour" {
+			found = true
+			if w.UsedPct != 100 || w.ObservedAt != at+50000 {
+				t.Errorf("the current five_hour reading is %.0f%% observed at %+d ms; want the 100%% reading at +50000",
+					w.UsedPct, w.ObservedAt-at)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no current five_hour reading")
 	}
 }
 

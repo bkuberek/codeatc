@@ -428,8 +428,8 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	return err
 }
 
-// usageWindow records a subscription window reading. The store drops one that arrives within a minute of a stored
-// reading of the same window, and that is not a refusal.
+// usageWindow records a subscription window reading. Within a minute of a stored reading of the same window, the
+// store replaces it with a newer reading and drops an older one; a drop is not a refusal.
 func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageWindow) error {
 	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
 	if err != nil {
