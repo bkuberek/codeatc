@@ -28,9 +28,9 @@ type placed struct {
 // placeWorker chooses the machine of a worker launch that names no machine, or auto (coordinators.md, "Automatic
 // placement"): among the project's allowed machines that would take it now, the fewest workers against the cap,
 // then the most free memory, then away from the console's own machine, then by name and ID. lane is the launching
-// coordinator's lane, empty for the owner; a coordinator's launch also keeps to the subscription ceiling. It
-// returns the machine and the line that says why.
-func (m *Module) placeWorker(ctx context.Context, p store.Project, in protocol.LabLaunch, lane string) (store.Machine, string, error) {
+// coordinator's lane, empty for the owner; a coordinator's launch also keeps to the subscription ceiling. The
+// machines in exclude are left out. It returns the machine and the line that says why.
+func (m *Module) placeWorker(ctx context.Context, p store.Project, in protocol.LabLaunch, lane string, exclude ...string) (store.Machine, string, error) {
 	settings, err := m.st.GetSettings(ctx)
 	if err != nil {
 		return store.Machine{}, "", err
@@ -52,8 +52,9 @@ func (m *Module) placeWorker(ctx context.Context, p store.Project, in protocol.L
 	var candidates []placed
 	var skipped []string
 	var refusal *protocol.Error
+	limited := false
 	for _, machine := range machines {
-		if !slices.Contains(p.AllowedMachineIDs, machine.ID) {
+		if !slices.Contains(p.AllowedMachineIDs, machine.ID) || slices.Contains(exclude, machine.ID) {
 			continue
 		}
 		reason, err := m.placementBlock(ctx, p, machine, in, lane)
@@ -65,6 +66,7 @@ func (m *Module) placeWorker(ctx context.Context, p store.Project, in protocol.L
 			if refusal == nil {
 				refusal = reason
 			}
+			limited = limited || reason.Code() == protocol.CodeLimitReached
 			continue
 		}
 		workers, err := m.st.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, CapCounted: true, Kind: store.KindManaged, Live: true})
@@ -78,16 +80,20 @@ func (m *Module) placeWorker(ctx context.Context, p store.Project, in protocol.L
 		candidates = append(candidates, c)
 	}
 	if len(candidates) == 0 {
-		if len(skipped) == 1 && refusal.Code() != protocol.CodeLimitReached {
-			// The one allowed machine refused the launch itself (an option, a checkout): say that as it is.
-			return store.Machine{}, "", refusal
-		}
 		if len(skipped) == 0 {
 			return store.Machine{}, "", protocol.NewError(protocol.CodeLimitReached, "%s may use no machine: the owner allows it none", p.Slug)
+		}
+		if !limited {
+			// No machine was skipped for a limit: the launch itself is refused (a mode, a folder, an option), and waiting
+			// would not help, so say that as it is, as a launch on a named machine would.
+			return store.Machine{}, "", refusal
 		}
 		return store.Machine{}, "", protocol.NewError(protocol.CodeLimitReached, "no machine can take the worker now: %s", strings.Join(skipped, "; "))
 	}
 	slices.SortStableFunc(candidates, comparePlaced)
+	if m.placed != nil {
+		m.placed(candidates[0].machine)
+	}
 	return candidates[0].machine, placementLine(candidates, skipped), nil
 }
 
@@ -165,4 +171,25 @@ func (m *Module) placementBlock(ctx context.Context, p store.Project, machine st
 		return nil, err
 	}
 	return refused, nil
+}
+
+// placeAndLaunch places a worker and launches it with start on the machine placed. Placement counts outside the
+// launch's transaction, so two launches at once can choose the same machine and the second be refused its last
+// place: a start refused limit_reached is placed once more without that machine (coordinators.md, "Automatic
+// placement"), and when no other machine can take it the first refusal stands. It returns the placement's line.
+func (m *Module) placeAndLaunch(ctx context.Context, p store.Project, in protocol.LabLaunch, lane string, start func(store.Machine) error) (string, error) {
+	target, line, err := m.placeWorker(ctx, p, in, lane)
+	if err != nil {
+		return "", err
+	}
+	err = start(target)
+	var refused *protocol.Error
+	if !errors.As(err, &refused) || refused.Code() != protocol.CodeLimitReached {
+		return line, err
+	}
+	again, againLine, placeErr := m.placeWorker(ctx, p, in, lane, target.ID)
+	if placeErr != nil {
+		return "", err
+	}
+	return againLine, start(again)
 }

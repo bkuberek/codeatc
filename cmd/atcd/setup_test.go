@@ -152,6 +152,9 @@ func TestSetupRefusesBeforeItJoins(t *testing.T) {
 		t.Errorf("a bad ATCD_LOG_LEVEL: %d %s", status, stderr)
 	}
 	t.Setenv("ATCD_LOG_LEVEL", "")
+	if status, _, stderr := atcd(t, "setup", "--name", "auto", joinString); status != 2 || !strings.Contains(stderr, "auto and any are reserved") {
+		t.Errorf("a reserved name: %d %s", status, stderr)
+	}
 	if status, _, stderr := atcd(t, "setup", "--name", "beta"); status != 2 || !strings.Contains(stderr, "has not joined") {
 		t.Errorf("no join string: %d %s", status, stderr)
 	}

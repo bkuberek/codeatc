@@ -1,4 +1,4 @@
-# Console API
+| `POST /v1/join-tokens` | Makes a join token for a machine name (`auto` and `any` are reserved: `400 invalid`, [coordinators.md](./coordinators.md#automatic-placement)). # Console API
 
 This spec defines the routes of the owner's browser: signing in, the pages the console serves itself, join tokens, revoking a machine, and the JSON the web UI reads (machines, sessions and events). The routes of the daemons are in the [worker protocol](./worker-protocol.md), and the rules every route here follows are in [security.md](./security.md#sign-in-and-sessions). Later features add their routes to this list from their own specs: terminals ([terminal.md](./terminal.md)), messages ([messaging.md](./messaging.md)), projects and approvals ([coordinators.md](./coordinators.md)), usage and stats ([metrics.md](./metrics.md)) and schedules ([schedules.md](./schedules.md)).
 

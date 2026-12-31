@@ -54,6 +54,10 @@ func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens\n", *name)
 		return setup.ExitUsage
 	}
+	if protocol.ReservedMachineName(*name) {
+		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q: %s\n", *name, protocol.ReservedMachineNameMessage)
+		return setup.ExitUsage
+	}
 	if joinString != "" {
 		if _, err := protocol.ParseJoinString(joinString); err != nil {
 			_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n", err)

@@ -159,6 +159,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 		if err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		// Placed once: the owner's launch is not held to the limits when it is made, so no race for a last place refuses it.
 		target, line, err := m.placeWorker(ctx, p, in, "")
 		if err != nil {
 			return protocol.LabLaunchReply{}, err
@@ -194,17 +195,30 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
-	var target store.Machine
-	placement := ""
-	if protocol.AutoMachine(in.Machine) {
-		target, placement, err = m.placeWorker(ctx, p, in, c.session.LaneID)
-		in.Machine = target.ID
-	} else {
-		target, err = m.machine(ctx, in.Machine)
+	if !protocol.AutoMachine(in.Machine) {
+		target, err := m.machine(ctx, in.Machine)
+		if err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		return m.coordinatorLaunchOn(ctx, c, p, target, in)
 	}
+	var reply protocol.LabLaunchReply
+	placement, err := m.placeAndLaunch(ctx, p, in, c.session.LaneID, func(target store.Machine) error {
+		in.Machine = target.ID
+		var err error
+		reply, err = m.coordinatorLaunchOn(ctx, c, p, target, in)
+		return err
+	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	reply.Placement = placement
+	return reply, nil
+}
+
+// coordinatorLaunchOn is the rest of a coordinator's launch once its machine is known: the checks, then the limits,
+// then a launch (autonomous) or an approval request (supervised).
+func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Project, target store.Machine, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
 	if in.Repository != "" {
 		if _, err := m.repository(ctx, p, in.Repository); err != nil {
 			return protocol.LabLaunchReply{}, err
@@ -229,17 +243,13 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		if err := m.checkLimits(ctx, p, target, in.Provider); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		reply, err := m.requestApproval(ctx, p, target, c.session, in)
-		reply.Placement = placement
-		return reply, err
+		return m.requestApproval(ctx, p, target, c.session, in)
 	}
 	launched, err := m.term.Launch(ctx, workerRequest(p, target, c.session.LaneID, in), c.actor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	reply, err := m.launchedReply(ctx, launched.Session, launched.Created)
-	reply.Placement = placement
-	return reply, err
+	return m.launchedReply(ctx, launched.Session, launched.Created)
 }
 
 // workerRequest is the terminal's launch of a coordinator's worker.

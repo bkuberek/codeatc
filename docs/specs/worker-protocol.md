@@ -125,7 +125,7 @@ An optional `"ca_sha256"` (64 lowercase hex characters) is accepted only with an
 }
 ```
 
-`name` is the short host name, lowercase, matching `^[a-z][a-z0-9-]{0,31}$`. The answer is `200 {"machine_id": "01JF4...", "credential": "<43 base64url characters>"}`. The console stores the credential's SHA-256 digest only.
+`name` is the short host name, lowercase, matching `^[a-z][a-z0-9-]{0,31}$`, and a new machine never takes `auto` or `any`, the words a launch names instead of a machine ([coordinators.md](./coordinators.md#automatic-placement)). The answer is `200 {"machine_id": "01JF4...", "credential": "<43 base64url characters>"}`. The console stores the credential's SHA-256 digest only.
 
 Rules, copied from RopeShift's `registerWorker`:
 

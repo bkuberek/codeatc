@@ -37,3 +37,24 @@ The owner's launch form, schedules and relaunches name their machine and are unc
 
 - Placing a queued launch again when its machine stays blocked while another frees up: an entry keeps the machine it was placed on.
 - The owner's launch form in the browser still asks for a machine; it could offer "Automatic" later.
+
+## Review fixes
+
+A Claude review asked for one MUST and four SHOULD changes. All five are fixed in one new commit; the earlier commit is unchanged.
+
+- **A refusal of the launch itself is no longer a 429.** With two or more allowed machines, a refusal that does not depend on the machine (an unknown folder, a directory without `mode: directory`) was collected for each machine and answered `429 limit_reached`, which tells a coordinator to wait for capacity that never helps. When no machine is skipped for a limit, placement now answers the first machine's refusal as it is (`404` for an unknown folder), as a launch on a named machine would. New case in `TestAutomaticPlacement`: an unknown folder with two allowed machines.
+- **A lost race is placed again once.** Placement counts outside the launch's transaction, so two coordinator launches at once can both choose the same machine and the second be refused its last place while another machine has room. A coordinator's placed launch refused `limit_reached` at create time (or by the supervised limit check) is now placed once more without that machine (`placeAndLaunch`); when no other machine can take it, the first refusal stands. The owner's `atc launch` is not held to the limits when it is made, so it is placed once. `TestAutomaticPlacementRetriesARaceLost` fills the first machine between placement and create, through a test-only hook (`WithPlaced`).
+- **`auto` and `any` are reserved machine names.** A machine named `auto` could no longer be reached by name. No new machine takes either word: `POST /v1/join-tokens`, the store's join grant, `atcd join --name`, `atcd setup --name` and `atc-tower setup --machine` refuse it with a message that says why. A machine that already has one keeps it (no row is rewritten) and is reached by its ID. The machine table has no rename, so no rename path needed the check.
+- **The setting off is documented as it is.** With `auto_placement` off, the refusal now comes after the project's own checks (a paused or hands-off project answers that first), and `--machine auto` gets `400 invalid` where it got `404`. Both are kept and the spec says so.
+- **The adoption test no longer depends on the brief's size.** `TestAdoptAnObservedSessionAsCoordinator` sends a short fixed brief, so brief growth cannot split it, and `TestSplitBrief` tests the splitting itself: each part with its heading fits a message body, parts start at a section where one fits, and together they carry the whole brief.
+
+### Found while fixing
+
+- A brief at the most an adoption takes (`maxAdoptBriefBytes`, eight parts' worth) can split into nine parts, because a cut at a section leaves part of a message unused. Nothing limits the number of parts, so nothing breaks, but "at most eight messages" in the comment is not a guarantee. Left as it is; `TestSplitBrief` does not check the count for that case.
+
+### Tests
+
+- `go test -race` of `internal/console/coordinators`, `internal/protocol`, `internal/store`, `internal/daemon`, `internal/console`, `cmd/atcd`, `cmd/atc-tower`, `cmd/atc` and `internal/integration` on SQLite, and of `internal/console/coordinators`, `internal/store` and `internal/console` on Postgres 16 in tmpfs: pass.
+- The unknown-folder case fails without the fix (`429 limit_reached`), and the race test fails without the second placement.
+- Stress gate (`scripts/stress.sh`, 20 runs with `-race` under CPU load) of `TestAutomaticPlacement`, `TestAutomaticPlacementRetriesARaceLost`, `TestSplitBrief` and `TestAdoptAnObservedSessionAsCoordinator`: 80 runs pass.
+- `golangci-lint run`: 0 issues. `make hygiene`: pass. No web change.

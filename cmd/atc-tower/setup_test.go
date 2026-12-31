@@ -75,6 +75,7 @@ func TestSetupChecksEverythingBeforeItWrites(t *testing.T) {
 		{"an unknown flag", []string{"setup", "local", "--base-url", "http://x"}, 2, "base-url"},
 		{"a bad zone", []string{"setup", "local", "--time-zone", "Mars/Base"}, 2, "--time-zone"},
 		{"a bad machine", []string{"setup", "local", "--machine", "9lives"}, 2, "--machine"},
+		{"a reserved machine name", []string{"setup", "local", "--machine", "auto"}, 2, "auto and any are reserved"},
 		{"a public listen address", []string{"setup", "local", "--listen", "0.0.0.0:18741", "--machine", "box"}, 2, "ATC_TOWER_LISTEN"},
 		{"a value the env file cannot hold", []string{"setup", "local", "--database-url", "postgres://u:it's@db/x", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},
 		{"a relative SQLite path", []string{"setup", "local", "--database-url", "sqlite://lab.db", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},

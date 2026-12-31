@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -163,6 +165,16 @@ func TestAutomaticPlacement(t *testing.T) {
 			inAnswer: "no machine can take the worker now: alpha: it reports no capacity",
 		},
 		{
+			// The folder is unknown on every machine: the launch itself is refused, as on a named machine, not 429.
+			name: "a refusal of the launch itself stands", launch: protocol.LabLaunch{Folder: "typo"}, refusal: protocol.CodeNotFound,
+			setup: func(e placementEnv) {
+				if got := e.r.do(http.MethodPatch, "/v1/projects/lyra", map[string]any{"allowed_machines": []string{"alpha", "beta"}}); got.status != http.StatusOK {
+					e.r.t.Fatal(got.status, string(got.body))
+				}
+			},
+			inAnswer: "typo",
+		},
+		{
 			name: "the setting off refuses", refusal: protocol.CodeInvalid,
 			setup: func(e placementEnv) {
 				if got := e.r.do(http.MethodPatch, "/v1/settings", map[string]bool{"auto_placement": false}); got.status != http.StatusOK {
@@ -305,4 +317,53 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// Two launches at once can both place on the same machine; the one refused its last place at create time is placed
+// once more without that machine (coordinators.md, "Automatic placement"). The hook fills the machine first placed
+// between placement and the launch, as a launch that won the race would. The owner's launch is not held to the limits
+// when it is made, so only a coordinator's launch can lose the race.
+func TestAutomaticPlacementRetriesARaceLost(t *testing.T) {
+	var r *rig
+	var mu sync.Mutex
+	var projectID string
+	var filled []string
+	r = newRig(t, coordinators.WithPlaced(func(machine store.Machine) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(filled) > 0 {
+			return
+		}
+		filled = append(filled, machine.Name)
+		settings, err := r.st.GetSettings(t.Context())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for range store.EffectiveWorkerCap(machine, settings) {
+			if _, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+				LaunchID: r.st.NewID(), MachineID: machine.ID, ProjectID: projectID, Provider: "claude", Role: store.RoleWorker,
+				Spec: json.RawMessage(`{}`), RequestedBy: store.SystemActor,
+			}); err != nil {
+				t.Error(err)
+			}
+		}
+	}))
+	alpha := r.machine("alpha")
+	r.machine("beta")
+	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}}, "autonomy": "autonomous", "max_workers": 20, "launches_per_hour": 0})
+	mu.Lock()
+	projectID = p.ID
+	mu.Unlock()
+	coord := r.coordinator(alpha, p.ID)
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Provider: "claude", Prompt: "Fix it."})
+	mu.Lock()
+	defer mu.Unlock()
+	// beta ranks first (alpha is the console's machine), is filled to its cap, and the launch goes to alpha.
+	if err != nil || len(filled) != 1 || filled[0] != "beta" {
+		t.Fatalf("launch = %+v, %v (filled %v)", reply, err, filled)
+	}
+	if got := r.placedOn(reply); got != "alpha" || !strings.HasPrefix(reply.Placement, "placed on alpha: ") {
+		t.Fatalf("launch went to %s: %q", got, reply.Placement)
+	}
 }

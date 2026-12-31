@@ -108,6 +108,9 @@ func (q *Queries) CreateJoinGrant(ctx context.Context, g JoinGrant) (JoinGrant, 
 	if !ValidMachineName(g.MachineName) {
 		return JoinGrant{}, invalid("machine name %q does not match %s", g.MachineName, machineNameRE)
 	}
+	if protocol.ReservedMachineName(g.MachineName) {
+		return JoinGrant{}, invalid("machine name %q: %s", g.MachineName, protocol.ReservedMachineNameMessage)
+	}
 	var out JoinGrant
 	err := q.atomic(ctx, func(q *Queries) error {
 		now := q.nowMs()

@@ -398,6 +398,8 @@ func TestRequestValidation(t *testing.T) {
 			return b
 		}},
 		{"join token: name", func() validatable { return protocol.CreateJoinToken{MachineName: "Bad Name"} }},
+		{"join token: auto is reserved", func() validatable { return protocol.CreateJoinToken{MachineName: "auto"} }},
+		{"join token: any is reserved", func() validatable { return protocol.CreateJoinToken{MachineName: "any"} }},
 		{"join token: lifetime", func() validatable {
 			return protocol.CreateJoinToken{MachineName: "beta", ExpiresInMs: protocol.MaxJoinTokenLifetimeMs + 1}
 		}},

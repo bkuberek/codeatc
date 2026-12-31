@@ -109,7 +109,7 @@ func (l LabLaunch) Validate() error {
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
 		return err
 	}
-	if l.Machine == "any" {
+	if l.Machine == MachineAny {
 		return errors.New("machine any is not supported; name a machine, or auto to let the console place the worker")
 	}
 	if l.Queue && l.Override {
@@ -779,6 +779,16 @@ func (l LabLaunch) WithIssueAliases() LabLaunch {
 // MachineAuto is the machine of a launch that asks the console to place it (coordinators.md, "Automatic
 // placement"): the same as naming none.
 const MachineAuto = "auto"
+
+// MachineAny is the machine a launch may not name: reserved for a later any-machine mode, refused as invalid.
+const MachineAny = "any"
+
+// ReservedMachineName says whether name is a word a launch uses instead of a machine (auto, any), so no new machine
+// takes it; a machine that already has one keeps it (coordinators.md, "Automatic placement").
+func ReservedMachineName(name string) bool { return name == MachineAuto || name == MachineAny }
+
+// ReservedMachineNameMessage is the refusal of a reserved machine name.
+const ReservedMachineNameMessage = "auto and any are reserved: a launch names them to let the console choose the machine; choose another name"
 
 // AutoMachine reports whether a launch's machine asks for automatic placement.
 func AutoMachine(machine string) bool {
