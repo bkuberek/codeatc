@@ -18,7 +18,8 @@ import (
 
 // twoServers is a new and an old console server on disposable sockets, with a session on each: "atc-own" on the new
 // one, and on the old one "lab-adopted", as a labd left it, with @lab_lane set. Each runs cat, which ignores SIGTERM,
-// so a signal reaches it and leaves it running.
+// so a signal reaches it and leaves it running, on a terminal out of canonical mode: macOS holds a canonical line to
+// MAX_CANON (1024 bytes), so a pasted line longer than that would block the input that follows it.
 func twoServers(t *testing.T) (*consoles, string, string) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -29,11 +30,17 @@ func twoServers(t *testing.T) (*consoles, string, string) {
 	for _, s := range []struct{ socket, name string }{{newSocket, "atc-own"}, {oldSocket, "lab-adopted"}} {
 		tmuxtest.Own(t, tmuxtest.Socket("", s.socket))
 		out, err := exec.Command("tmux", "-f", "/dev/null", "-L", s.socket, "new-session", "-d", "-x", "100", "-y", "30",
-			"-s", s.name, "sh", "-c", `trap "" TERM; exec cat`).CombinedOutput()
+			"-s", s.name, "sh", "-c", `trap "" TERM; stty -icanon; tmux wait-for -S tty-ready; exec cat`).CombinedOutput()
 		if err != nil {
 			t.Fatalf("start %s: %v %s", s.socket, err, out)
 		}
-
+		// Nothing is typed before the terminal is out of canonical mode.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, err = exec.CommandContext(ctx, "tmux", "-L", s.socket, "wait-for", "tty-ready").CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("the pane of %s did not start: %v %s", s.socket, err, out)
+		}
 	}
 	if out, err := exec.Command("tmux", "-L", oldSocket, "set-option", "-t", "lab-adopted", "@lab_lane", "L1").CombinedOutput(); err != nil {
 		t.Fatalf("set the lane: %v %s", err, out)

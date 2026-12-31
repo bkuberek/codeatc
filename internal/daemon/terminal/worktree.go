@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,13 +115,13 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 	}
 
 	// Check 1: no process has its working directory inside the path.
-	inUse, err := h.cwdInside(ctx, r.path)
+	holders, err := h.cwdInside(ctx, r.path)
 	switch {
 	case err != nil:
 		kept(protocol.KeptRemoveFailed, "the processes of the machine could not be checked: "+err.Error())
 		return
-	case inUse:
-		kept(protocol.KeptInUse, "a process has its working directory in the worktree")
+	case len(holders) > 0:
+		kept(protocol.KeptInUse, inUseDetail(holders))
 		return
 	}
 	// Check 2: nothing is uncommitted.
@@ -206,39 +207,99 @@ func (h *Handler) mainCheckout(ctx context.Context, env []string, path string) (
 	return filepath.Dir(common), nil
 }
 
-// cwdInside says whether any process has its working directory in dir or below it (Linux: /proc/*/cwd; macOS:
-// lsof -d cwd -Fn).
-func (h *Handler) cwdInside(ctx context.Context, dir string) (bool, error) {
+// cwdHolder is a process whose working directory is in a worktree.
+type cwdHolder struct {
+	pid     int
+	command string
+}
+
+// maxNamedHolders is how many of the processes that keep a worktree in use its detail names (terminal.md,
+// "Worktrees").
+const maxNamedHolders = 5
+
+// inUseDetail is the detail of a worktree kept in_use: the processes that have their working directory in it, by
+// command name and PID, at most maxNamedHolders of them, and how many more there are.
+func inUseDetail(holders []cwdHolder) string {
+	named := make([]string, 0, min(len(holders), maxNamedHolders))
+	for _, p := range holders[:min(len(holders), maxNamedHolders)] {
+		command := p.command
+		if command == "" {
+			command = "a process"
+		}
+		named = append(named, fmt.Sprintf("%s (pid %d)", command, p.pid))
+	}
+	detail := "a process has its working directory in the worktree: "
+	if len(holders) > 1 {
+		detail = "processes have their working directory in the worktree: "
+	}
+	detail += strings.Join(named, ", ")
+	if more := len(holders) - len(named); more > 0 {
+		detail += fmt.Sprintf(", and %d more", more)
+	}
+	return detail
+}
+
+// cwdInside lists the processes that have their working directory in dir or below it, in PID order (Linux:
+// /proc/*/cwd and /proc/*/comm; macOS: lsof -d cwd -Fpcn).
+func (h *Handler) cwdInside(ctx context.Context, dir string) ([]cwdHolder, error) {
 	want := resolvePath(dir)
 	inside := func(cwd string) bool {
 		cwd = filepath.Clean(strings.TrimSuffix(cwd, " (deleted)"))
 		return cwd == want || strings.HasPrefix(cwd, want+string(filepath.Separator))
 	}
+	var holders []cwdHolder
 	if runtime.GOOS == "linux" {
 		entries, err := os.ReadDir("/proc")
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, e := range entries {
-			if _, err := strconv.Atoi(e.Name()); err != nil {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil {
 				continue
 			}
 			if cwd, err := os.Readlink(filepath.Join("/proc", e.Name(), "cwd")); err == nil && inside(cwd) {
-				return true, nil
+				comm, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "comm"))
+				holders = append(holders, cwdHolder{pid: pid, command: strings.TrimSpace(string(comm))})
 			}
 		}
-		return false, nil
+		slices.SortFunc(holders, func(a, b cwdHolder) int { return a.pid - b.pid })
+		return holders, nil
 	}
-	out, err := h.cfg.Run(ctx, "lsof", "-w", "-d", "cwd", "-Fn")
+	out, err := h.cfg.Run(ctx, "lsof", "-w", "-d", "cwd", "-Fpcn")
 	if err != nil && !exitStatus(err) {
-		return false, err
+		return nil, err
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if name, ok := strings.CutPrefix(line, "n"); ok && strings.HasPrefix(name, "/") && inside(name) {
-			return true, nil
+	return lsofHolders(string(out), inside), nil
+}
+
+// lsofHolders reads the processes whose working directory passes inside from lsof's -Fpcn output: a p line starts
+// each process, and its c and n lines follow.
+func lsofHolders(out string, inside func(string) bool) []cwdHolder {
+	var holders []cwdHolder
+	var current cwdHolder
+	for line := range strings.SplitSeq(out, "\n") {
+		if line == "" {
+			continue
+		}
+		value := line[1:]
+		switch line[0] {
+		case 'p':
+			pid, err := strconv.Atoi(value)
+			if err != nil {
+				pid = 0
+			}
+			current = cwdHolder{pid: pid}
+		case 'c':
+			current.command = value
+		case 'n':
+			if current.pid > 0 && strings.HasPrefix(value, "/") && inside(value) {
+				holders = append(holders, current)
+			}
 		}
 	}
-	return false, nil
+	slices.SortFunc(holders, func(a, b cwdHolder) int { return a.pid - b.pid })
+	return holders
 }
 
 func (h *Handler) retainWorktree(lane string) {
@@ -290,39 +351,43 @@ func (h *Handler) initializingWorktree(ctx context.Context, env []string, path s
 	return err == nil && strings.TrimSpace(string(reason)) == initializingLock
 }
 
-// pathLocks hands out one lock for each worktree path, with paths compared by the real path of their directory.
-type pathLocks struct {
+// keyLocks hands out one lock for each key.
+type keyLocks struct {
 	mu   sync.Mutex
-	held map[string]*pathLock
+	held map[string]*keyLock
 }
 
-type pathLock struct {
+type keyLock struct {
 	mu    sync.Mutex
 	users int
 }
 
-// lockWorktreePath waits for the lock of the worktree at path and returns the function that gives it back.
-func (h *Handler) lockWorktreePath(path string) (unlock func()) {
-	key := filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path))
-	paths := &h.worktreePaths
-	paths.mu.Lock()
-	if paths.held == nil {
-		paths.held = map[string]*pathLock{}
+// lock waits for the lock of key and returns the function that gives it back.
+func (k *keyLocks) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.held == nil {
+		k.held = map[string]*keyLock{}
 	}
-	l := paths.held[key]
+	l := k.held[key]
 	if l == nil {
-		l = &pathLock{}
-		paths.held[key] = l
+		l = &keyLock{}
+		k.held[key] = l
 	}
 	l.users++
-	paths.mu.Unlock()
+	k.mu.Unlock()
 	l.mu.Lock()
 	return func() {
 		l.mu.Unlock()
-		paths.mu.Lock()
+		k.mu.Lock()
 		if l.users--; l.users == 0 {
-			delete(paths.held, key)
+			delete(k.held, key)
 		}
-		paths.mu.Unlock()
+		k.mu.Unlock()
 	}
+}
+
+// lockWorktreePath waits for the lock of the worktree at path, with paths compared by the real path of their
+// directory, and returns the function that gives it back.
+func (h *Handler) lockWorktreePath(path string) (unlock func()) {
+	return h.worktreePaths.lock(filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path)))
 }

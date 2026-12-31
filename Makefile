@@ -70,9 +70,10 @@ test-quarantine:
 stress:
 	scripts/stress.sh $(STRESS_ARGS)
 
+# The browser tag puts internal/integration/browser under the linters too; a tag only adds files, so one run covers both.
 lint:
 	scripts/test-packages.sh check
-	golangci-lint run ./...
+	golangci-lint run --build-tags browser ./...
 
 # The hygiene check over the whole tree (deployment.md, "Hygiene check"), with the private denylist when one is
 # configured.

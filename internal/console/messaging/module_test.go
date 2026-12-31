@@ -1,6 +1,7 @@
 package messaging_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -775,9 +776,9 @@ func TestProjectLimitHoldsMessages(t *testing.T) {
 	p := r.project("ropeshift")
 	busy := r.session(gamma, seat{name: "busy", role: store.RoleWorker, project: p.ID, socket: "/tmp/cc-socks/busy.sock"})
 	worker := r.session(alpha, seat{name: "worker", role: store.RoleWorker, project: p.ID, socket: "/tmp/cc-socks/w.sock"})
-	err := r.st.InTx(r.ctx(), func(tx *store.Tx) error {
+	err := r.st.InTx(r.ctx(), func(ctx context.Context, tx *store.Tx) error {
 		for seq := range int64(store.ProjectMessageLimit) {
-			if _, _, err := tx.CreateMessage(r.ctx(), store.NewMessage{
+			if _, _, err := tx.CreateMessage(ctx, store.NewMessage{
 				Address: "lane:" + busy.LaneID, ToLaneID: busy.LaneID, FromKind: store.FromOwner, FromID: ownerLogin, SenderSeq: seq + 1,
 				Kind: store.MsgNotice, Body: "chatter",
 			}); err != nil {

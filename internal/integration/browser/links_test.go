@@ -32,12 +32,12 @@ func TestMessageLinksOpenInANewTab(t *testing.T) {
 		"Not links: `https://example.com/code`, javascript:alert(1), [bad](javascript:alert(2)), [data](data:text/html,hi).\n" +
 		"Inert: <script>window.pwned=1</script> <img src=x onerror=\"window.pwned=2\">\n" +
 		"Long: https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if err := w.st.InTx(ctx0, func(tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(ctx0, store.FromSystem, store.SystemActor.ID)
+	if err := w.st.InTx(ctx0, func(ctx context.Context, tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
 		}
-		_, _, err = tx.CreateMessage(ctx0, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID,
+		_, _, err = tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID,
 			SenderSeq: seq, Kind: store.MsgNotice, Body: body})
 		return err
 	}); err != nil {

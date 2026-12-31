@@ -385,7 +385,7 @@ func (q *Queries) DiscoverSession(ctx context.Context, d Discovered) (Session, b
 	}
 	var out Session
 	var created bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		laneID := d.LaneID
 		if laneID == "" {
@@ -565,7 +565,7 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 	}
 	var out Session
 	var created bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		expires := r.ExpiresAt
 		if expires == 0 {
@@ -725,7 +725,7 @@ func (q *Queries) RelaunchSession(ctx context.Context, r Relaunch) (Session, err
 		return Session{}, invalid("relaunch needs a launch ID and the reason resume or relaunch")
 	}
 	var out Session
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, r.LaneID)
 		if err != nil {
 			return err
@@ -800,7 +800,7 @@ type LaunchStarted struct {
 func (q *Queries) ApplyLaunchStarted(ctx context.Context, l LaunchStarted) (Session, bool, error) {
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := queryOne[Session](ctx, q.db, "SELECT "+sessionCols+" FROM sessions WHERE launch_id = $1 FOR UPDATE", l.LaunchID)
 		if err != nil {
 			return fmt.Errorf("store: apply launch started: %w", err)
@@ -848,7 +848,7 @@ func (q *Queries) FailLaunch(ctx context.Context, launchID, code string, at int6
 	}
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		ref, err := queryOne[laneRef](ctx, q.db, "SELECT lane_id FROM sessions WHERE launch_id = $1", launchID)
 		if err != nil {
 			return fmt.Errorf("store: fail launch: %w", err)
@@ -873,7 +873,7 @@ func (q *Queries) FailLaunch(ctx context.Context, launchID, code string, at int6
 // runs it every few seconds.
 func (q *Queries) ExpireLaunches(ctx context.Context) ([]Session, error) {
 	var ended []Session
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		refs, err := queryAll[laneRef](ctx, q.db,
 			"SELECT lane_id FROM sessions WHERE state = 'pending' AND launch_expires_at <= $1 ORDER BY launch_expires_at", q.nowMs())
 		if err != nil {
@@ -939,7 +939,7 @@ type StateChange struct {
 func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateChange) (Session, bool, error) {
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err
@@ -1032,7 +1032,7 @@ type SessionUpdate struct {
 // session.activity, at most once a minute per lane.
 func (q *Queries) UpdateSession(ctx context.Context, laneID string, u SessionUpdate) (Session, error) {
 	var out Session
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err
@@ -1118,7 +1118,7 @@ func (q *Queries) StartGeneration(ctx context.Context, laneID string, g Generati
 		return Session{}, invalid("a new generation starts with clear, resume or relaunch, not %q", g.Reason)
 	}
 	var out Session
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err
@@ -1180,7 +1180,7 @@ UPDATE sessions SET generation = $2, provider_session_id = $3, updated_at = $4 W
 // uploaded event.
 func (q *Queries) BindProviderSession(ctx context.Context, laneID string, generation int, providerSessionID string) (bool, error) {
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err
@@ -1232,7 +1232,7 @@ func (q *Queries) endSession(ctx context.Context, laneID string, p EndParams, em
 	}
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err
@@ -1312,7 +1312,7 @@ func (q *Queries) RequestStop(ctx context.Context, laneID string, r StopRequest)
 	}
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err

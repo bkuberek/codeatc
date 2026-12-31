@@ -39,8 +39,8 @@ func TestAnOutageIsNotABadCredentialOrABadJoinToken(t *testing.T) {
 func TestLockMachineRefusesARevokedMachine(t *testing.T) {
 	f := newFixture(t)
 	m := f.machine(t, "alpha")
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
-		got, err := tx.LockMachine(f.ctx, m.ID)
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		got, err := tx.LockMachine(ctx, m.ID)
 		if err != nil || got.ID != m.ID {
 			t.Errorf("lock = %v, %v", got.ID, err)
 		}
@@ -52,15 +52,15 @@ func TestLockMachineRefusesARevokedMachine(t *testing.T) {
 	if err := f.RevokeMachine(f.ctx, m.ID, owner); err != nil {
 		t.Fatal(err)
 	}
-	err = f.InTx(f.ctx, func(tx *store.Tx) error {
-		_, err := tx.LockMachine(f.ctx, m.ID)
+	err = f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		_, err := tx.LockMachine(ctx, m.ID)
 		return err
 	})
 	if !errors.Is(err, store.ErrMachineRevoked) {
 		t.Fatalf("lock of a revoked machine = %v", err)
 	}
-	err = f.InTx(f.ctx, func(tx *store.Tx) error {
-		_, err := tx.LockMachine(f.ctx, "nobody")
+	err = f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		_, err := tx.LockMachine(ctx, "nobody")
 		return err
 	})
 	if !errors.Is(err, store.ErrNotFound) {
@@ -76,16 +76,16 @@ func TestTryKeepsTheTransactionUsableAfterARefusal(t *testing.T) {
 	if _, err := f.CreateJoinGrant(f.ctx, store.JoinGrant{ID: "taken", SecretDigest: "s", MachineName: "beta", CreatedBy: owner, ExpiresAt: f.ms() + 60_000}); err != nil {
 		t.Fatal(err)
 	}
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
-		if _, err := tx.AppendEvent(f.ctx, consoleEvent("console.before")); err != nil {
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		if _, err := tx.AppendEvent(ctx, consoleEvent("console.before")); err != nil {
 			return err
 		}
 		// A unique violation, which aborts the statement and so the transaction without a savepoint.
-		refused := tx.Try(f.ctx, func(tx *store.Tx) error {
-			if _, err := tx.AppendEvent(f.ctx, consoleEvent("console.rolled_back")); err != nil {
+		refused := tx.Try(ctx, func(tx *store.Tx) error {
+			if _, err := tx.AppendEvent(ctx, consoleEvent("console.rolled_back")); err != nil {
 				return err
 			}
-			_, err := tx.CreateJoinGrant(f.ctx, store.JoinGrant{ID: "taken", SecretDigest: "s", MachineName: "beta", CreatedBy: owner, ExpiresAt: f.ms() + 60_000})
+			_, err := tx.CreateJoinGrant(ctx, store.JoinGrant{ID: "taken", SecretDigest: "s", MachineName: "beta", CreatedBy: owner, ExpiresAt: f.ms() + 60_000})
 			return err
 		})
 		if !errors.Is(refused, store.ErrConflict) {
@@ -93,21 +93,21 @@ func TestTryKeepsTheTransactionUsableAfterARefusal(t *testing.T) {
 		}
 		// A change the caller refuses itself rolls back too.
 		own := errors.New("not today")
-		if err := tx.Try(f.ctx, func(tx *store.Tx) error {
-			if _, err := tx.AppendEvent(f.ctx, consoleEvent("console.also_rolled_back")); err != nil {
+		if err := tx.Try(ctx, func(tx *store.Tx) error {
+			if _, err := tx.AppendEvent(ctx, consoleEvent("console.also_rolled_back")); err != nil {
 				return err
 			}
 			return own
 		}); !errors.Is(err, own) {
 			t.Errorf("Try returned %v", err)
 		}
-		if err := tx.Try(f.ctx, func(tx *store.Tx) error {
-			_, err := tx.AppendEvent(f.ctx, consoleEvent("console.kept"))
+		if err := tx.Try(ctx, func(tx *store.Tx) error {
+			_, err := tx.AppendEvent(ctx, consoleEvent("console.kept"))
 			return err
 		}); err != nil {
 			t.Errorf("a good change after a refusal = %v", err)
 		}
-		_, err := tx.AdvanceEventsHighWater(f.ctx, m.ID, 7)
+		_, err := tx.AdvanceEventsHighWater(ctx, m.ID, 7)
 		return err
 	})
 	if err != nil {
@@ -130,9 +130,9 @@ func TestTryHoldsTheEventsLockThroughARollback(t *testing.T) {
 	inTx, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- f.InTx(f.ctx, func(tx *store.Tx) error {
-			_ = tx.Try(f.ctx, func(tx *store.Tx) error {
-				if _, err := tx.AppendEvent(f.ctx, consoleEvent("console.first")); err != nil {
+		done <- f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+			_ = tx.Try(ctx, func(tx *store.Tx) error {
+				if _, err := tx.AppendEvent(ctx, consoleEvent("console.first")); err != nil {
 					return err
 				}
 				return errors.New("roll back")

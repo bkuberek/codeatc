@@ -14,13 +14,12 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// setupSandbox points setup at a throwaway home with the fake service managers, and gives it binaries that are
-// scripts, so nothing real is installed.
+// setupSandbox points setup at a throwaway home with the fake service managers, installs with systemd on every
+// operating system, and gives it binaries that are scripts, so nothing real is installed.
 func setupSandbox(t *testing.T) *setuptest.Sandbox {
 	t.Helper()
 	box := setuptest.New(t)
@@ -42,6 +41,9 @@ func setupSandbox(t *testing.T) *setuptest.Sandbox {
 	old := selfPath
 	selfPath = func() (string, error) { return filepath.Join(bin, "atc-tower"), nil }
 	t.Cleanup(func() { selfPath = old })
+	oldHost := newHost
+	newHost = setuptest.SystemdHost
+	t.Cleanup(func() { newHost = oldHost })
 	return box
 }
 
@@ -267,7 +269,7 @@ func TestSetupConsoleNeedsNoBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		t.Fatal(err)
 	}
