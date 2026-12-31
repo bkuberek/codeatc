@@ -1,7 +1,6 @@
 package messaging_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -16,34 +15,32 @@ import (
 // unlimited from the owner's shell), and past atcd's request timeout (protocol.RequestTimeout, 15 s) the machine got
 // no desired state at all: not its messages, and not the stop the owner asks for to end the loop.
 //
-// Before the fix, on SQLite without the race detector, 16,000 messages spread over 47 minutes took more than 15 s
-// (4,000 took 1.4 s, 8,000 4.2 s), and 2,500 did under the race detector; Postgres also passed 15 s at 16,000. With
-// one cutoff per project the read takes tens of milliseconds.
-func TestQ1DesiredStateOfAMachineWithManyHeldMessagesTimesOut(t *testing.T) {
-	n := 16000
-	if q1Race {
-		n = 2500
-	}
+// The messages are stored by one statement, so the test costs little under the race detector, which CI always runs with.
+// On the old query 4,000 messages fail on both backends under it (2,000 already do; the record, odd/tasks/X121, has the
+// numbers); with one cutoff per project the read takes under a second.
+func TestQ1DesiredStateOfAMachineWithManyHeldMessagesAnswersInTime(t *testing.T) {
+	n := q1HeldMessages
 	r := newRig(t)
 	alpha := r.machine("alpha")
 	p := r.project("example")
 	looping := r.session(alpha, seat{name: "looping", role: store.RoleWorker, project: p.ID, socket: "/tmp/cc-socks/looping.sock"})
 
-	// A loop's messages to the session, spread over the last 47 minutes.
-	step := 47 * time.Minute / time.Duration(n)
-	err := r.st.InTx(r.ctx(), func(ctx context.Context, tx *store.Tx) error {
-		for seq := range int64(n) {
-			if _, _, err := tx.CreateMessage(ctx, store.NewMessage{
-				Address: "lane:" + looping.LaneID, ToLaneID: looping.LaneID, FromKind: store.FromOwner, FromID: ownerLogin, SenderSeq: seq + 1,
-				Kind: store.MsgInstruction, Body: "again",
-			}); err != nil {
-				return err
-			}
-			r.clock.Advance(step)
-		}
-		return nil
-	})
+	// A loop's messages to the session, spread over the last 47 minutes, stored by one statement: the cost under test
+	// is the desired read, and CreateMessage once per row would cost minutes under the race detector.
+	first := r.clock.Now().UnixMilli()
+	step := int64(47 * time.Minute / time.Millisecond / time.Duration(n))
+	err := r.st.RawExec(r.ctx(), `
+WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seq WHERE i < CAST($1 AS BIGINT))
+INSERT INTO messages (id, address, to_lane_id, thread_id, from_kind, from_id, sender_seq, kind, body, created_at,
+  stale_at, expires_at, state, updated_at)
+SELECT '01Q100000000' || CAST(10000000000000 + i AS TEXT), 'lane:' || $2, $2, '01Q100000000' || CAST(10000000000000 + i AS TEXT), 'owner', $3, i, 'instruction', 'again', CAST($4 AS BIGINT) + i * $5,
+  $4 + 4 * 3600000, $4 + 24 * 3600000, 'queued', CAST($4 AS BIGINT) + i * $5
+FROM seq`, n, looping.LaneID, ownerLogin, first, step)
 	if err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(47 * time.Minute)
+	if err := r.st.RawExec(r.ctx(), "UPDATE machines SET desired_rev = nextval('desired_rev_seq') WHERE id = $1", alpha.id); err != nil {
 		t.Fatal(err)
 	}
 	// The owner stops the looping session.
@@ -65,3 +62,6 @@ func TestQ1DesiredStateOfAMachineWithManyHeldMessagesTimesOut(t *testing.T) {
 		t.Errorf("desired state = %d stops, %d messages; want 1 stop and %d messages", len(d.Stops), len(d.Messages), protocol.MaxDesiredMessages)
 	}
 }
+
+// q1HeldMessages is the number of messages queued to the looping session.
+const q1HeldMessages = 4000
