@@ -2,13 +2,17 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/bkuberek/codeatc/internal/compat"
@@ -50,7 +54,8 @@ func (v *variables) setSession(name, value string) {
 	}
 }
 
-// list renders the variables as KEY=VALUE, in the order they were first set.
+// list renders the variables as KEY=VALUE, in the order they were first set. It is the environment of atcd's own tmux
+// clients; a pane's variables never go through it, because a pane's command line must not hold a value.
 func (v *variables) list() []string {
 	out := make([]string, 0, len(v.order))
 	for _, name := range v.order {
@@ -154,9 +159,6 @@ func (h *Handler) launchEnvironment(ctx context.Context, item protocol.LaunchIte
 	}
 	return vars, nil
 }
-
-// envBinary is where `env` is on every machine atcd runs on.
-const envBinary = "/usr/bin/env"
 
 // permissionFlags maps a launch's permission mode to the provider's flags (terminal.md, "Launch command").
 //
@@ -309,13 +311,75 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 	return args, nil
 }
 
-// paneCommand clears a stale SSH agent from tmux before applying the launch variables and CLI's path and
-// arguments. env replaces itself with the CLI, so the pane's process is the CLI's.
-func paneCommand(vars *variables, cli string, args []string) []string {
-	command := []string{envBinary, "-u", "SSH_AUTH_SOCK"}
-	command = append(command, vars.list()...)
-	command = append(command, cli)
-	return append(command, args...)
+// paneShell runs paneScript. It is the pane's only shell, and no value reaches its text.
+const paneShell = "/bin/sh"
+
+// paneScript clears any SSH agent left in an older tmux server, opens the private file named by $1, removes it, exports
+// the launch variables from the open descriptor, closes the descriptor, and replaces itself with the CLI and its
+// arguments, so the pane's PID is the CLI's process. The file is removed before anything is sourced, so a shell that
+// ends while sourcing it leaves nothing on disk. The file holds only NAME='value' lines that paneEnvFile writes, so
+// sourcing it runs no command. rm is named by its path because the file may set PATH.
+const paneScript = `unset SSH_AUTH_SOCK; exec 3<"$1" && /bin/rm -f -- "$1" && set -a && . /dev/fd/3; set +a; exec 3<&-; shift; exec "$@"`
+
+// readonlyShellNames are the variables that bash, running as /bin/sh, refuses to assign in a sourced file, which ends
+// the shell.
+var readonlyShellNames = map[string]bool{"UID": true, "EUID": true, "PPID": true, "SHELLOPTS": true, "BASHOPTS": true, "BASH_VERSINFO": true}
+
+// paneEnvStale is how old a file in the pane environment directory must be before Bind removes it: long enough for
+// the pane of an earlier atcd to have read it.
+const paneEnvStale = time.Minute
+
+// paneEnvDir is the directory, under atcd's state directory, of the files that carry a pane's variables.
+const paneEnvDir = "pane-env"
+
+// shellName is a variable name the pane's shell can assign.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// paneCommand keeps every variable's value off command lines (terminal.md, "Launch command"): the values go to a
+// mode-0600 file in a mode-0700 directory, and the command is paneShell running paneScript with the file's path, then
+// the CLI's path and arguments. remove deletes the file, for a pane that did not start; the pane's shell deletes it
+// once it has read it.
+func paneCommand(stateDir string, vars *variables, cli string, args []string) (command []string, remove func(), err error) {
+	path, err := paneEnvFile(stateDir, vars)
+	if err != nil {
+		return nil, nil, err
+	}
+	command = append([]string{paneShell, "-c", paneScript, "sh", path, cli}, args...)
+	return command, func() { _ = os.Remove(path) }, nil
+}
+
+// paneEnvFile writes the variables as NAME='value' lines, each value single-quoted with every quote in it closed,
+// escaped and reopened, to a new private file in the pane environment directory of atcd's state directory, and
+// returns its path.
+func paneEnvFile(stateDir string, vars *variables) (string, error) {
+	var b strings.Builder
+	for _, name := range vars.order {
+		value := vars.values[name]
+		if !shellName.MatchString(name) || readonlyShellNames[name] || strings.ContainsRune(value, 0) {
+			return "", fmt.Errorf("variable %q cannot be passed to a pane", name)
+		}
+		b.WriteString(name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'\n")
+	}
+	dir := filepath.Join(stateDir, paneEnvDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("make the pane environment directory: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("keep the pane environment directory private: %w", err)
+	}
+	file, err := os.CreateTemp(dir, "env-")
+	if err != nil {
+		return "", fmt.Errorf("make the pane environment file: %w", err)
+	}
+	_, err = file.WriteString(b.String())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", fmt.Errorf("write the pane environment file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 // promptArgument keeps every nonempty brief in a private file, off process command lines.
@@ -343,4 +407,31 @@ func uuid4(random func([]byte) (int, error)) (string, error) {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// sweepPaneEnv removes the regular files that atcd made in the pane environment directory (names that begin with
+// env-) and that are older than paneEnvStale: a crash, or a close before the pane read its file, leaves one behind.
+// A symbolic link, a directory and any other name are left alone.
+func (h *Handler) sweepPaneEnv() {
+	dir := filepath.Join(h.host.Paths().Dir, paneEnvDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			h.cfg.Logger.Warn("the pane environment directory cannot be read", "error", err)
+		}
+		return
+	}
+	cutoff := h.cfg.Now().Add(-paneEnvStale)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "env-") || !entry.Type().IsRegular() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			h.cfg.Logger.Warn("a stale pane environment file cannot be removed", "error", err)
+		}
+	}
 }

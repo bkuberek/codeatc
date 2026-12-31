@@ -245,8 +245,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
+	command, removeEnv, err := paneCommand(h.host.Paths().Dir, vars, cli, args)
+	if err != nil {
+		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		return
+	}
 	spec := tmux.PaneSpec{
-		Name: name, Window: item.Provider, Dir: ws.dir, Command: paneCommand(vars, cli, args),
+		Name: name, Window: item.Provider, Dir: ws.dir, Command: command,
 		Options: []tmux.Option{
 			{Key: tmux.OptionLane, Value: item.LaneID},
 			{Key: tmux.OptionLaunch, Value: item.LaunchID},
@@ -263,6 +268,8 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
+		// The env file is removed here: a pane that did start is failed below and never needs it.
+		removeEnv()
 		// tmux may have made the session before the error (a set-option after new-session failed), so the worktree
 		// goes only when no session of the launch is there.
 		h.failOpened(ctx, item, ws, spec.Name, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
