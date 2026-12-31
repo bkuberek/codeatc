@@ -17,11 +17,17 @@ func TestNamesOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worktreeDialog, ok := tmux.ReadFirstRun(string(raw))
+	// The guard reads the directories the dialog names, so they exist: the capture's root is a temporary directory.
+	root := realTempDir(t) + "/"
+	for _, name := range []string{"wt", "wt2", "repo", "other"} {
+		if err := os.Mkdir(root+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worktreeDialog, ok := tmux.ReadFirstRun(strings.ReplaceAll(string(raw), "/home/user/development/example/", root))
 	if !ok {
 		t.Fatal("the capture is not a trust dialog")
 	}
-	root := "/home/user/development/example/"
 	worktree := workspace{dir: root + "wt", checkout: root + "repo"}
 	for _, c := range []struct {
 		name string
