@@ -10,14 +10,13 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/daemon/work/files"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 // files.md, "Confinement" step 2 and "Security": no .git element; ".git never listed or read". On macOS the file
 // system ignores case, so ".GIT" names the same directory as ".git".
 func TestTheGitDirectoryInAnotherCaseIsNeverRead(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("case-insensitive file system only")
-	}
+	testos.Only(t, "darwin")
 	home := t.TempDir()
 	root := filepath.Join(home, "development", "demo")
 	write(t, filepath.Join(root, "README.md"), "# Demo\n")
@@ -59,9 +58,7 @@ func TestTheGitDirectoryInAnotherCaseIsNeverRead(t *testing.T) {
 
 // The same on every OS for the task files' reader: a glob or a table file through another spelling of .git.
 func TestTheTaskFilesReaderRefusesGitInAnotherCase(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("case-insensitive file system only")
-	}
+	testos.Only(t, "darwin")
 	home := t.TempDir()
 	root := filepath.Join(home, "development", "demo")
 	write(t, filepath.Join(root, ".git", "notes.md"), "# Not a task\n")

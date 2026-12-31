@@ -36,10 +36,15 @@ type matrix struct {
 type result struct {
 	Package, Name, Backend   string
 	Rounds, Pass, Skip, Fail int
+	// OSOnly names the systems a test needs when every skip of it carried the internal/testos marker.
+	OSOnly string `json:"os_only,omitempty"`
 }
 
 var packagePattern = regexp.MustCompile(`^\./[A-Za-z0-9._/-]+$`)
 var tagsPattern = regexp.MustCompile(`^(-|[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*)$`)
+
+// osOnlyPattern matches the skip message internal/testos.Only writes.
+var osOnlyPattern = regexp.MustCompile(`os-only: needs ([a-z0-9,]+)\s*$`)
 
 var namePattern = regexp.MustCompile(`^Test[A-Z0-9_][A-Za-z0-9_]*$`)
 
@@ -190,34 +195,62 @@ func record(output, plan, backend string, count int) ([]result, error) {
 	if err != nil {
 		return nil, err
 	}
+	lines := strings.Split(output, "\n")
 	var rows []result
 	for _, t := range selected {
 		r := result{Package: t.Package, Name: t.Name, Backend: backend, Rounds: count}
-		for _, line := range strings.Split(output, "\n") {
+		marked, needs := 0, ""
+		for i, line := range lines {
 			if strings.HasPrefix(line, "--- PASS: "+t.Name+" (") {
 				r.Pass++
 			}
 			if strings.HasPrefix(line, "--- SKIP: "+t.Name+" (") {
 				r.Skip++
+				if os := skipOS(lines, i); os != "" && (needs == "" || needs == os) {
+					marked++
+					needs = os
+				}
 			}
 			if strings.HasPrefix(line, "--- FAIL: "+t.Name+" (") {
 				r.Fail++
 			}
 		}
+		if r.Skip > 0 && marked == r.Skip {
+			r.OSOnly = needs
+		}
 		rows = append(rows, r)
 	}
 	return rows, nil
 }
+
+// skipOS returns the systems a skipped test needs when its skip message carries the internal/testos marker. Go
+// prints the message, indented, between the "=== RUN" line and the "--- SKIP" line at index i.
+func skipOS(lines []string, i int) string {
+	for j := i - 1; j >= 0 && strings.HasPrefix(lines[j], "    "); j-- {
+		if m := osOnlyPattern.FindStringSubmatch(lines[j]); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
 func verify(plan string, rows []result) error {
+	_, err := verifyNotes(plan, rows)
+	return err
+}
+
+// verifyNotes is verify plus a note for each test left out of the gate because it needs another operating system.
+func verifyNotes(plan string, rows []result) ([]string, error) {
 	selected, err := parsePlan(plan)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var notes []string
 	var problems []error
 	for _, t := range selected {
 		totals := map[string]result{}
 		complete := true
 		failed := false
+		osNeeds, allSkipped := "", true
 		for _, r := range rows {
 			if r.Package != t.Package || r.Name != t.Name {
 				continue
@@ -231,6 +264,10 @@ func verify(plan string, rows []result) error {
 			total.Pass += r.Pass
 			totals[r.Backend] = total
 			failed = failed || r.Fail > 0
+			if r.Skip != r.Rounds || r.OSOnly == "" || osNeeds != "" && osNeeds != r.OSOnly {
+				allSkipped = false
+			}
+			osNeeds = r.OSOnly
 		}
 		passed := false
 		for _, backend := range []string{"sqlite", "postgres"} {
@@ -240,6 +277,9 @@ func verify(plan string, rows []result) error {
 		}
 		reason := ""
 		switch {
+		case complete && !failed && !passed && allSkipped && osNeeds != "":
+			// Every round skipped on every backend for a declared OS reason: nothing to stress here (internal/testos).
+			notes = append(notes, fmt.Sprintf("stress: not stressed: needs %s: %s %s", osNeeds, t.Package, t.Name))
 		case !complete:
 			reason = "missing or incomplete backend results"
 		case failed:
@@ -251,7 +291,7 @@ func verify(plan string, rows []result) error {
 			problems = append(problems, fmt.Errorf("%s %s: %s", t.Package, t.Name, reason))
 		}
 	}
-	return errors.Join(problems...)
+	return notes, errors.Join(problems...)
 }
 func readResults(directory string) ([]result, error) {
 	data, err := os.ReadFile(filepath.Join(directory, "attempt"))
@@ -401,7 +441,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := verify(string(data), rows); err != nil {
+		notes, err := verifyNotes(string(data), rows)
+		for _, note := range notes {
+			fmt.Println(note)
+		}
+		if err != nil {
 			return err
 		}
 		fmt.Println("stress: all selected tests passed on at least one backend, with no failures")

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 var placeholderCredentials = []byte("[default]\naws_access_key_id = PLACEHOLDER\n")
@@ -17,9 +17,7 @@ var placeholderCredentials = []byte("[default]\naws_access_key_id = PLACEHOLDER\
 // macMachine is newMachine with the rules of the machine the test runs on, which must be macOS.
 func macMachine(t *testing.T) machine {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS only")
-	}
+	testos.Only(t, "darwin")
 	m := newMachine(t)
 	m.rules.GOOS = "darwin"
 	return m

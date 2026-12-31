@@ -4,20 +4,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 // macHome is a home with ~/.ssh on macOS, its links resolved, and the spelling of ~/.ssh through the Data volume's
 // firmlink (/System/Volumes/Data/<path> is /<path>), which EvalSymlinks leaves alone.
 func macHome(t *testing.T) (home, dataSSH string) {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS only")
-	}
+	testos.Only(t, "darwin")
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -411,3 +411,49 @@ func TestManyPackagesFitByGroupingRunsWherePackagesAreBuilt(t *testing.T) {
 		t.Fatalf("chunks = %d", len(chunks))
 	}
 }
+
+const osOnlyLog = "=== RUN   TestMac\n    mac_test.go:9: os-only: needs darwin\n--- SKIP: TestMac (0.00s)\n"
+
+func TestRecordMarksASkipForADeclaredOS(t *testing.T) {
+	plan := "./alpha\t-\t^(TestMac|TestOther)$"
+	rows, err := record(osOnlyLog+"    other_test.go:3: no tmux\n--- SKIP: TestOther (0.00s)\n", plan, "sqlite", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].OSOnly != "darwin" || rows[1].OSOnly != "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	// One unmarked skip spoils the mark.
+	rows, err = record(osOnlyLog+"    other_test.go:3: no tmux\n--- SKIP: TestMac (0.00s)\n", plan, "sqlite", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Skip != 2 || rows[0].OSOnly != "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestAnOSOnlyTestIsNotStressedButAnyOtherSkipStillFails(t *testing.T) {
+	plan := "./alpha\t-\t^(TestMac)$"
+	skipped := func(backend, needs string) result {
+		return result{Package: "./alpha", Name: "TestMac", Backend: backend, Rounds: 20, Skip: 20, OSOnly: needs}
+	}
+	notes, err := verifyNotes(plan, []result{skipped("sqlite", "darwin"), skipped("postgres", "darwin")})
+	if err != nil || len(notes) != 1 || notes[0] != "stress: not stressed: needs darwin: ./alpha TestMac" {
+		t.Fatalf("notes = %q, err = %v", notes, err)
+	}
+	for name, rows := range map[string][]result{
+		"unmarked":  {skipped("sqlite", ""), skipped("postgres", "")},
+		"one side":  {skipped("sqlite", "darwin"), skipped("postgres", "")},
+		"different": {skipped("sqlite", "darwin"), skipped("postgres", "windows")},
+		"missing":   {skipped("sqlite", "darwin")},
+		"failed":    {skipped("sqlite", "darwin"), {Package: "./alpha", Name: "TestMac", Backend: "postgres", Rounds: 20, Fail: 1, Skip: 19, OSOnly: "darwin"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			notes, err := verifyNotes(plan, rows)
+			if err == nil || len(notes) != 0 {
+				t.Fatalf("notes = %q, err = %v", notes, err)
+			}
+		})
+	}
+}

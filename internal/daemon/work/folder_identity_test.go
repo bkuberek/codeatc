@@ -3,17 +3,16 @@ package work
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
+
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 // folders.md, "Paths": a folder that is ~/.ssh under another name, through the Data volume's firmlink on macOS
 // (which EvalSymlinks leaves alone) or spelled with "ß" on a case-insensitive APFS volume, is refused, and its Git
 // is never read.
 func TestCheckFolderRefusesAnotherNameOfARefusedDirectory(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS only")
-	}
+	testos.Only(t, "darwin")
 	home := resolvedPath(t, t.TempDir())
 	ssh := filepath.Join(home, ".ssh")
 	write(t, filepath.Join(ssh, "inner", ".git", "HEAD"), "ref: refs/heads/main\n")

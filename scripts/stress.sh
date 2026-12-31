@@ -180,7 +180,11 @@ while IFS=$'\t' read -r dir pkgtags pattern assigned_runs; do
 			# Go prints a test's skip reason before its --- SKIP line.
 			grep -E -B 1 -m 1 -- '^--- SKIP' "$log" | head -n 1 || true
 		fi
-		if [ "$passed" -eq 0 ] && [ -z "${STRESS_RESULTS:-}" ]; then
+		# Every run skipped for a declared OS reason (internal/testos): nothing to stress on this machine.
+		osonly=$(grep -c -- '^ *[^ ]*: os-only: needs ' "$log" || true)
+		if [ "$passed" -eq 0 ] && [ "$skipped" -gt 0 ] && [ "$osonly" -eq "$skipped" ]; then
+			echo "stress: not stressed: $(grep -o -m 1 -- 'os-only: needs [a-z0-9,]*' "$log" | sed 's/^os-only: //') for $pattern"
+		elif [ "$passed" -eq 0 ] && [ -z "${STRESS_RESULTS:-}" ]; then
 			# A gate that ran nothing proves nothing: a pattern that matches no test, or tests that all skip.
 			failed=1
 			keep=1

@@ -3,10 +3,10 @@ package attachpath_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 // placeHome is a home with ~/.ssh and ~/development, its links resolved.
@@ -56,9 +56,7 @@ func TestPlaceRefusalComparesDirectoriesByIdentity(t *testing.T) {
 
 // On macOS /System/Volumes/Data/<path> is /<path>, a firmlink EvalSymlinks leaves alone.
 func TestPlaceRefusalRefusesTheDataVolumeSpelling(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS only")
-	}
+	testos.Only(t, "darwin")
 	home := placeHome(t)
 	given := filepath.Join("/System/Volumes/Data", home, ".ssh")
 	if resolved, err := filepath.EvalSymlinks(given); err != nil || resolved != given {

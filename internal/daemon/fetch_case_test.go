@@ -8,12 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testos"
 )
 
 type mapFetcher map[string][]byte
@@ -42,9 +42,7 @@ func TestLocalNamesNumberANameThatDiffersOnlyByCase(t *testing.T) {
 
 // On macOS the two files of the message are two files, each holding its own bytes.
 func TestTwoNamesThatDifferByCaseAreTwoFiles(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("case-insensitive file system only")
-	}
+	testos.Only(t, "darwin")
 	root := t.TempDir()
 	dir := filepath.Join(root, protocol.NewULID())
 	first, second := []byte("the first file\n"), []byte("the second file, another one\n")
