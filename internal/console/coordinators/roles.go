@@ -579,7 +579,18 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		Role: r.Slug, Name: in.Name, CoordinatorLaneID: in.coordinatorLane, TierReason: in.TierReason,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
 	}
-	req.Tier, req.Model, req.Effort, req.TierOverride = resolveRoleTier(p, r, machine, provider, in.Tier, in.Model, in.Effort)
+	tier := in.Tier
+	if sized, ok := reviewSizedTier(p, r, served, tier); ok {
+		if r.CoordinatorChooses {
+			tier = sized
+		} else {
+			r.Tier = sized // a role bound to a tier runs at the work's in place of its own
+		}
+		if req.TierReason == "" {
+			req.TierReason = "review sizing: the tier of " + served.Handle
+		}
+	}
+	req.Tier, req.Model, req.Effort, req.TierOverride = resolveRoleTier(p, r, machine, provider, tier, in.Model, in.Effort)
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
 		return req, machine, err
@@ -1096,6 +1107,19 @@ func resolveRoleTier(p store.Project, r store.Role, machine store.Machine, provi
 		model, effort, override = terminal.ResolveTier(entry, model, effort, true)
 	}
 	return cmpOr(tier, r.Tier), cmpOr(model, bound.Model), cmpOr(effort, bound.Effort), override
+}
+
+// reviewSizedTier is the tier a launch of the reviewer role takes from the work it reviews, with review_sizing on
+// (coordinators.md, "Review sizing"): the for_lane session's tier, when the launch names none and the role runs at a
+// tier at all. A role bound to its own model and effort keeps them, so it takes none.
+func reviewSizedTier(p store.Project, r store.Role, served *store.Session, named string) (string, bool) {
+	if named != "" || served == nil || !r.Reviews || !p.EconomySettings().ReviewSizing {
+		return "", false
+	}
+	if !slices.Contains(protocol.LaunchTiers, served.Tier) || (!r.CoordinatorChooses && r.Tier == "") {
+		return "", false
+	}
+	return served.Tier, true
 }
 
 func orCLIDefault(s string) string { return cmpOr(s, "(the CLI's default)") }

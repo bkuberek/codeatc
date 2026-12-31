@@ -424,3 +424,68 @@ func TestBriefExplainsRoleMachineChoice(t *testing.T) {
 		}
 	}
 }
+
+// With review_sizing on, step 6 ends with the review sizing rules: CI first, the reviewer's tier by how the reviewer
+// is chosen and bound, and a fix round's range; the reviewer's brief gains the range rule. With it off, every brief is
+// the golden of the release before (the review policy goldens above), byte for byte (coordinators.md, "Review
+// sizing").
+func TestBriefReviewSizingGoldens(t *testing.T) {
+	for _, tc := range []struct {
+		name, policy, tier string
+		roles              func(d *briefData)
+	}{
+		{"review_sizing_reviewer_chooses", store.ReviewReviewerRole, "It runs at the tier of the work it reviews", func(*briefData) {}},
+		{"review_sizing_reviewer_bound", store.ReviewReviewerRole, "binds its own model and effort", func(d *briefData) {
+			d.Roles[2].CoordinatorChooses, d.Roles[2].boundToModel = false, true
+		}},
+		{"review_sizing_worker", store.ReviewOtherProvider, "Launch the reviewing worker at the tier of the work it reviews", func(d *briefData) {
+			d.Roles, d.Reviewer = nil, ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := rolesData()
+			d.ReviewPolicy, d.MergePolicy, d.ReviewSizing = tc.policy, store.MergeCoordinatorAfterReview, true
+			tc.roles(&d)
+			setReviewPolicy(&d)
+			for _, want := range []string{"only once CI is green", tc.tier, "old_head..new_head"} {
+				if !strings.Contains(d.CycleReview, want) {
+					t.Errorf("step 6 lacks %q: %s", want, d.CycleReview)
+				}
+			}
+			got, err := executeBrief("", d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			golden(t, tc.name, got)
+
+			d.ReviewSizing = false
+			setReviewPolicy(&d)
+			if strings.Contains(d.CycleReview, "old_head") {
+				t.Errorf("off, step 6 has the sizing rules: %s", d.CycleReview)
+			}
+		})
+	}
+
+	reviewer := rolesData()
+	reviewer.Memory, reviewer.DirectTools, reviewer.ReviewSizing = briefTool{Kind: "none"}, "bd", true
+	reviewer.Role = briefRole{Slug: "reviewer", Name: "Reviewer", Description: "Reviews pull requests.", Address: "reviewer:example",
+		Lifecycle: "on_demand", HomeKind: "repository", Home: "repo", Mode: "worktree", AnswersTo: "coordinator:example", Reviews: true}
+	got, err := executeBrief(roleCoreTemplate, reviewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "Review the range you are given") {
+		t.Errorf("the reviewer's brief lacks the range rule:\n%s", got)
+	}
+	golden(t, "role_reviewer_sizing", got)
+
+	// The range rule is the reviewer's: another role's brief is unchanged.
+	planner := rolesData()
+	planner.ReviewSizing = true
+	planner.Role = briefRole{Slug: "planner", Name: "Planner", Description: "Plans tasks larger than one worker's.", Address: "planner:example",
+		Instructions: "Write each plan to plans/<task>.md, then answer with it.", Lifecycle: "standing", HomeKind: "repository",
+		Home: "repo", Mode: "checkout", Path: "/repo", AnswersTo: "coordinator:example"}
+	if got, err = executeBrief(roleCoreTemplate, planner); err != nil || strings.Contains(got, "Review the range") {
+		t.Errorf("the planner's brief has the range rule: %v", err)
+	}
+}

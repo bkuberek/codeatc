@@ -82,3 +82,25 @@ func TestEconomyPatchMergesChecksAndRemoves(t *testing.T) {
 		t.Fatalf("created with an unknown setting = %v, want invalid", err)
 	}
 }
+
+func TestReviewSizingIsOffUntilTheOwnerTurnsItOn(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	if p.EconomySettings().ReviewSizing || store.ParseEconomy(nil).ReviewSizing {
+		t.Fatal("review_sizing is on by default")
+	}
+	patch := func(doc string) (store.Project, error) {
+		raw := json.RawMessage(doc)
+		return f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{Economy: &raw}, owner)
+	}
+	got, err := patch(`{"review_sizing": true}`)
+	if err != nil || !got.EconomySettings().ReviewSizing {
+		t.Fatalf("turned on: %v, %s", err, got.Economy)
+	}
+	if _, err := patch(`{"review_sizing": "yes"}`); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("a review_sizing that is not a boolean: %v", err)
+	}
+	if got, err = patch(`{"review_sizing": null}`); err != nil || got.EconomySettings().ReviewSizing {
+		t.Fatalf("back to its default: %v, %s", err, got.Economy)
+	}
+}

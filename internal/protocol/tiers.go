@@ -55,4 +55,6 @@ type ProjectTiers struct {
 	RiskLabels map[string]string `json:"risk_labels"`
 	BugsFirst  bool              `json:"bugs_first"`
 	BugLabels  []string          `json:"bug_labels"`
+	// ReviewSizing sizes reviews to the work they review (coordinators.md, "Review sizing").
+	ReviewSizing bool `json:"review_sizing"`
 }

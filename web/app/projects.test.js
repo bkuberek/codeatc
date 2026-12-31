@@ -91,6 +91,13 @@ test('the Tiers group patches only the tier settings that changed, the tiers who
   assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { bug_labels: P.labelList(' defect, bug, defect ,') })), { bug_labels: ['defect', 'bug'] });
 });
 
+test('the Reviews group patches review_sizing only when it changed', () => {
+  assert.equal(P.reviewsPatch({ review_sizing: false }, { review_sizing: false }), null);
+  assert.equal(P.reviewsPatch({}, { review_sizing: false }), null);
+  assert.deepEqual(P.reviewsPatch({ review_sizing: false }, { review_sizing: true }), { review_sizing: true });
+  assert.deepEqual(P.reviewsPatch({ review_sizing: true }, { review_sizing: false }), { review_sizing: false });
+});
+
 test('a label in both risk lists is deep', () => {
   assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
   assert.deepEqual(P.labelList(''), []);

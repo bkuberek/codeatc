@@ -121,13 +121,19 @@
     return any ? patch : null;
   }
 
+  // reviewsPatch is the merge patch of the Reviews group (coordinators.md, "Review sizing"): review_sizing when it
+  // differs from the setting in effect, or null.
+  function reviewsPatch(current, values) {
+    return !!values.review_sizing === !!current.review_sizing ? null : { review_sizing: !!values.review_sizing };
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
       : 'the other provider';
   }
 
-  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, reviewsPatch: reviewsPatch, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -963,6 +969,26 @@
     };
   }
 
+  // reviewsField is the Reviews group of the Economy section (coordinators.md, "Review sizing"): review_sizing with its
+  // default, off.
+  function reviewsField(p) {
+    var e = p.economy || {};
+    var box = h('input', { type: 'checkbox', id: 'economy-review-sizing', checked: !!e.review_sizing });
+    var current = { review_sizing: !!e.review_sizing };
+    function values() { return { review_sizing: box.checked }; }
+    return {
+      name: 'economy_reviews', label: '', type: 'custom',
+      node: h('div', { class: 'economy-field', 'data-economy-reviews': '' },
+        h('h4', { text: 'Reviews' }),
+        h('div', { class: 'field' }, h('div', { class: 'field check' }, box, h('label', { for: 'economy-review-sizing', text: 'Size reviews to the task' })),
+          h('span', { class: 'economy-default', text: 'Default: off' }),
+          h('span', { class: 'help', text: 'The reviewer runs at the tier of the work it reviews (a role that binds its own model keeps it), the coordinator asks for a review only once CI is green, and a fix round reviews only the fix’s range. Off: every review runs at the reviewer’s own model and effort, on the whole branch.' }))),
+      get: values,
+      // After the Tiers group: its key joins the same economy patch.
+      update: function (patch) { var r = reviewsPatch(current, values()); if (r) patch.economy = Object.assign(patch.economy || {}, r); },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -1029,6 +1055,7 @@
       restartResumeField(p),
       economyField(p),
       tiersField(p),
+      reviewsField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -1066,7 +1093,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers']],
+      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers', 'economy_reviews']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
