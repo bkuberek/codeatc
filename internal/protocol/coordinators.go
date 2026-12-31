@@ -650,6 +650,10 @@ type HostWindow struct {
 	Freshness   string   `json:"freshness"`
 	ResetsAt    int64    `json:"resets_at,omitempty"`
 	ObservedAt  int64    `json:"observed_at"`
+	// EvenPct is the window's pace: where use would be now on an even pace through the window, 1 − (resets_at −
+	// now) / window, as a percentage (coordinators.md, "Budget guard"). Null when the reading has no reset time or
+	// length, or is past its reset.
+	EvenPct *float64 `json:"even_pct"`
 }
 
 // ProjectSettings is the answer of PatternLabProject: a project's settings and limits as `atc_project` shows them,

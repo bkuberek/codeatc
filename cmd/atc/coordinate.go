@@ -161,6 +161,10 @@ func hostsText(h protocol.Hosts) string {
 			for _, w := range p.Windows {
 				if w.UsedPct != nil {
 					text += fmt.Sprintf(" %s %.0f%%", w.Window, *w.UsedPct)
+					if w.EvenPct != nil {
+						// The pace: where use would be now on an even pace through the window.
+						text += fmt.Sprintf(" (pace %.0f%%)", *w.EvenPct)
+					}
 				}
 			}
 			providers = append(providers, text)

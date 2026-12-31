@@ -43,6 +43,8 @@ type Economy struct {
 	DigestClasses []string `json:"digest_classes"`
 	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
 	Tiering
+	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
+	BudgetGuard
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -89,7 +91,7 @@ func (p Project) EconomySettings() Economy { return ParseEconomy(p.Economy) }
 func ParseEconomy(raw json.RawMessage) Economy {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
-	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
+	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses), BudgetGuard: parseBudgetGuard(doc)}
 	e.Tiering = parseTiering(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
@@ -148,7 +150,7 @@ func ValidateEconomy(doc map[string]json.RawMessage) error {
 			return err
 		}
 	}
-	return nil
+	return validateBudgetGuard(doc)
 }
 
 // ClassWake marks a message that always wakes its coordinator: NewMessage.Class for the console's own notices that

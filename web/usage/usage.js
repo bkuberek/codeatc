@@ -161,7 +161,9 @@
       parent.appendChild(s);
     }
 
-    function windowCard(parent, w) {
+    // windowCard draws a window's card; with paceGuard (a project's budget guard is on) its bar gains the pace mark,
+    // where use would be now on an even pace through the window (coordinators.md, "Budget guard").
+    function windowCard(parent, w, paceGuard) {
       var card = el('div', 'limit ' + w.freshness);
       var name = el('div', 'limit-name');
       name.appendChild(providerLabel(w.provider, w.provider === 'claude' ? 'Claude' : 'Codex'));
@@ -177,10 +179,19 @@
       var fill = el('div', 'limit-fill');
       fill.style.width = (w.used_pct === null ? 0 : Math.min(w.used_pct, 100)) + '%';
       bar.appendChild(fill);
+      var pace = paceGuard && w.freshness !== 'expired' ? D.paceLine(w.used_pct, w.even_pct) : '';
+      if (pace) {
+        var mark = el('div', 'limit-pace');
+        mark.style.left = Math.min(Math.max(w.even_pct, 0), 100) + '%';
+        mark.title = pace;
+        bar.appendChild(mark);
+      }
       card.appendChild(bar);
       var lines = [];
       if (w.freshness === 'expired') lines.push('Reset at ' + new Date(w.resets_at).toLocaleString() + ', no reading since');
       else if (w.resets_in_ms !== null) lines.push('Resets in ' + D.formatAge(w.resets_in_ms));
+      if (pace) lines.push(pace);
+      else if (paceGuard && w.freshness === 'expired') lines.push('No reading: pacing cannot apply');
       lines.push('Read ' + D.formatAge(w.age_ms) + ' ago on ' + w.machine + (w.plan_type ? ' · plan ' + w.plan_type : ''));
       lines.forEach(function (l) { card.appendChild(el('div', 'limit-sub', l)); });
       card.title = 'A reading is a lower bound: other machines, claude.ai and ChatGPT spend from the same window.';
@@ -323,7 +334,7 @@
         var row = el('div', 'limits');
         limits.appendChild(row);
         if (!o.windows.length) note(limits, 'No subscription reading yet.');
-        o.windows.forEach(function (w) { windowCard(row, w); });
+        o.windows.forEach(function (w) { windowCard(row, w, o.pace_guard); });
 
         var by = section('Today');
         [['By provider', o.today.by_provider], ['By machine', o.today.by_machine], ['By project (top 10)', o.today.by_project]].forEach(function (g) {
@@ -427,7 +438,7 @@
         s.appendChild(row);
         if (!r.windows.length) note(s, 'No subscription reading yet.');
         r.windows.forEach(function (w) {
-          windowCard(row, w);
+          windowCard(row, w, r.pace_guard);
           var box = section((w.subscription_name || 'Unattributed') + ' · ' + w.window_name.replace('_', ' '));
           get('/v1/usage/windows/history', { provider: w.provider, subscription: w.subscription_id || 'unattributed', window: w.window_name, range: state.range === '90d' ? '30d' : state.range }).then(function (h) {
             var xs = h.readings.map(function (p) { return p.t; });

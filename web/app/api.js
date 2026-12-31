@@ -303,6 +303,7 @@
     projectBrief: function (id, lane) { return get('/v1/projects/' + enc(id) + '/brief', lane ? { lane: lane } : {}); },                  // {"project_id", "brief"}
     releaseCoordinator: function (id) { return request('DELETE', '/v1/projects/' + enc(id) + '/coordinator'); },  // {"project"}
     approvals: function (state) { return get('/v1/approvals', { state: state }); },        // {"approvals": [...]}
+    budgetGuard: function () { return get('/v1/budget-guard'); },             // {"alerts": [...]}: the windows the budget guard flags
     decideApproval: function (id, approve, note) {
       return post('/v1/approvals/' + enc(id) + (approve ? '/approve' : '/deny'), { note: note || '' });
     },

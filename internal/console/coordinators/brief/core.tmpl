@@ -34,7 +34,7 @@ The console checks every atc_launch against these limits and refuses with the re
 
 - At most {{.MaxWorkers}} workers of this project at a time, and {{if .LaunchesPerHour}}{{.LaunchesPerHour}} launches per hour{{else}}no limit on launches per hour{{end}}.
 - Machines: {{.Machines}}. A machine takes workers only while the owner marks it available.
-- No new launch on a machine where the provider's five-hour or weekly subscription window is above {{.Ceiling}}%.
+{{if .BudgetGuard}}- The budget guard paces launches against the provider's subscription windows on the machine: past {{.HardPct}}% (with the launch's expected share) it holds every launch, and past {{.SoftPct}}% or ahead of an even pace it holds work of priority 2 to 4; the owner may also cap the day's spend. A held atc_launch is queued until the hold ends, whether or not it asked to, and refused when that is more than 24 hours away: then tell the owner. A held atc_relaunch is refused, not queued.{{else}}- No new launch on a machine where the provider's five-hour or weekly subscription window is above {{.Ceiling}}%.{{end}}
 - No new launch on a machine under memory pressure or with less than {{.MemoryFloor}} of memory free.
 - Workers per machine, across every project: {{.MachineCaps}}.
 

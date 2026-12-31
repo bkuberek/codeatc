@@ -107,3 +107,20 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 
 // SuperviseRecovered runs f as superviseAll runs one project's step: a panic becomes an error.
 func SuperviseRecovered(m *Module, f func() error) error { return m.recovered(f) }
+
+// NoticeGuardWindows runs the budget guard's notification pass once.
+func NoticeGuardWindows(ctx context.Context, m *Module, projects []store.Project) error {
+	return m.noticeGuardWindows(ctx, projects)
+}
+
+// ForgetGuardNotices forgets the budget guard's notifications the module remembers, as a restart does.
+func ForgetGuardNotices(m *Module) {
+	m.estimates.mu.Lock()
+	defer m.estimates.mu.Unlock()
+	m.estimates.notified, m.estimates.noticedAt = nil, 0
+}
+
+// ExpectedPoints is the budget guard's expected cost of a launch of the project on the window.
+func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.ProviderWindow) (float64, error) {
+	return m.expectedPoints(ctx, m.st.Queries, p, w, m.nowMs())
+}

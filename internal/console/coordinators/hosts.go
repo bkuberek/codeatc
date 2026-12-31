@@ -145,6 +145,7 @@ func hostWindows(windows []store.ProviderWindow, machineID, provider string, now
 		if hw.Freshness != store.WindowExpired {
 			used, headroom := w.UsedPct, 100-w.UsedPct
 			hw.UsedPct, hw.HeadroomPct = &used, &headroom
+			hw.EvenPct = w.EvenPctOf(now)
 		}
 		out = append(out, hw)
 	}

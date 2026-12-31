@@ -349,6 +349,9 @@ input.narrow { width: 5.5rem; }
 .economy-field h4 { margin: 0; font-size: 14px; }
 .economy-field input[type="number"] { max-width: 10rem; }
 .economy-default { font-size: 12px; color: var(--muted); }
+/* The Budget guard group: its settings show only while its switch is on. */
+.economy-guard-settings { display: flex; flex-direction: column; gap: 14px; padding-left: 12px; border-left: 2px solid var(--line); }
+.economy-guard-settings[hidden] { display: none; }
 .economy-classes { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .economy-classes legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
 /* The Tiers group: a table of each tier's model and effort per provider, scrolling sideways on a phone. */
@@ -1022,7 +1025,9 @@ dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 a
 .account-windows li { display: grid; gap: 4px; }
 .account-sessions li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .account-card .btn-row { margin-top: auto; }
-.meter { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.meter { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; position: relative; }
+/* The pace mark of a window while a budget guard is on: where use would be on an even pace through it. */
+.meter > i.meter-pace { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
 .meter > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
 .meter-warn > span { background: var(--warn); }
 .meter-bad > span { background: var(--bad); }
