@@ -104,7 +104,7 @@ func (m *Module) expireCommands(ctx context.Context) {
 		return
 	}
 	m.commandReads.Add(1)
-	expired, err := m.st.ExpirePendingCommands(ctx)
+	expired, asOf, err := m.st.ExpirePendingCommands(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.log.Warn("pending commands could not be expired", "error", err)
@@ -118,16 +118,16 @@ func (m *Module) expireCommands(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	now := m.nowMs()
 	m.mu.Lock()
 	for _, pc := range expired {
 		if cur, ok := m.commandDue[pc.LaneID]; ok && cur.id == pc.ID {
 			delete(m.commandDue, pc.LaneID)
 		}
 	}
-	// One the read did not find, though its time is up, left the table already.
+	// One due by the read's time that the read did not expire left the table already (typed or replaced meanwhile).
+	// One due after it, even if due by now, the read did not look at: it stays, and the timer fires for it at once.
 	for lane, d := range m.commandDue {
-		if d.at <= now {
+		if d.at <= asOf {
 			delete(m.commandDue, lane)
 		}
 	}
