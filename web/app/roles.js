@@ -56,6 +56,9 @@
     return (project.folders || []).some(function (f) { return f.slug === slug; }) ? 'folder' : 'repository';
   }
 
+  // CONTROL is any Unicode control character (category Cc), which the store refuses in a name and a description.
+  var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
   // roleBody turns the dialog's values into a request: every field when adding (r null), and only the changed ones when
   // editing. It throws an Error that names what is wrong, before anything is sent.
   function roleBody(v, r, project) {
@@ -63,8 +66,8 @@
     var description = String(v.description || '').trim();
     var instructions = String(v.instructions || '').trim();
     if (!name) throw new Error('A role needs a name.');
-    if (utf8Length(name) > MAX_NAME || /[\n\r]/.test(name)) throw new Error('The name is one line of at most ' + MAX_NAME + ' bytes.');
-    if (utf8Length(description) > MAX_DESCRIPTION || /[\n\r]/.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' bytes.');
+    if (utf8Length(name) > MAX_NAME || CONTROL.test(name)) throw new Error('The name is one line of at most ' + MAX_NAME + ' bytes.');
+    if (utf8Length(description) > MAX_DESCRIPTION || CONTROL.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' bytes.');
     if (utf8Length(instructions) > MAX_INSTRUCTIONS) throw new Error('The instructions are at most 64 KiB.');
     var home = String(v.home || '');
     if (!home) throw new Error('Choose the role’s home: a repository or a folder.');

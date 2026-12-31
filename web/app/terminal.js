@@ -9,7 +9,7 @@
 // screen, so the history is tmux's, and the drag becomes mouse-wheel input for it.
 (function (root) {
   'use strict';
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles, COMPOSE = root.LabTermCompose;
   var h = U.h;
 
   var CLOSE_DETACHED = 1000, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
@@ -177,8 +177,11 @@
     var composeQueue = Promise.resolve(), enterDueAt = 0;
     function attached() { return !!socket && socket.readyState === 1 && !readOnly; }
     var NOT_SENT = 'Not connected: the line was not sent. Send it again once the terminal is attached.';
+    var keptText = '';
     function keepLine(text) {
-      composeInput.value = composeInput.value ? text + '\n' + composeInput.value : text;
+      var r = COMPOSE.restoreLine(composeInput.value, keptText, text);
+      composeInput.value = r.value;
+      keptText = r.kept;
       fitCompose();
       UI.toast(NOT_SENT, 'error');
     }
