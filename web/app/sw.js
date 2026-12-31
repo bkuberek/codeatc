@@ -109,7 +109,7 @@ self.addEventListener('push', function (event) {
   var route = safeNotificationURL(data.url);
   var shown = self.registration.showNotification('CodeATC', {
     body: Array.from(data.body).slice(0, 240).join(''), tag: data.id,
-    icon: '/ui/brand/icon-192.png', data: { url: route, inbox: data.inbox === true, shown: Date.now() },
+    icon: '/ui/brand/icon-192.png', badge: '/ui/brand/badge-96.png', data: { url: route, inbox: data.inbox === true, shown: Date.now() },
   });
   // The payload carries the inbox's unread count while the owner's unread_badge setting is on (notifications.md,
   // "The unread count outside the page"), so the app's icon follows new alerts while the app is closed.

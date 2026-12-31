@@ -22,6 +22,14 @@ test('push displays a self-contained bounded body without API fetches', async ()
   assert.equal(w.displays[0].options.tag, 'alpha');
   assert.equal(w.displays[0].options.actions, undefined);
 });
+test('an alert carries the brand icon and the monochrome badge', async () => {
+  const w = worker(); let promise;
+  w.listeners.push({ data: { json: () => ({ id: 'alpha', body: 'hello' }) }, waitUntil: p => { promise = p; } });
+  await promise;
+  assert.equal(w.displays[0].options.icon, '/ui/brand/icon-192.png');
+  assert.equal(w.displays[0].options.badge, '/ui/brand/badge-96.png');
+  for (const file of ['icon-192.png', 'badge-96.png']) assert.ok(fs.existsSync(__dirname + '/' + file), file);
+});
 test('notification navigation allows only canonical console routes', async () => {
   const w = worker();
   for (const raw of ['https://example.com/', '/v1/session', '/?token=example', '/#/approvals?next=https://example.com', 'javascript:alert(1)']) {
