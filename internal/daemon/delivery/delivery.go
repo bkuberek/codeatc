@@ -114,7 +114,9 @@ type Delivery struct {
 	// typed or let go, so that a snapshot that still lists one does not bring it back.
 	commands        map[string]*waitingCommand
 	settledCommands map[string]time.Time
-	wake            chan struct{}
+	// afterCommand are the lanes whose messages wait for discovery after a command typed into them.
+	afterCommand map[string]afterCommand
+	wake         chan struct{}
 
 	host     daemon.DeliveryHost
 	sessions daemon.SessionSource
@@ -195,7 +197,7 @@ func New(cfg Config) *Delivery {
 	return &Delivery{
 		cfg: cfg, log: cfg.Logger, pending: map[string]*pending{}, watching: map[string]*watch{},
 		finished: map[string]time.Time{}, wake: make(chan struct{}, 1), warned: map[string]bool{},
-		commands: map[string]*waitingCommand{}, settledCommands: map[string]time.Time{},
+		commands: map[string]*waitingCommand{}, settledCommands: map[string]time.Time{}, afterCommand: map[string]afterCommand{},
 	}
 }
 
@@ -292,21 +294,12 @@ func (d *Delivery) watchOf(id string, rec record) *watch {
 
 // step does one pass over what the delivery holds.
 func (d *Delivery) step(ctx context.Context) {
-	rows := map[string]protocol.SessionRow{}
-	complete := false
-	if d.sessions != nil {
-		var list []protocol.SessionRow
-		list, complete = d.sessions.Snapshot()
-		for _, row := range list {
-			if row.LaneID != "" {
-				rows[string(row.LaneID)] = row
-			}
-		}
-	}
-	_ = complete
+	rows := d.snapshot()
 	now := d.cfg.Now()
 	// A coordinator's command goes before any message to its lane: while it waits, the lane's messages wait too.
 	held := d.typeCommands(ctx, rows, now)
+	// After a command, the lane's messages wait for discovery to show the command's effect (after_command.go).
+	d.holdAfterCommands(held, rows, now)
 	d.mu.Lock()
 	var due []*pending
 	for _, p := range d.pending {
@@ -332,6 +325,21 @@ func (d *Delivery) step(ctx context.Context) {
 		d.admit(ctx, w, rows, now)
 	}
 	d.collect(ctx, now)
+}
+
+// snapshot reads discovery's sessions, by lane.
+func (d *Delivery) snapshot() map[string]protocol.SessionRow {
+	rows := map[string]protocol.SessionRow{}
+	if d.sessions == nil {
+		return rows
+	}
+	list, _ := d.sessions.Snapshot()
+	for _, row := range list {
+		if row.LaneID != "" {
+			rows[string(row.LaneID)] = row
+		}
+	}
+	return rows
 }
 
 // collect forgets what finished long ago, in memory and in the journal, once an hour.
@@ -472,6 +480,8 @@ func (d *Delivery) deliver(ctx context.Context, p *pending, rows map[string]prot
 	case err == nil:
 		d.handedOff(ctx, p, via, watchInfo, row)
 	case errors.Is(err, errBusy):
+		// Waiting for the session is not failing: only an unbroken run of failures counts toward giveUp.
+		p.firstFailure = time.Time{}
 		p.nextTry = now.Add(d.cfg.Timing.D(retryEvery))
 		if errors.Is(err, errInputNotEmpty) && !p.waitingReported {
 			p.waitingReported = d.reportWaiting(ctx, item, protocol.WaitingInputNotEmpty, !d.waitsForInput(item.LaneID, p))
