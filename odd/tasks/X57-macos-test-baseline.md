@@ -32,3 +32,7 @@ On a macOS machine (Intel, 8 logical CPUs, macOS 12, Go 1.26.12, tmux 3.7c), eac
 - `TestManagedStopOnlyStopsRecordedPaneScope` (`internal/daemon/terminal`), which the package deadline had hidden, failed 2 of 10 runs on an idle macOS machine. `Scopes.Stop` runs twice for lane A's scope. The test's fake accepts the second call only because its `Pane` marks a unit alive again whenever it names it. Whether the fake or the second stop is wrong needs a decision, so it is left open.
 - Load-only flakes in `internal/daemon`, `internal/console/terminal` and `internal/console/coordinators`: left to CI7.
 - The macOS job itself: waits on proposal 0013.
+
+## Review fix
+
+The review asked for the stress gate on the integration tests that use the changed scene (discovery, lanes, usage and the messaging pane test). The coordinator ran it on Linux: 8 tests, 20 runs each with -race under load, 160 runs passed on SQLite and 160 on Postgres 16. The second review point (a stop racing the start watch in `internal/daemon/terminal`) is real in the product, not only in the fake, and is fixed under X80.
