@@ -27,6 +27,6 @@ func parseLib(expr string) (libSchedule, error) {
 }
 
 // next is the library's first slot strictly after t, in t's location, or the zero time when there is none. In a
-// spring-forward gap it runs the slot at the same wall time one hour later; in a fall-back hour it returns both
+// spring-forward gap it runs the slot at the same wall time moved forward by the gap; after a fall-back it returns both
 // occurrences, which cronTiming narrows.
 func (l libSchedule) next(t time.Time) time.Time { return l.s.Next(t) }
