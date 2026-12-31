@@ -45,18 +45,18 @@ func (r *filesReader) keep(e files.Entry, records []record) {
 }
 
 // read parses every file, from the cache where it can, and answers the records in the tracker's order.
-func (r *filesReader) read() ([]record, error) {
+func (r *filesReader) read() ([]record, []files.Refused, error) {
 	r.files.Reset()
 	if r.config.TableLayout() {
 		entry, data, err := r.files.File(r.ref)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return nil, readErr(protocol.WorkErrNothingMatched, "no file "+r.ref+" in the checkout")
+			return nil, nil, readErr(protocol.WorkErrNothingMatched, "no file "+r.ref+" in the checkout")
 		case err != nil:
-			return nil, readErr(protocol.WorkErrFileRefused, err.Error())
+			return nil, nil, readErr(protocol.WorkErrFileRefused, err.Error())
 		}
 		if records, ok := r.cached(entry); ok {
-			return records, nil
+			return records, nil, nil
 		}
 		var records []record
 		for _, row := range parseTable(data, deref(r.config.Columns), r.states) {
@@ -65,18 +65,18 @@ func (r *filesReader) read() ([]record, error) {
 		}
 		r.cache = nil
 		r.keep(entry, records)
-		return records, nil
+		return records, nil, nil
 	}
 	entries, refused, err := r.files.Glob(r.ref)
 	switch {
 	case errors.Is(err, files.ErrTooManyFiles), errors.Is(err, files.ErrTooManyBytes):
-		return nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
+		return nil, nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
 	case err != nil:
-		return nil, readErr(protocol.WorkErrParseFailed, err.Error())
+		return nil, nil, readErr(protocol.WorkErrParseFailed, err.Error())
 	case len(entries) == 0 && len(refused) > 0:
-		return nil, readErr(protocol.WorkErrFileRefused, shownPath(refused[0].Rel)+" is refused: "+refused[0].Why)
+		return nil, nil, readErr(protocol.WorkErrFileRefused, shownPath(refused[0].Rel)+" is refused: "+refused[0].Why)
 	case len(entries) == 0:
-		return nil, readErr(protocol.WorkErrNothingMatched, "no file matches "+r.ref+" in the checkout")
+		return nil, nil, readErr(protocol.WorkErrNothingMatched, "no file matches "+r.ref+" in the checkout")
 	}
 	seen := map[string]bool{}
 	var out []record
@@ -89,9 +89,9 @@ func (r *filesReader) read() ([]record, error) {
 		data, err := r.files.Read(e)
 		if err != nil {
 			if errors.Is(err, files.ErrTooManyBytes) {
-				return nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
+				return nil, nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
 			}
-			return nil, readErr(protocol.WorkErrParseFailed, e.Rel+": "+err.Error())
+			return nil, nil, readErr(protocol.WorkErrParseFailed, e.Rel+": "+err.Error())
 		}
 		rec := parseRecord(e.Rel, data, r.states)
 		rec.item.UpdatedAt = e.ModTime.UnixMilli()
@@ -103,7 +103,7 @@ func (r *filesReader) read() ([]record, error) {
 			delete(r.cache, rel)
 		}
 	}
-	return out, nil
+	return out, refused, nil
 }
 
 // shownPath is a path as an error message shows it: quoted, with its escapes, when the wire would refuse it as a path.
@@ -116,7 +116,7 @@ func shownPath(rel string) string {
 
 // Snapshot reads every record, without bodies, and computes ready from what each depends on.
 func (r *filesReader) Snapshot(context.Context) (snapshot, error) {
-	records, err := r.read()
+	records, refused, err := r.read()
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -130,12 +130,17 @@ func (r *filesReader) Snapshot(context.Context) (snapshot, error) {
 		snap.addRecord(rec)
 	}
 	snap.blockers(true)
+	// A match the path check refused is an item the board cannot show: count it, and keep the first for the log.
+	snap.dropped += len(refused)
+	if len(refused) > 0 {
+		snap.firstDrop = errors.New(shownPath(refused[0].Rel) + " is refused: " + refused[0].Why)
+	}
 	return snap, nil
 }
 
 // Item reads one record with its body and checklist.
 func (r *filesReader) Item(ctx context.Context, id string) (protocol.WorkItem, error) {
-	records, err := r.read()
+	records, _, err := r.read()
 	if err != nil {
 		return protocol.WorkItem{}, err
 	}

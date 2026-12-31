@@ -174,3 +174,25 @@ func TestTheByteBudgetAdmitsEightMiB(t *testing.T) {
 		}
 	}
 }
+
+// A task file refused by the path check, next to good ones, is counted in dropped and its first name reaches the
+// log (work.md, "The file reader"), so the owner can find out what happened.
+func TestARefusedTaskFileNextToGoodOnesIsCounted(t *testing.T) {
+	reader := writeTasks(t, t.TempDir(), map[string]string{
+		"T1.md":     "# First\n\nStatus: ready\n",
+		"T2\x1b.md": "# Second\n\nStatus: todo\n",
+	})
+	snap, err := reader.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.items) != 1 || snap.dropped != 1 {
+		t.Fatalf("items = %d, dropped = %d, want 1 and 1", len(snap.items), snap.dropped)
+	}
+	if first := snap.dropInvalid(); first == nil || !strings.Contains(first.Error(), "is refused") {
+		t.Fatalf("the first drop = %v, want the refused name", first)
+	}
+	if snap.dropped != 1 {
+		t.Fatalf("dropped = %d after dropInvalid, want 1", snap.dropped)
+	}
+}

@@ -123,11 +123,14 @@ func (r *Reader) rel(p string) string {
 // check decides whether one match may be read, at most limit bytes.
 func (r *Reader) check(p string, limit int64) (Entry, string) {
 	rel := r.rel(p)
-	if protocol.ValidBrowsePath(rel) != nil {
-		return Entry{}, "its name holds a control character or is not UTF-8"
-	}
 	if hasGit(rel) {
 		return Entry{}, "it is under .git"
+	}
+	if len(rel) > protocol.MaxBrowsePath {
+		return Entry{}, fmt.Sprintf("its path is longer than %d bytes", protocol.MaxBrowsePath)
+	}
+	if protocol.ValidBrowsePath(rel) != nil {
+		return Entry{}, "its name holds a control character or is not UTF-8"
 	}
 	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {

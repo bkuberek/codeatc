@@ -543,7 +543,7 @@
       ['files', 'beads'].indexOf(kind) >= 0 ? '2,000' : '';
     return (view.dropped_lower_bound ? 'At least ' : '') + count +
       (count === 1 ? ' item is' : ' items are') + ' not shown or not scanned.' +
-      (cap ? ' Reader limit: ' + cap + ' items.' : '');
+      ' Causes: ' + (cap ? 'the reader limit of ' + cap + ' items, ' : '') + 'a size limit, an item the reader refused, or an item that is not valid.';
   }
 
   var X = { headText: headText, omissionNotice: omissionNotice,

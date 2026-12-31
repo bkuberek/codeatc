@@ -175,3 +175,28 @@ func TestATableFileMayBeLarger(t *testing.T) {
 		t.Errorf("the per-task limit applies to a glob: %v %v", entries, refused)
 	}
 }
+
+// A .git match and a path over the wire's length each get their own reason, not the control-character one.
+func TestRefusalReasonsNameTheirCause(t *testing.T) {
+	home, checkout := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(checkout, ".git", "x.md"), "# in git\n")
+	long := strings.Repeat("d", 200)
+	deep := filepath.Join(checkout, long, long, long, long, long, long)
+	write(t, filepath.Join(deep, "x.md"), "# deep\n")
+	r, err := files.New(checkout, attachpath.Rules{Home: home, StateDir: filepath.Join(home, ".local", "state", "atcd"), GOOS: runtime.GOOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pattern, want := range map[string]string{
+		"*/*.md":           "under .git",
+		"*/*/*/*/*/*/*.md": "longer than",
+	} {
+		_, refused, err := r.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(refused) != 1 || !strings.Contains(refused[0].Why, want) || strings.Contains(refused[0].Why, "control character") {
+			t.Errorf("%s: refused = %+v, want a reason with %q", pattern, refused, want)
+		}
+	}
+}
