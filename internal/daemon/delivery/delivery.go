@@ -292,21 +292,16 @@ func (d *Delivery) watchOf(id string, rec record) *watch {
 
 // step does one pass over what the delivery holds.
 func (d *Delivery) step(ctx context.Context) {
-	rows := map[string]protocol.SessionRow{}
-	complete := false
-	if d.sessions != nil {
-		var list []protocol.SessionRow
-		list, complete = d.sessions.Snapshot()
-		for _, row := range list {
-			if row.LaneID != "" {
-				rows[string(row.LaneID)] = row
-			}
-		}
-	}
-	_ = complete
+	rows := d.snapshot()
 	now := d.cfg.Now()
 	// A coordinator's command goes before any message to its lane: while it waits, the lane's messages wait too.
-	held := d.typeCommands(ctx, rows, now)
+	held, typed := d.typeCommands(ctx, rows, now)
+	if typed {
+		// Typing a command takes seconds (the Enter, then the watch of the screen), and the command may have started
+		// a turn or, as /clear does, the session's next generation. The messages are delivered from discovery's
+		// snapshot after it, not the one read before it.
+		rows, now = d.snapshot(), d.cfg.Now()
+	}
 	d.mu.Lock()
 	var due []*pending
 	for _, p := range d.pending {
@@ -332,6 +327,21 @@ func (d *Delivery) step(ctx context.Context) {
 		d.admit(ctx, w, rows, now)
 	}
 	d.collect(ctx, now)
+}
+
+// snapshot reads discovery's sessions, by lane.
+func (d *Delivery) snapshot() map[string]protocol.SessionRow {
+	rows := map[string]protocol.SessionRow{}
+	if d.sessions == nil {
+		return rows
+	}
+	list, _ := d.sessions.Snapshot()
+	for _, row := range list {
+		if row.LaneID != "" {
+			rows[string(row.LaneID)] = row
+		}
+	}
+	return rows
 }
 
 // collect forgets what finished long ago, in memory and in the journal, once an hour.
@@ -472,6 +482,8 @@ func (d *Delivery) deliver(ctx context.Context, p *pending, rows map[string]prot
 	case err == nil:
 		d.handedOff(ctx, p, via, watchInfo, row)
 	case errors.Is(err, errBusy):
+		// Waiting for the session is not failing: only an unbroken run of failures counts toward giveUp.
+		p.firstFailure = time.Time{}
 		p.nextTry = now.Add(d.cfg.Timing.D(retryEvery))
 		if errors.Is(err, errInputNotEmpty) && !p.waitingReported {
 			p.waitingReported = d.reportWaiting(ctx, item, protocol.WaitingInputNotEmpty, !d.waitsForInput(item.LaneID, p))

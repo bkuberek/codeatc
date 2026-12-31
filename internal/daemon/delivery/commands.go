@@ -62,34 +62,38 @@ func (d *Delivery) applyCommands(items []protocol.CommandItem) {
 }
 
 // typeCommands types each waiting command whose worker is at its prompt, and returns the lanes whose commands still
-// wait: the delivery holds back their messages, so a command goes before any message to its lane.
-func (d *Delivery) typeCommands(ctx context.Context, rows map[string]protocol.SessionRow, now time.Time) map[string]bool {
+// wait: the delivery holds back their messages, so a command goes before any message to its lane. typed says a
+// command went to its pane in this pass, so discovery's snapshot read before it is stale.
+func (d *Delivery) typeCommands(ctx context.Context, rows map[string]protocol.SessionRow, now time.Time) (held map[string]bool, typed bool) {
 	d.mu.Lock()
 	waiting := make([]*waitingCommand, 0, len(d.commands))
 	for _, c := range d.commands {
 		waiting = append(waiting, c)
 	}
 	d.mu.Unlock()
-	held := map[string]bool{}
+	held = map[string]bool{}
 	for _, c := range waiting {
 		if ctx.Err() != nil {
-			return held
+			return held, typed
 		}
-		if d.stepCommand(ctx, c, rows, now) {
+		waits, sent := d.stepCommand(ctx, c, rows, now)
+		if waits {
 			held[c.item.LaneID] = true
 		}
+		typed = typed || sent
 	}
-	return held
+	return held, typed
 }
 
-// stepCommand takes one command one step on. It reports whether the command still waits for its lane.
-func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[string]protocol.SessionRow, now time.Time) bool {
+// stepCommand takes one command one step on. It reports whether the command still waits for its lane, and whether
+// it was typed into the pane in this step.
+func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[string]protocol.SessionRow, now time.Time) (waits, typed bool) {
 	item := c.item
 	if !c.consulted {
 		rec, ok, err := d.loadCommand(ctx, item.ID)
 		if err != nil {
 			d.log.Warn("a command's record cannot be read", "command", item.ID, "error", err)
-			return true
+			return true, false
 		}
 		c.consulted = true
 		if ok && (rec.Typed || rec.Intent) {
@@ -97,32 +101,32 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			c.typed = true
 			if rec.Reported {
 				d.forgetCommand(item.ID)
-				return false
+				return false, false
 			}
 		}
 	}
 	if c.typed {
 		d.reportTyped(ctx, c)
-		return false
+		return false, false
 	}
 	if now.UnixMilli() >= item.ExpiresAt {
 		// The console expires it at the same moment, and says so.
 		d.log.Info("a command expired before its worker reached its prompt", "command", item.ID, "lane", item.LaneID)
 		d.forgetCommand(item.ID)
-		return false
+		return false, false
 	}
 	row, ok := rows[item.LaneID]
 	switch {
 	case !ok || row.Generation < item.Generation:
 		// Not in discovery's snapshot yet, or discovery has not seen the generation the command is for.
-		return true
+		return true, false
 	case row.State == protocol.StateEnded || row.Generation > item.Generation:
 		// The console drops it on its next look; nothing is typed into another generation.
 		d.log.Info("a command's worker ended or moved on before its prompt", "command", item.ID, "lane", item.LaneID)
 		d.forgetCommand(item.ID)
-		return false
+		return false, false
 	case !atPrompt(row) || row.TmuxSocket == "" || row.TmuxTarget == "" || now.Before(c.nextTry):
-		return true
+		return true, false
 	}
 	attempted := false
 	err := d.typeCommand(ctx, row, item.Text, func(ctx context.Context) error {
@@ -150,11 +154,11 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			c.lastFailure = err.Error()
 			d.log.Warn("a command could not be typed yet", "command", item.ID, "lane", item.LaneID, "error", err)
 		}
-		return true
+		return true, false
 	}
 	c.typed, c.failed = true, err != nil
 	d.reportTyped(ctx, c)
-	return false
+	return false, true
 }
 
 // atPrompt says a session waits at its prompt, where typed keys are a new prompt: idle, or waiting for input that
