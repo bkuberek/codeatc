@@ -38,6 +38,9 @@ func TestMigration0042LinksUnrequestedEndNoticesToTheirWorker(t *testing.T) {
 	}
 	// The columns later migrations add, which the project queries read (0049, 0051).
 	addLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions ADD COLUMN subagent_list JSONB NOT NULL DEFAULT '[]'"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -76,6 +79,9 @@ VALUES ($1, 1, 1, 1, 1, 1, $2)`, worker.LaneID, rows[4].id); err != nil {
 		t.Fatal(err)
 	}
 	dropLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions DROP COLUMN subagent_list"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

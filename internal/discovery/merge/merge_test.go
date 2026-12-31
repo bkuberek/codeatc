@@ -211,6 +211,10 @@ func TestSubagentThreadsJoinTheirParent(t *testing.T) {
 	if s.ThreadID != "parent" || s.Subagents != 2 || !reflect.DeepEqual(s.Threads, []string{"parent", "child1", "child2"}) {
 		t.Errorf("session = %+v", s)
 	}
+	// Both children are listed, the one written last first (session-discovery.md, "Subagents").
+	if len(s.SubagentList) != 2 || s.SubagentList[0].ID != "child1" || s.SubagentList[1].ID != "child2" || s.SubagentList[0].Type != "subagent" {
+		t.Errorf("subagent_list = %+v", s.SubagentList)
+	}
 }
 
 func TestDaemonClientBindsToTheOneThreadOfItsDirectory(t *testing.T) {
