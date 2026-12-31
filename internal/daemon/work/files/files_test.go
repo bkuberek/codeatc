@@ -34,6 +34,9 @@ func TestTheReaderReadsOnlyTheCheckoutsTaskFiles(t *testing.T) {
 	write(t, filepath.Join(checkout, "odd", "tasks", ".env.md"), "SECRET=1\n")
 	write(t, filepath.Join(checkout, "odd", "tasks", "big.md"), strings.Repeat("x", files.MaxFileBytes+1))
 	write(t, filepath.Join(checkout, "odd", "tasks", "notes.txt"), "not markdown\n")
+	// A coordinator that moves old task files into a subfolder takes them off the board: * does not cross a / (work.md,
+	// "The Work page", Archived done items).
+	write(t, filepath.Join(checkout, "odd", "tasks", "archive", "T0.md"), "# T0\n")
 	write(t, filepath.Join(checkout, ".git", "tasks", "G.md"), "# in git\n")
 	write(t, filepath.Join(home, "outside.md"), "# outside\n")
 	if err := os.Symlink(filepath.Join(home, "outside.md"), filepath.Join(checkout, "odd", "tasks", "link.md")); err != nil {

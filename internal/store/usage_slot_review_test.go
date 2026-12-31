@@ -62,9 +62,9 @@ func TestUsageSlotBackfillMatchesOriginalDailyRollup(t *testing.T) {
 			start = start.AddDate(0, 0, -1)
 			end := start.AddDate(0, 0, 3)
 			f.clock.Set(end.AddDate(0, 0, 1))
-			if err := f.InTx(f.ctx, func(tx *store.Tx) error {
+			if err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
 				for at := start; at.Before(end); at = at.Add(7 * time.Minute) {
-					if err := tx.RawExec(f.ctx, `INSERT INTO usage_minute(machine_id,provider,model,minute_at,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,cost_usd) VALUES('alpha','claude','example',$1,1,2,3,4,0.25)`, at.UnixMilli()); err != nil {
+					if err := tx.RawExec(ctx, `INSERT INTO usage_minute(machine_id,provider,model,minute_at,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,cost_usd) VALUES('alpha','claude','example',$1,1,2,3,4,0.25)`, at.UnixMilli()); err != nil {
 						return err
 					}
 				}

@@ -418,6 +418,9 @@ type ResourceReport struct {
 	ParseRejects int `json:"parse_rejects_1h,omitempty"`
 	// Checkouts is what is at each repository's path of the registry (feature checkouts), absent from an older atcd.
 	Checkouts []CheckoutStatus `json:"checkouts,omitempty"`
+	// Worktrees is how many worktrees the machine keeps below its worktree root and their size, absent from an older
+	// atcd and before its first count.
+	Worktrees *WorktreeUsage `json:"worktrees,omitempty"`
 }
 
 // Validate checks the report.
@@ -454,7 +457,22 @@ func (r ResourceReport) Validate() error {
 			return fmt.Errorf("report checkouts: %w", err)
 		}
 	}
+	if w := r.Worktrees; w != nil && (w.Count < 0 || w.Bytes < 0 || w.CheckedAgeMs < 0) {
+		return errors.New("worktree counts, sizes and ages are not negative")
+	}
 	return nil
+}
+
+// WorktreeUsage is what the worktree root holds (worker-protocol.md, "Heartbeat", worktrees).
+type WorktreeUsage struct {
+	// Count is how many Git worktrees lie below the root.
+	Count int `json:"count"`
+	// Bytes is the disk space their files take.
+	Bytes int64 `json:"bytes"`
+	// Partial says the count ran out of time, so the count and the size are at least what they say.
+	Partial bool `json:"partial,omitempty"`
+	// CheckedAgeMs is how long before the measurement atcd counted.
+	CheckedAgeMs int64 `json:"checked_age_ms"`
 }
 
 // SessionSnapshot is the state of every live session of a machine. It is state, not history, so it

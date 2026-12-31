@@ -123,7 +123,7 @@ func (q *Queries) SetWorktreeRoot(ctx context.Context, id string, root *string, 
 		return Machine{}, invalid("worktree_root is a clean absolute or home-relative directory")
 	}
 	var out Machine
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.lockLiveMachine(ctx, id)
 		if err != nil {
 			return err
