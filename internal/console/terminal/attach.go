@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -163,6 +164,8 @@ func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *r
 
 	ctx := context.Background()
 	ends := make(chan endOfAttach, 2)
+	// decided is set once the end is decided: the pumps then forward nothing, whatever the sockets still hold.
+	var decided atomic.Bool
 	var pumps sync.WaitGroup
 	pumps.Add(2)
 	go func() {
@@ -172,6 +175,9 @@ func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *r
 			kind, data, err := daemon.Read(ctx)
 			if err != nil {
 				ends <- endOfAttach{daemonGone: true}
+				return
+			}
+			if decided.Load() {
 				return
 			}
 			switch kind {
@@ -209,6 +215,9 @@ func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *r
 				ends <- endOfAttach{browserGone: true}
 				return
 			}
+			if decided.Load() {
+				return
+			}
 			switch kind {
 			case websocket.MessageBinary:
 				if readOnly {
@@ -243,6 +252,7 @@ func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *r
 	case <-session.Done():
 		end = endOfAttach{code: sessionEndCode(session)}
 	}
+	decided.Store(true)
 	stopKeepalive()
 
 	switch {
@@ -263,8 +273,15 @@ func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *r
 		_ = browser.Close(code, closeReason(code))
 		rel.finish(code, closeReason(code))
 	default:
+		// Both sockets close at once: a browser that never answers the close (the library waits up to 5 s for it)
+		// must not keep atcd's socket open, so atcd's closes whether or not the browser answers.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = daemon.Close(websocket.StatusNormalClosure, "")
+		}()
 		_ = browser.Close(end.code, closeReason(end.code))
-		_ = daemon.Close(websocket.StatusNormalClosure, "")
+		<-done
 		rel.finish(end.code, closeReason(end.code))
 	}
 	pumps.Wait()

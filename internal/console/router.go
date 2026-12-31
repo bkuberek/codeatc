@@ -23,6 +23,9 @@ func (c *Console) handleOwner(pattern string, h OwnerHandler, needSession bool, 
 		defer cancel()
 		owner, err := c.authenticateOwner(r, needSession)
 		if err == nil && needSession && cfg.streaming {
+			if c.opts.afterAuth != nil {
+				c.opts.afterAuth()
+			}
 			var release func()
 			r, release = c.holdSession(r, owner)
 			defer release()

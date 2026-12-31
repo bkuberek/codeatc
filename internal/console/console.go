@@ -90,6 +90,10 @@ type options struct {
 	signInFirst time.Duration
 	signInMax   time.Duration
 	signInWait  func(context.Context, time.Duration) error
+	// recheckEvery is how often a hold looks for its session in the store; zero is OwnerCacheFor. afterAuth is a
+	// test hook that runs between a streaming route's authentication and its hold.
+	recheckEvery time.Duration
+	afterAuth    func()
 }
 
 // Option adjusts a Console or the process Serve runs.

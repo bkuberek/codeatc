@@ -29,3 +29,13 @@ The event stream also checks the session before each read, so nothing is written
 ## Not done
 
 Nothing.
+
+## Review fix
+
+A review asked for three changes; each has a test that failed before the fix.
+
+- **A stream that authenticates while its session signs out.** The sign-out found no hold to end, so the stream stayed open until its first recheck (up to about a minute, when the stream's own read had put the session back in the cache). `holdSession` now reads the session from the store, past the cache, right after it registers the hold, and ends the hold at once when the session is gone. Either the sign-out sees the hold, or the hold sees the sign-out. `TestAStreamOpenedWhileItsSessionSignsOutEndsAtOnce` signs out between authentication and the hold with a test hook (`WithAfterAuthenticate`).
+- **atcd's socket and a browser that never answers the close.** The bridge closed the browser's socket first and waited up to 5 s for its close frame before it closed atcd's. It now closes both at once, and sets a flag when the end is decided so neither pump forwards another frame. `TestAnAttachClosesAtcdWhenTheBrowserNeverAnswersTheClose` uses a browser that never reads: atcd's socket closes well inside 5 s and no keystroke reaches it.
+- **The watcher was untested.** `TestAnAttachEndsWhenTheOwnerSessionExpires` moves the store's clock past `expires_at` and pokes the hub (an attach never asks `SessionEnded`, so only the watcher can end it). `TestAStreamEndsWhenItsSessionIsGoneFromTheStore` deletes the row behind the console's back and ends the stream at a recheck whose interval the test injects (`WithRecheckEvery`), with no sleep.
+
+security.md, "Sign-out", says a stream that authenticated during the sign-out ends at once too.

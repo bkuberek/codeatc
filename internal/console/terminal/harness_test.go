@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,11 +101,14 @@ type env struct {
 	mod *terminal.Module
 	srv *httptest.Server
 	log *logBuffer
+	// skew is how far a test moved the store's clock ahead of the real time (advance).
+	skew atomic.Int64
 }
 
 func newEnv(t *testing.T, modOpts ...terminal.Option) *env {
 	t.Helper()
-	st := storetest.New(t)
+	e := &env{t: t}
+	st := storetest.New(t, store.WithClock(func() time.Time { return time.Now().Add(time.Duration(e.skew.Load())) }))
 	cfg, err := console.LoadConfig(func(name string) string {
 		return map[string]string{
 			console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(ownerToken),
@@ -128,8 +132,12 @@ func newEnv(t *testing.T, modOpts ...terminal.Option) *env {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	t.Cleanup(con.Close)
-	return &env{t: t, st: st, con: con, mod: mod, srv: srv, log: logs}
+	e.st, e.con, e.mod, e.srv, e.log = st, con, mod, srv, logs
+	return e
 }
+
+// advance moves the store's clock ahead of the real time.
+func (e *env) advance(d time.Duration) { e.skew.Add(int64(d)) }
 
 func (e *env) ctx() context.Context { return e.t.Context() }
 

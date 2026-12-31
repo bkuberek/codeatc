@@ -70,6 +70,11 @@ func (c *Console) holdSession(r *http.Request, owner Owner) (*http.Request, func
 	ctx, cancel := context.WithCancelCause(r.Context())
 	h := &sessionHold{digest: owner.sessionDigest, expiresAt: owner.sessionExpiresAt, cancel: cancel}
 	c.holds.add(h)
+	// A sign-out that ran between the authentication and the add found no hold to end: look at the store itself,
+	// past the cache, so that such a stream ends at once too.
+	if _, err := c.st.TouchOwnerSession(ctx, h.digest); errors.Is(err, store.ErrNotFound) {
+		cancel(ErrSessionEnded)
+	}
 	go c.watchSession(ctx, h)
 	return r.WithContext(context.WithValue(ctx, sessionHoldKey{}, h)), func() {
 		c.holds.remove(h)
@@ -82,7 +87,7 @@ func (c *Console) holdSession(r *http.Request, owner Owner) (*http.Request, func
 func (c *Console) watchSession(ctx context.Context, h *sessionHold) {
 	expiry := time.NewTimer(c.untilExpiry(h))
 	defer expiry.Stop()
-	recheck := time.NewTicker(OwnerCacheFor)
+	recheck := time.NewTicker(c.recheckEvery())
 	defer recheck.Stop()
 	for {
 		wake := c.hub.Wait()
@@ -105,6 +110,14 @@ func (c *Console) watchSession(ctx context.Context, h *sessionHold) {
 			}
 		}
 	}
+}
+
+// recheckEvery is how often a hold looks for its session in the store.
+func (c *Console) recheckEvery() time.Duration {
+	if c.opts.recheckEvery > 0 {
+		return c.opts.recheckEvery
+	}
+	return OwnerCacheFor
 }
 
 func (c *Console) sessionExpired(h *sessionHold) bool { return h.expiresAt <= c.nowMs() }
