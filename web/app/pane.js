@@ -28,18 +28,35 @@
     var title = h('h1', { text: 'Pane' });
     var scrollback = h('pre', { class: 'screen small hidden' });
 
+    // send types the input into the session and answers whether it went: null when it was refused before it left
+    // (an observed session without the confirmation), else a promise of true when the console took it and false when
+    // it failed, with the failure shown.
     function send(input) {
       var observed = session && session.kind === 'observed';
-      if (observed && !observedBox.checked) { UI.toast('Tick the confirmation first.', 'error'); return Promise.resolve(); }
-      return UI.run(API.paneInput(lane, input, observed));
+      if (observed && !observedBox.checked) { UI.toast('Tick the confirmation first.', 'error'); return null; }
+      return API.paneInput(lane, input, observed).then(function () { return true; }, function (err) { UI.toast(UI.messageOf(err), 'error'); return false; });
     }
 
+    // A text send takes at least 700 ms (the Enter follows the text), so a second Enter or a double tap on Send would
+    // type the text twice: while one is out, Send is off and a submit does nothing. The field is cleared only when the
+    // text went, and only if the owner has not typed more meanwhile. The keys stay repeatable.
+    var sending = false;
+    var sendButton = h('button', { class: 'btn primary', type: 'submit', text: 'Send' });
     var form = h('form', { class: 'pane-input', onsubmit: function (e) {
       e.preventDefault();
+      if (sending) return;
       var text = field.value;
       if (text === '') { send({ key: 'Enter' }); return; }
-      send({ text: text, enter: true }).then(function () { field.value = ''; });
-    } }, field, h('button', { class: 'btn primary', type: 'submit', text: 'Send' }));
+      var out = send({ text: text, enter: true });
+      if (!out) return;
+      sending = true;
+      sendButton.disabled = true;
+      out.then(function (sent) {
+        sending = false;
+        sendButton.disabled = false;
+        if (sent && field.value === text) field.value = '';
+      });
+    } }, field, sendButton);
     var keys = h('div', { class: 'keys' }, KEYS.map(function (k) {
       return h('button', { class: 'btn small', type: 'button', text: k[0], onclick: function () { send({ key: k[1] }); } });
     }));
@@ -91,7 +108,10 @@
       };
     }
 
+    // The view may be left before the session is read: it then opens no stream (console-api.md, "Leaving a page").
+    var gone = false;
     API.sessionDetail(lane).then(function (r) {
+      if (gone) return;
       session = r.session;
       title.textContent = U.sessionName(session) + ' · ' + session.machine_name;
       sessionLink.setAttribute('href', U.sessionHref(session));
@@ -99,9 +119,9 @@
       if (session.kind === 'observed') observedRow.classList.remove('hidden');
       if (session.state === 'ended') status.textContent = 'This session has ended. Its last screen may still show.';
       open();
-    }, function (e) { status.textContent = UI.messageOf(e); });
+    }, function (e) { if (!gone) status.textContent = UI.messageOf(e); });
 
-    return function () { if (source) source.close(); };
+    return function () { gone = true; if (source) { source.close(); source = null; } };
   }
 
   root.LabPane = { paneView: paneView };

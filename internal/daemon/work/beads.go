@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +58,9 @@ type beadsDep struct {
 	Type           string `json:"type"`
 	ID             string `json:"id"`
 	DependencyType string `json:"dependency_type"`
+	// Status and CloseReason are set by bd show, which writes each dependency as the issue it points at.
+	Status      string `json:"status"`
+	CloseReason string `json:"close_reason"`
 }
 
 func (d beadsDep) target() (string, string) {
@@ -182,11 +186,17 @@ func (b *beadsReader) Item(ctx context.Context, id string) (protocol.WorkItem, e
 		}
 		issues = []beadsIssue{one}
 	}
-	item, deps := b.item(issues[0])
-	for _, d := range deps {
-		if len(item.BlockedBy) < protocol.MaxWorkBlockers {
-			item.BlockedBy = append(item.BlockedBy, d.id)
+	item, _ := b.item(issues[0])
+	// blocked_by lists the blockers that are not done or canceled, as in the snapshot: bd show says each one's status.
+	for _, d := range issues[0].Dependencies {
+		target, kind := d.target()
+		if (kind != "blocks" && kind != "waits-for") || target == "" || len(item.BlockedBy) >= protocol.MaxWorkBlockers || slices.Contains(item.BlockedBy, target) {
+			continue
 		}
+		if d.Status != "" && protocol.Closed(b.stateOf(d.Status, d.CloseReason)) {
+			continue
+		}
+		item.BlockedBy = append(item.BlockedBy, target)
 	}
 	var body strings.Builder
 	body.WriteString(issues[0].Description)
@@ -206,10 +216,7 @@ func (b *beadsReader) item(issue beadsIssue) (protocol.WorkItem, []dep) {
 		Type: clip(issue.IssueType, protocol.MaxWorkLabel), Assignee: clip(issue.Assignee, protocol.MaxWorkAssignee),
 		Parent: clip(issue.Parent, 128), CreatedAt: millis(issue.CreatedAt), UpdatedAt: millis(issue.UpdatedAt), ClosedAt: millis(issue.ClosedAt),
 	}
-	item.State = b.states.category(issue.Status)
-	if issue.Status == "closed" && b.states.owner[protocol.NormalizeStateWord(issue.Status)] == "" && canceledReason(issue.CloseReason) {
-		item.State = protocol.WorkCanceled
-	}
+	item.State = b.stateOf(issue.Status, issue.CloseReason)
 	if issue.Priority != nil && *issue.Priority >= 0 && *issue.Priority <= 4 {
 		p := *issue.Priority
 		item.Priority = &p
@@ -234,6 +241,15 @@ func (b *beadsReader) item(issue beadsIssue) (protocol.WorkItem, []dep) {
 		}
 	}
 	return item, deps
+}
+
+// stateOf maps a Beads status and close reason to a work state.
+func (b *beadsReader) stateOf(status, closeReason string) string {
+	state := b.states.category(status)
+	if status == "closed" && b.states.owner[protocol.NormalizeStateWord(status)] == "" && canceledReason(closeReason) {
+		state = protocol.WorkCanceled
+	}
+	return state
 }
 
 // canceledReason says whether a close reason means the issue was not done: won't fix, a duplicate, superseded.

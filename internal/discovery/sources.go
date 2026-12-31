@@ -1,7 +1,9 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/discovery/claude"
 	"github.com/bkuberek/codeatc/internal/discovery/codex"
 	"github.com/bkuberek/codeatc/internal/discovery/merge"
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 func itoa(n int) string     { return strconv.Itoa(n) }
@@ -53,6 +56,18 @@ type subFile struct {
 	size int64
 	mod  time.Time
 	scan *scan
+	// started is the timestamp of the first record, once read; startTried says it was looked for at this size, and
+	// startDone that the first record was whole, so it is never read again.
+	started    time.Time
+	startTried int64
+	startDone  bool
+	// factsSize and factsMod are the transcript's size and time when its facts were last looked at.
+	factsSize int64
+	factsMod  time.Time
+	// meta is what the sidecar agent-<hex>.meta.json says, metaAt the sidecar's size and time when it was read.
+	meta     claude.SubagentMeta
+	metaSize int64
+	metaMod  time.Time
 }
 
 // ensureTranscripts creates the transcript of each Claude session's current provider session ID, and drops
@@ -295,6 +310,7 @@ func (e *Engine) pollSubagents(t *transcript, force bool) {
 			t.grewAt = e.now
 		}
 		sub.size, sub.mod = info.Size(), info.ModTime()
+		e.readSubagentFacts(sub)
 		sub.scan.size = info.Size()
 		if st, err := e.cfg.FS.Stat(path); err == nil && st.Inode != sub.scan.inode {
 			sub.scan.reset(st)
@@ -562,4 +578,81 @@ func (e *Engine) pollIndex() {
 	if err != nil {
 		e.log.Warn("session index not read", "err", err)
 	}
+}
+
+// subagentHeadBytes bounds the read of a subagent transcript's first record, and subagentMetaBytes of its sidecar.
+const (
+	subagentHeadBytes = 64 << 10
+	subagentMetaBytes = 4 << 10
+)
+
+// readSubagentFacts reads what a subagent's entry needs beyond its transcript's size and time: the time of its first
+// record, once, and its sidecar again whenever the sidecar's size or time changes (session-discovery.md, "Subagents").
+// A finished subagent whose transcript has not changed since is left alone: its sidecar is not even looked at.
+func (e *Engine) readSubagentFacts(sub *subFile) {
+	if sub.meta.Finished && sub.size == sub.factsSize && sub.mod.Equal(sub.factsMod) {
+		return
+	}
+	sub.factsSize, sub.factsMod = sub.size, sub.mod
+	if !sub.startDone && sub.size > 0 && sub.startTried != sub.size {
+		sub.startTried = sub.size
+		if head, err := e.readRange(sub.path, 0, subagentHeadBytes); err == nil {
+			// Once the first line is whole (or longer than the read), its timestamp is what it is: it is read once.
+			if nl := bytes.IndexByte(head, '\n'); nl >= 0 {
+				head, sub.startDone = head[:nl], true
+			} else if len(head) == subagentHeadBytes {
+				head, sub.startDone = nil, true
+			}
+			var first struct {
+				Timestamp string `json:"timestamp"`
+			}
+			if len(head) > 0 && json.Unmarshal(head, &first) == nil {
+				if ts, err := time.Parse(time.RFC3339Nano, first.Timestamp); err == nil {
+					sub.started, sub.startDone = ts.UTC(), true
+				}
+			}
+		}
+	}
+	metaPath := strings.TrimSuffix(sub.path, ".jsonl") + ".meta.json"
+	st, err := e.cfg.FS.Stat(metaPath)
+	if err != nil {
+		sub.meta, sub.metaSize, sub.metaMod = claude.SubagentMeta{}, 0, time.Time{}
+		return
+	}
+	if st.Size == sub.metaSize && st.ModTime.Equal(sub.metaMod) {
+		return
+	}
+	sub.metaSize, sub.metaMod = st.Size, st.ModTime
+	data, err := e.readRange(metaPath, 0, subagentMetaBytes)
+	if err != nil {
+		return
+	}
+	if meta, err := claude.ParseSubagentMeta(data); err == nil {
+		sub.meta = meta
+	} else {
+		e.rejects.add("subagent_meta", "unreadable", e.now)
+	}
+}
+
+// claudeSubagents is the subagent_list of a Claude session, from its subagent transcripts and their sidecars.
+func (e *Engine) claudeSubagents(t *transcript) []protocol.Subagent {
+	if len(t.subs) == 0 {
+		return nil
+	}
+	all := make([]protocol.Subagent, 0, len(t.subs))
+	for path, sub := range t.subs {
+		s := protocol.Subagent{
+			ID:   strings.TrimPrefix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), "agent-"),
+			Type: sub.meta.AgentType, Task: sub.meta.Description,
+			Active: !sub.meta.Finished && e.now.Sub(sub.mod) < merge.SubagentQuiet,
+		}
+		if !sub.started.IsZero() {
+			s.StartedAt = sub.started.UnixMilli()
+		}
+		if !sub.mod.IsZero() {
+			s.LastActivityAt = sub.mod.UnixMilli()
+		}
+		all = append(all, s)
+	}
+	return merge.ListSubagents(e.now, all)
 }

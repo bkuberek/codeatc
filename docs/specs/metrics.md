@@ -346,7 +346,7 @@ How `atcd` reads the directory (`internal/daemon/usage`):
 
 - **Which files.** Every 5 seconds it lists the directory. It reads a regular file (never a symbolic link) named `<session_id>.json` whose stem matches the pattern, whose `schema` is 1, whose `session_id` is its own name and whose `written_at` is within 7 days. A name that starts with a dot, a larger file, another schema and a file that is not JSON are ignored and counted. A file whose modification time is older than 7 days is deleted.
 - **Which windows.** `rate_limits.five_hour` is the 300-minute window `five_hour` and `rate_limits.seven_day` the 10,080-minute window `weekly`; a key it does not know is ignored, and a window with no `used_percentage` is absent, never 0%. Each window takes the newest reading over all the files, observed at the file's `written_at`.
-- **What it reports.** A `usage.window` event when a reading differs from the last one reported and at least 60 seconds have passed since that report (the console keeps one reading per minute), and the same reading again every 5 minutes while the status line keeps writing it newer, so that it stays `fresh`. A window whose reset time has passed is not repeated.
+- **What it reports.** A `usage.window` event when a reading differs from the last one reported and at least 60 seconds have passed since that report (the console keeps one reading per minute, and a newer reading within the minute replaces the stored one), and the same reading again every 5 minutes while the status line keeps writing it newer, so that it stays `fresh`. A window whose reset time has passed is not repeated.
 - **Context.** `context_window.context_window_size`, `used_percentage` and the input and cache counts of `current_usage`, dated by `written_at`, are the session's reading for [Context use](#context-use), through the `SessionContext` hook of session discovery.
 - **Silent status line.** A live Claude session that session discovery has followed, with its transcript, for 30 minutes and that has no file in the directory means the status line writes nothing for `atcd`: the step is missing, or it writes to another directory. `atcd` then logs one warning with the directory and the number of such sessions, at most once every 6 hours. The account's windows still reach the console from its other machines ([Subscription detection and assignment](#subscription-detection-and-assignment)).
 - **Cost.** `cost.total_cost_usd` of each file is the status line's cost of that session. It is `cost_usd` of the Claude session's `usage.session` (see [Cost semantics](#cost-semantics)), through the `SessionCost` hook of session discovery.
@@ -404,7 +404,7 @@ The console draws every chart itself from the stored rollups, with no external d
 
 - **Library.** uPlot, vendored into `web/vendor/uplot/dist/` with its MIT license file and embedded in the `atc-tower` binary (`web.UPlot`), as xterm.js is. The UI loads nothing from a CDN. `scripts/vendor-uplot.sh` vendors release 1.6.32 and writes a `SHA256SUMS` file that a test checks. The vendored files are not in the repository yet, because the build that wrote this part had no network access; until they are, `web/usage/charts.js` draws with a small renderer of its own that takes the same aligned data (a `null` is a gap, a touch or a pointer reads the values) and switches to uPlot by itself when `/ui/vendor/uplot/uPlot.iife.min.js` exists.
 - **Component.** `web/usage/` holds the usage views as a component, `LabUsage.mount(element)`, which the console's UI can mount in any page of its own, and `/usage`, a page that does nothing else. The page has no inline script or handler and is served with `script-src 'self'`. Everything the data holds goes into the page as text, never as markup.
-- **Answers.** The views read these routes of the owner ([console-api.md](./console-api.md#usage)): `GET /v1/usage/overview`, `/v1/usage/series`, `/v1/usage/windows`, `/v1/usage/windows/history`, `/v1/usage/sessions`, `/v1/usage/sessions/{lane_id}`, `/v1/usage/history` and `/v1/usage/fleet`.
+- **Answers.** The views read these routes of the owner ([console-api.md](./console-api.md#usage)): `GET /v1/usage/overview`, `/v1/usage/series`, `/v1/usage/windows`, `/v1/usage/windows/history`, `/v1/usage/sessions`, `/v1/usage/sessions/{lane_id}`, `/v1/usage/history`, `/v1/usage/fleet`, and the ledger's `/v1/usage/tasks`, `/v1/usage/wakes` and `/v1/usage/points` ([Spend per task](#spend-per-task)).
 - **Data.** Charts read `usage_minute` for ranges up to 30 days, at 1-minute, 5-minute, or hourly steps that the console aggregates in SQL, and display-day sums of UTC slots beyond that, with separately labeled legacy history. Subscription window charts read `provider_windows`, and state timelines read `session.state_changed` events.
 - **Scope.** Every chart that groups usage also filters by one session, project, machine, or provider. The machine and project pages show their [stats panels](#stats-panels) instead of the Usage overview, and link to the Usage page with their filter set.
 - **Gaps.** A minute with no row is a gap, not zero. A dropped-rollup marker and an unreachable machine draw as a break in the line.
@@ -423,6 +423,7 @@ Panels by page:
 | Codex | Turn token usage by model; average turn duration and time to first token; tool calls by tool and result; API request errors per minute |
 | History | From `usage_daily`: daily tokens and estimate by provider, model, and machine since the earliest backfilled day; the daily gap between rollup rows and ccusage rows |
 | Fleet | Machine reachability over time, from `machine.reachable` and `machine.unreachable` events; CLI versions per machine; parse rejects; sessions with warnings |
+| Per task | The ledger of [Spend per task](#spend-per-task): per project, tasks, delivered, spend per task delivered and the coordinator's share, wakes per task delivered, review rounds and same-tier retries; the items with their attempts, reviews, outcome, estimate and window points; each coordinator's wakes by class and sender; and each subscription window's points per dollar. Ranges of 1 hour to 30 days; the 90-day choice reads 30. The ledger reads every provider and machine, so this tab shows only the Range and Project filters |
 
 The detail columns hold sums and counts, so the Claude Code and Codex pages show averages, not percentiles.
 
@@ -633,6 +634,93 @@ Shares have one decimal, load per core two and the load one, and sizes are GiB w
 - **UI,** with `node --test web/app`: the badge of each state, the tiles' texts and marks from the reasons (a disk tile by its path), "—" for a reading that is absent, which charts draw (no CPU or pressure chart while the ring holds none of them), and that an update reads nothing. The Machines list's meters and statuses are `fleet.js`'s and its tests' ([console-api.md](./console-api.md#web-ui)). A browser test (`TestTheMachineHealthInABrowser`) shows the panel and the list in both themes at a desk's and a phone's size ([console-api.md](./console-api.md#tests-of-the-ui)).
 - **Demo:** the running demo's machines have the states [demo.md](./demo.md#machines) gives them.
 
+## Spend per task
+
+**Slice E0** of [proposal 0011](../proposals/0011-economy.md). Economy mode prices the task, not the launch: what a work item cost in every attempt, review and coordinator turn it took. This section is the measurement that the proposal's later slices compare against. It only reads rows the console already keeps, stores nothing new but `sessions.tier`, and changes no behaviour. The routes are in [console-api.md](./console-api.md#usage) and the queries in `internal/store/ledger.go`; the usage module (`internal/console/metrics/ledger.go`) builds the answers.
+
+### Range
+
+A ledger read takes `range` or `from` and `to` as the other usage routes do, 7 days by default and at most 30: the counters come from `session_usage`, which keeps 30 days ([Retention](#retention)). `project` (a slug) narrows it to one project. A session belongs to the range when it started before its end and did not end before its start, and it counts whole: a work item that began before the range shows all its sessions.
+
+### Items and their sessions
+
+A **work item** is a project's `issue_ref`. Its sessions, from `sessions`:
+
+- **Attempts:** each session of the project with that `issue_ref` that is not a coordinator and is not a review (below). A relaunch is a new generation of the same lane, so an attempt is a lane, and a crash relaunched is not a second attempt. A session that moves to another item with `atc progress --item` carries its whole cost to the new item, since `issue_ref` is one per session.
+- **Reviews:** a session is a review when, in this order:
+  1. its launch names `for_lane` ([roles.md](./roles.md#atc_launch-role)): it reviews the item of that lane, whatever its own `issue_ref`. A review of a lane that is on no item of the range counts nowhere;
+  2. its role is the project's role marked `reviews` ([roles.md](./roles.md#data)), on the project's roles as they are now: it reviews its own `issue_ref`;
+  3. as a fallback for a reviewer launched as a plain `worker`, its launch's worktree branch starts with `review/` or its handle ends in `-review` (`example-bd-1-review`): it reviews its own `issue_ref`. These are names the coordinator chose at launch, not text of the brief.
+
+  A review by `issue_ref` of an item with no attempt in the range counts nowhere, as a stray `for_lane` does. **For a review to count, a coordinator launches it with `for_lane`, or with the role marked `reviews`, and names the item with `--issue`;** a reviewer launched as a plain worker counts only through the fallback's names, and otherwise counts as an attempt. `review_rounds` counts review sessions: a fix round that the same reviewer reviews again by message is not a second round, since no stored row tells one. So `review_rounds` of 0 means no session was classed a review, not that the item was never reviewed.
+- **Counters** of each session are the newest `session_usage` row of each generation, summed (as `GET /v1/usage/sessions` sums them), with the tokens (input, output, cache read, cache creation), the API-equivalent estimate, and the estimate per subscription.
+
+For each item the ledger gives:
+
+| Field | Rule |
+|---|---|
+| `attempts`, `review_rounds` | The counts above |
+| `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is empty until slice E1 lets a launch name one |
+| `same_tier_retries` | Attempts at a tier an earlier attempt of the item already ran at. Slice E3's `escalates` will tell an escalation from a retry; until then every later attempt at the same tier is a retry, so with every tier empty it is the attempts less one |
+| `escalations` | 0 until slice E3 |
+| `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null`. A review's report never counts, so a reviewer's later `in_progress` or `blocked` does not take a delivered item back to open or abandoned |
+| `live` | Some session of the item has not ended |
+| `outcome` | `delivered` when `report` is `done` or `in_review`: finished from the worker's side, whether the pull request merged or not, which is the tracker's and not stored. Otherwise `open` while `live`, and `abandoned` when every session ended without such a report |
+| `total_tokens`, `cost_usd` | The sums over its attempts and reviews; `cost_usd` is `null` when no session has an estimate |
+| `window_points` | For each subscription window with a [rate](#window-points-per-dollar), the item's estimate on that subscription times the rate |
+
+### The coordinator's spend
+
+The coordinator's turns are spent for every item at once, so the ledger does not split them among items by guesswork. Per project, it reports the spend of each coordinator lane inside the range: for each generation, its newest counters before the range's end less its newest counters before the range's start (counters are cumulative, and a coordinator runs for days). A generation with no counters before the range counts from zero when it started inside the range. When it started before the range (or its start is unknown) and retention already deleted its counters from before the range, its oldest counters inside the range are the baseline instead: the spend between the range's start and that reading is left out, a slight undercount rather than the generation's whole cumulative counter. Then, per project:
+
+| Field | Rule |
+|---|---|
+| `tasks`, `delivered` | Items of the range, and those delivered |
+| `attempts`, `review_rounds`, `same_tier_retries`, `escalations` | Summed over the items |
+| `task_cost_usd`, `coordinator_cost_usd` | The items' estimate, and the coordinators' |
+| `coordinator_share` | The coordinators' part of the two, 0 to 1 |
+| `cost_per_delivered` | Both together, divided by `delivered`; `null` without a delivered item |
+| `coordinator_cost_per_delivered` | The coordinators' alone, divided by `delivered` |
+| `wakes`, `wakes_per_delivered` | Messages admitted to its coordinators in the range ([below](#wakes)), and divided by `delivered` |
+
+### Wakes
+
+A message admitted to a coordinator starts a turn on its whole context, so each one is a **wake**. The ledger counts the messages addressed to a coordinator lane of the project, created in the range, that reached it: state `admitted`, or `replied`, which a message passes admission to reach. It groups them by coordinator, by sender (the owner, a session by its handle and role, or the console) and by message kind, and classes each by the table of [the quiet coordinator](../proposals/0011-economy.md#the-quiet-coordinator), from what a stored message says of itself (`metrics.WakeClass`):
+
+| Class | Messages |
+|---|---|
+| `wake` | The owner's; a session's instruction or answer (a request, a report, a verdict); a notice of the console that asks for a reply (`notice_kind` `acknowledgement`, as the idle-worker warning) or carries an owner request (`request_id`). Any other `notice_kind`, such as `input_waiting`, asks for no reply and is `console` |
+| `digest` | A session's notice |
+| `console` | Every other notice of the console. No stored field tells a launch failure from a queue notice, so these notices stay classed `console` until slice E2 records the class of each notice and splits this row into wake and digest |
+
+### Window points per dollar
+
+The dollar figure is comparable across sessions and models; the budget that runs out is a subscription window's `used_pct`. The ledger measures how many **window points** one estimated dollar takes, per subscription and window, from attributed readings (`provider_windows` with a subscription) and attributed usage (`usage_slot` with the same subscription):
+
+1. The readings of the range are grouped by subscription, window and reset time (`resets_at`, to the minute). A group with fewer than two readings measures nothing.
+2. A group's **points** are its highest reading less its lowest; its **spend** is the subscription's estimate in the UTC slots from the slot that holds its first reading to its last reading.
+3. `points_per_usd` is the sum of the points over the sum of the spend, and `null` without spend.
+
+A reading is a lower bound and other clients spend from the same windows ([Subscription windows](#subscription-windows)), so the rate overstates what CodeATC's own dollar costs; a window that reset inside the range counts each period apart. Readings and slots of no subscription are left out. Slot boundaries make the spend a 15-minute approximation.
+
+### What the console does with it
+
+Nothing automatic: the ledger is read on the Usage page's **Per task** tab and through the routes. The coordinator's brief, launches and limits are unchanged. Slices E1 to E6 add the settings that act on it, each compared with the baseline this slice measures: spend per task delivered, the coordinator's share, wakes per task, review rounds and same-tier retries.
+
+### Database cost
+
+Each answer is a few queries, none of which scans a large table without a bound:
+
+| Query | Reads |
+|---|---|
+| `LedgerSessions` | Sessions of the range (on `sessions_project_state` for a project, else a scan of `sessions`, hundreds to a few thousand rows), then `session_usage` by its primary key for those lanes |
+| `CoordinatorSpendInRange` | The coordinator lanes of the range, then their `session_usage` rows twice by the primary key |
+| `CoordinatorWakes` | Those lanes' messages of the range on `messages_to_lane` |
+| `LatestProviderWindows`, then `WindowPeriods` per provider and window | One pass over `provider_windows` (as the limit cards make), then each window's readings of the range on `provider_windows_latest` |
+| `SubscriptionSlotSpend` | `usage_slot` of the range on `usage_slot_time`, grouped by subscription and slot: at most 2,880 rows per subscription for 30 days |
+
+`GET /v1/usage/tasks` runs all of them; `GET /v1/usage/wakes` the third; `GET /v1/usage/points` the last two.
+
 ## Backfill with ccusage
 
 ccusage v20 reads the same local files for both providers and fills in history. The owner installs it at one pinned version, through mise for example. Unverified: which v20 release to pin. `atcd` runs it from the absolute path in its configuration, because LaunchAgent and systemd environments have a minimal `PATH`.
@@ -652,7 +740,7 @@ The owner pays flat subscription prices, so the real limits are the subscription
 
 - Every label, column, and chart title says "API-equivalent (estimate)". The words "cost", "spend", and "bill" never stand alone.
 - Four estimators exist and can disagree: Claude Code's own (`claude_code.cost.usage`, and the status line's `cost.total_cost_usd`), Codex's own (`codex.turn.cost_microusd`; Unverified: its meaning), `atcd`'s price table, and ccusage. Chart titles and tooltips name their estimator.
-- `cost_usd` in `usage.session` uses the status line figure for Claude when present, and `atcd`'s price table otherwise. `cost_usd` in `usage.minute` uses the CLI's own figure when a data point carries one, and the price table otherwise. The table is `internal/pricing/prices.json`, with an `as_of` date and per-million-token prices for input, cache read, cache creation, and output per model. An unknown model yields null, never 0. The table of December 13, 2026 holds the Claude models and the OpenAI models of the two public price lists (platform.claude.com `about-claude/pricing` and developers.openai.com `api/docs/pricing`), at the standard tier. A model name is lower-cased and loses a provider prefix, a context tag such as `[1m]`, a date suffix and `-latest`, and a Claude name has its dots as dashes (`claude-opus-4.5` is `claude-opus-4-5`). Claude Haiku 5.5 carries the price for prompts up to 100,000 tokens, since a rollup cannot tell a longer prompt; OpenAI models carry the price up to 272K input tokens, have no cache-write price, and price reasoning tokens inside the output. A model of the owner's that the lists do not name, such as the codenames of the fixtures, has no estimate until the table gets a line for it.
+- `cost_usd` in `usage.session` uses the status line figure for Claude when present, and `atcd`'s price table otherwise. `cost_usd` in `usage.minute` uses the CLI's own figure when a data point carries one, and the price table otherwise. The table is `internal/pricing/prices.json`, with an `as_of` date and per-million-token prices for input, cache read, cache creation, and output per model. An unknown model yields null, never 0. The table of December 30, 2026 holds the Claude models and the OpenAI models of the two public price lists (December 30 added the `gpt-6` family, among them `gpt-6.1-sol`, the Codex model of the runs [proposal 0011](../proposals/0011-economy.md#measured) measured) (platform.claude.com `about-claude/pricing` and developers.openai.com `api/docs/pricing`), at the standard tier. A model name is lower-cased and loses a provider prefix, a context tag such as `[1m]`, a date suffix and `-latest`, and a Claude name has its dots as dashes (`claude-opus-4.5` is `claude-opus-4-5`). Claude Haiku 5.5 carries the price for prompts up to 100,000 tokens, since a rollup cannot tell a longer prompt; OpenAI models carry the price up to 272K input tokens, have no cache-write price, and price reasoning tokens inside the output. A model of the owner's that the lists do not name, such as the codenames of the fixtures, has no estimate until the table gets a line for it.
 - Limit percentages are never converted into dollars.
 
 ## Retention

@@ -3,6 +3,7 @@ package coordinators_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -536,5 +537,39 @@ func TestQueueSubmissionRechecksActualApproval(t *testing.T) {
 	}
 	if _, err := r.st.GetSessionByLaunchID(t.Context(), launch.LaunchID); err == nil {
 		t.Fatal("unapproved launch was created")
+	}
+}
+
+// A project queues at most 20 launches (coordinators.md, "Launch queue"): the 21st is 400 limit_reached, from the
+// owner's route and from a coordinator's alike, though the store's own refusal is a conflict-shaped error.
+func TestLaunchQueueFullIsLimitReachedOverHTTP(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := queueProject(r, 0)
+	body := map[string]any{"project": p.Slug, "machine": "alpha", "provider": "claude", "mode": "checkout", "queue": true}
+	// The machine runs 6 workers at most: the owner's launches start until it is full, then queue.
+	for queued := 0; queued < 20; {
+		got := r.do(http.MethodPost, "/v1/launches", body)
+		switch got.status {
+		case http.StatusCreated:
+		case http.StatusAccepted:
+			queued++
+		default:
+			t.Fatalf("launch with %d queued = %d %s", queued, got.status, got.body)
+		}
+	}
+	got := r.do(http.MethodPost, "/v1/launches", body)
+	var refusal protocol.ErrorBody
+	got.json(t, &refusal)
+	if got.status != http.StatusBadRequest || refusal.Error.Code != protocol.CodeLimitReached {
+		t.Fatalf("the 21st queued launch of the owner = %d %s, want 400 %s", got.status, got.body, protocol.CodeLimitReached)
+	}
+	_, err := alpha.launch(coord.LaneID, queueInput())
+	var refused *protocol.Error
+	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || refused.Detail.Code != protocol.CodeLimitReached {
+		t.Fatalf("the 21st queued launch of a coordinator = %v, want 400 %s", err, protocol.CodeLimitReached)
+	}
+	entries, err := r.st.ListLaunchQueue(t.Context(), p.ID, "")
+	if err != nil || len(entries) != 20 {
+		t.Fatalf("queued after the refusals = %d, %v; want 20", len(entries), err)
 	}
 }
