@@ -246,23 +246,31 @@
     function lock(on) { buttons.forEach(function (b) { b.disabled = on; }); }
     box.addEventListener('input', function () { state.drafts[r.id] = box.value; check(); });
 
+    // A card drawn while an answer is on its way (a refresh redraws the page) is drawn locked, and answers with the
+    // sender when the call settles (state.sending, newState).
+    var sending = state.sending[r.id];
+    if (sending) sending.cards.push({ done: function (o, c) { result('Answered: ' + o, c); }, fail: function (refusal) { setNote(refusal.message); if (!refusal.final) lock(false); } });
+
     function answer(option) {
-      if (check()) return;
+      if (state.sending[r.id] || check()) return;
       var comment = box.value.trim();
+      var flight = state.sending[r.id] = { cards: [] };
+      flight.cards.push({ done: function (o, c) { result('Answered: ' + o, c); }, fail: function (refusal) { setNote(refusal.message); if (!refusal.final) lock(false); } });
       setNote('');
       lock(true);
       API.answerRequest(r.id, option.label, comment).then(function (res) {
+        delete state.sending[r.id];
         state.answered[r.id] = { option: option.label, comment: comment };
         delete state.drafts[r.id];
         delete state.refused[r.id];
-        result('Answered: ' + option.label, comment);
+        flight.cards.forEach(function (c) { c.done(option.label, comment); });
         UI.toast('Answered: ' + option.label);
         if (opts.onAnswered) opts.onAnswered(res && res.request);
       }, function (err) {
+        delete state.sending[r.id];
         var refusal = refusalOf(err);
         state.refused[r.id] = refusal;
-        setNote(refusal.message);
-        if (!refusal.final) lock(false);
+        flight.cards.forEach(function (c) { c.fail(refusal); });
       });
     }
 
@@ -274,13 +282,14 @@
     foot.appendChild(h('div', { class: 'req-options' }, buttons));
     foot.appendChild(note);
     if (state.refused[r.id]) { setNote(state.refused[r.id].message); if (state.refused[r.id].final) lock(true); }
+    if (sending) lock(true);
     check();
     return node;
   }
 
   // newState is what a page keeps between its refreshes, so that a refresh keeps a typed comment, an opened detail, the
-  // card that says "Answered" and the card that says why an answer was refused.
-  function newState() { return { drafts: {}, expanded: {}, answered: {}, refused: {} }; }
+  // card that says "Answered", the card that says why an answer was refused and the answers that are on their way.
+  function newState() { return { drafts: {}, expanded: {}, answered: {}, refused: {}, sending: {} }; }
 
   var R = {
     MAX_COMMENT_BYTES: MAX_COMMENT_BYTES, DETAIL_LINES: DETAIL_LINES, KIND_LABEL: KIND_LABEL, FILTERS: FILTERS, OPTION_CLASS: OPTION_CLASS,

@@ -184,7 +184,11 @@ func (m *atcd) serve(rules attachpath.Rules) (served func() int, closed <-chan s
 					browse.Serve(ctx, conn, browse.Project{ID: item.ProjectID, Registry: func() []protocol.ProjectRef { return projects }, Rules: rules})
 				}()
 			}
-			time.Sleep(20 * time.Millisecond)
+			// atcd polls desired state; between two polls it still stops with the test.
+			select {
+			case <-ctx.Done():
+			case <-time.After(20 * time.Millisecond):
+			}
 		}
 	}()
 	return func() int { n := <-count; count <- n; return n }, ended
