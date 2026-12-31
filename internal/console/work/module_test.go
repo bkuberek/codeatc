@@ -509,3 +509,153 @@ func TestTheWorkViewAttachesRequestsToOwnerItems(t *testing.T) {
 		t.Fatalf("K2 = %+v", k2)
 	}
 }
+
+// errorCode is the code of a console error answer, "" when the body is not one.
+func errorCode(body string) string {
+	var got protocol.ErrorBody
+	if json.Unmarshal([]byte(body), &got) != nil {
+		return ""
+	}
+	return got.Error.Code
+}
+
+// The item's detail is read through the open relay (work.md, "Owner routes"): 409 not_open while none is open, and
+// 409 machine_unreachable when the machine's atcd holds the relay open and never answers.
+func TestWorkItemDetailRefusals(t *testing.T) {
+	r := newRig(t, work.WithTiming(2*time.Second, 500*time.Millisecond, 0))
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "odd", "tasks", "T1.md"), "# First task\n\nStatus: ready\n")
+	r.project(m, checkout)
+	const itemPath = "/v1/projects/demo/work/items/T1"
+
+	// Nobody looks at the Work view: no hub, so no relay.
+	if status, body := r.do(http.MethodGet, itemPath, nil); status != http.StatusConflict || errorCode(body) != protocol.CodeNotOpen {
+		t.Fatalf("an item with no viewer = %d %s, want 409 %s", status, body, protocol.CodeNotOpen)
+	}
+
+	// A viewer asks for the relay, and atcd has not opened it yet: the hub exists, its relay is not open.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	until(t, views, "a view that reads", func(v work.View) bool { return v.Reading })
+	if status, body := r.do(http.MethodGet, itemPath, nil); status != http.StatusConflict || errorCode(body) != protocol.CodeNotOpen {
+		t.Fatalf("an item before atcd opens the relay = %d %s, want 409 %s", status, body, protocol.CodeNotOpen)
+	}
+
+	// atcd opens the relay and reads every frame, answering none: the console waits for its open wait.
+	var item protocol.RelayItem
+	eventually(t, "a work relay in desired state", func() bool {
+		relays := m.workRelays()
+		if len(relays) > 0 {
+			item = relays[0]
+		}
+		return len(relays) > 0
+	})
+	conn, err := m.client.DialRelay(t.Context(), m.epoch, item.RelayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	go func() {
+		for {
+			if _, _, err := conn.Read(t.Context()); err != nil {
+				return
+			}
+		}
+	}()
+	// The relay counts as open a moment after the dial: until then the answer is not_open.
+	var status int
+	var body string
+	eventually(t, "the console to wait for atcd's answer", func() bool {
+		status, body = r.do(http.MethodGet, itemPath, nil)
+		return errorCode(body) != protocol.CodeNotOpen
+	})
+	if status != http.StatusConflict || errorCode(body) != protocol.CodeMachineUnreachable {
+		t.Fatalf("an item atcd never answers = %d %s, want 409 %s", status, body, protocol.CodeMachineUnreachable)
+	}
+}
+
+// launchOn starts a worker session on the machine, as the console's launch route records it.
+func (r *rig) launchOn(m *atcd, p store.Project) store.Session {
+	r.t.Helper()
+	s, _, err := r.st.CreateLaunch(r.t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleWorker,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+// atc_progress refusals (work.md, "atc_progress"): another machine's lane, an ended lane, an item outside the
+// tracker's ID shape, and the hourly limit; and the note is redacted as a message body is.
+func TestProgressRefusals(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha", protocol.FeatureWork)
+	beta := r.machine("beta", protocol.FeatureWork)
+	p := r.project(alpha, t.TempDir())
+	lane := r.launchOn(alpha, p)
+	from := func(laneID string) protocol.SendFrom {
+		return protocol.SendFrom{Kind: protocol.FromSession, LaneID: laneID, Generation: 1}
+	}
+	progress := func(m *atcd, laneID string, body protocol.ProgressBody) (protocol.ProgressReply, error) {
+		return m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: from(laneID), ProgressBody: body})
+	}
+
+	// A lane of another machine, or none at all, is not the caller's: 403.
+	if _, err := progress(beta, lane.LaneID, protocol.ProgressBody{Note: "mine now"}); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Errorf("another machine's lane = %v, want %s", err, protocol.CodeForbidden)
+	}
+	if _, err := progress(alpha, r.st.NewID(), protocol.ProgressBody{Note: "no such lane"}); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Errorf("an unknown lane = %v, want %s", err, protocol.CodeForbidden)
+	}
+	if got, err := r.st.GetSession(t.Context(), lane.LaneID); err != nil || got.WorkNote != nil {
+		t.Fatalf("a refused call wrote to the lane: %+v, %v", got, err)
+	}
+
+	// The item is checked against the project's tracker: the files tracker takes a file's stem.
+	if _, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Item: "not an id"}); !protocol.IsCode(err, protocol.CodeInvalid) {
+		t.Errorf("an item outside the tracker's ID shape = %v, want %s", err, protocol.CodeInvalid)
+	}
+
+	// The note is redacted before it is stored.
+	key := "sk-ant-" + strings.Repeat("a1B2", 8)
+	reply, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "the key is " + key + " today"})
+	if err != nil || !reply.Changed {
+		t.Fatalf("a note with a key = %+v, %v", reply, err)
+	}
+	stored, err := r.st.GetSession(t.Context(), lane.LaneID)
+	if err != nil || stored.WorkNote == nil {
+		t.Fatalf("session = %+v, %v", stored, err)
+	}
+	if strings.Contains(*stored.WorkNote, "sk-ant") || strings.Contains(reply.Note, "sk-ant") || !strings.Contains(*stored.WorkNote, "[redacted:anthropic_key]") {
+		t.Errorf("stored note = %q, reply note = %q", *stored.WorkNote, reply.Note)
+	}
+
+	// Calls past the hourly limit are 429 limit_reached, changed or not. The limiter counted two calls of this lane so
+	// far (the item and the note): a call refused as another machine's lane never reaches it.
+	const counted = 2
+	for i := counted; i < work.ProgressPerHour; i++ {
+		if _, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "the key is " + key + " today"}); err != nil {
+			t.Fatalf("call %d within the limit: %v", i+1, err)
+		}
+	}
+	_, err = progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "one too many"})
+	if !protocol.IsCode(err, protocol.CodeLimitReached) {
+		t.Fatalf("a call past %d an hour = %v, want %s", work.ProgressPerHour, err, protocol.CodeLimitReached)
+	}
+	if got, err := r.st.GetSession(t.Context(), lane.LaneID); err != nil || got.WorkNote == nil || *got.WorkNote == "one too many" {
+		t.Errorf("a limited call wrote its note: %+v, %v", got, err)
+	}
+
+	// An ended lane answers 409 lane_ended, whatever the limit (another lane, so the limiter is not what answers).
+	ended := r.launchOn(alpha, p)
+	if _, _, err := r.st.EndSession(t.Context(), ended.LaneID, store.EndParams{Reason: store.EndStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := progress(alpha, ended.LaneID, protocol.ProgressBody{Note: "after the end"}); !protocol.IsCode(err, protocol.CodeLaneEnded) {
+		t.Errorf("an ended lane = %v, want %s", err, protocol.CodeLaneEnded)
+	}
+}
