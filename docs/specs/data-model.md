@@ -1126,7 +1126,7 @@ Migration `0028_notifications.sql` adds notification destinations, encrypted dev
 
 These points need a decision or a check before the first migration is final.
 
-- The coordinators spec applies the subscription ceiling to "the target machine's login", so windows are kept per machine. The Usage view groups readings by effective subscription; machine launch ceilings continue using the target machine reading.
+- The coordinators spec applies the subscription ceiling to "the target machine's login", and windows are kept per reporting machine. The Usage view groups readings by effective subscription; launch ceilings, role machine ranking and `atc hosts` give each machine the newest reading of its effective subscription from any machine ([metrics.md](./metrics.md#subscription-detection-and-assignment)).
 
 ## Nested session parent
 
