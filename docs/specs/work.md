@@ -208,7 +208,7 @@ A reader is built from the relay’s `work` part and its optional checkout. Loca
 
 ### Limits
 
-At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed` for local trackers, `unreachable` for an API tracker). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
+At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed` for local trackers, `unreachable` for an API tracker). A running read or item read never stops `atcd` reading the relay socket: it answers pings and takes `refresh` and `item` frames during the read. A `refresh` keeps only the latest `branches`, and the next read or item read hands them to the reader before it starts; hints that arrive during a read apply from the next one. A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
 
 ## API tracker credentials and transport
 
