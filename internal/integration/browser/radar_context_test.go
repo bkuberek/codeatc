@@ -6,10 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestRadarContextAndActions(t *testing.T) {
