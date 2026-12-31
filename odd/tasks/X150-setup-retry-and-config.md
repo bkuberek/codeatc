@@ -10,7 +10,7 @@ Daemon setup shares the runtime metrics validation for forwarding URLs and absol
 
 ## Decisions
 
-Use durable markers rather than process-local change flags. Unit changes need a reload, while environment and secrets changes need a restart. Markers contain only a fixed pending label and are removed after a successful apply or uninstall. Setup validates address syntax without binding a listener, so an occupied telemetry port remains a runtime warning.
+Use durable markers rather than process-local change flags. Unit changes need a reload, while environment and secrets changes need a restart. The unit marker sits beside the env marker (`.pending-apply-unit`), not in the service manager's directory, which launchd and systemd scan; an install removes a marker an earlier build left there. Uninstall clears both markers even when the unit is not ours, so purge can remove the configuration directory. Markers contain only a fixed pending label and are removed after a successful apply or uninstall. Setup validates address syntax without binding a listener, so an occupied telemetry port remains a runtime warning.
 
 ## Tests
 

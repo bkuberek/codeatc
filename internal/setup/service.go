@@ -125,7 +125,19 @@ func (h *Host) Install(ctx context.Context, u Unit, envChanged bool) (Outcome, e
 			return "", Failf("make %s: %v", filepath.Dir(log), err)
 		}
 	}
-	unitMarker, envMarker := path+".pending-apply", envPending(u.EnvFile)
+	unitMarker, envMarker := unitPendingMarker(u.EnvFile), envPending(u.EnvFile)
+	// An earlier build kept the marker beside the unit, where the service manager scans; drop it, and keep its work.
+	oldMarker := path + ".pending-apply"
+	if old, err := pending(oldMarker); err != nil {
+		return "", err
+	} else if old {
+		if _, err := WriteFile(unitMarker, []byte("pending\n"), 0o600, 0o700); err != nil {
+			return "", err
+		}
+	}
+	if err := clearPending(oldMarker); err != nil {
+		return "", err
+	}
 	if err := markPendingChange(path, content, unitMarker); err != nil {
 		return "", err
 	}
@@ -167,6 +179,9 @@ func (h *Host) Uninstall(ctx context.Context, s deploy.Service) (bool, error) {
 	case !exists:
 		return false, h.clearServicePending(s)
 	case !owned:
+		if err := h.clearServicePending(s); err != nil {
+			return false, err
+		}
 		return false, NotOurs(path, s.Writer)
 	}
 	manager := h.Manager()
@@ -242,9 +257,9 @@ func (h *Host) clearServicePending(s deploy.Service) error {
 	paths := []string{h.UnitPath(s) + ".pending-apply"}
 	switch s.Name {
 	case deploy.Atcd.Name:
-		paths = append(paths, envPending(h.LabdServiceEnv()))
+		paths = append(paths, envPending(h.LabdServiceEnv()), unitPendingMarker(h.LabdServiceEnv()))
 	case deploy.Console.Name:
-		paths = append(paths, envPending(h.ConsoleEnvFile()))
+		paths = append(paths, envPending(h.ConsoleEnvFile()), unitPendingMarker(h.ConsoleEnvFile()))
 	}
 	return clearPending(paths...)
 }

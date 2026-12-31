@@ -181,6 +181,11 @@ func (f *EnvFile) SaveForService(serviceEnv string) (bool, error) {
 // envPending is shared by the service environment and secrets in its configuration directory.
 func envPending(path string) string { return filepath.Join(filepath.Dir(path), ".pending-apply") }
 
+// unitPendingMarker sits beside the env marker, never in the service manager's directory, which launchd and systemd scan.
+func unitPendingMarker(envFile string) string {
+	return filepath.Join(filepath.Dir(envFile), ".pending-apply-unit")
+}
+
 // markPendingChange records work before publication, so a failed write or apply remains retryable.
 func markPendingChange(path string, content []byte, marker string) error {
 	old, err := os.ReadFile(path)
