@@ -68,16 +68,15 @@ func timingOf(s store.Schedule, loc *time.Location) (Timing, error) {
 }
 
 // fireSchedule fires one due schedule in one transaction (schedules.md, "Firing"): lock the row and check that its
-// next run is the one the timer read, work out the slots due, record the missed ones, check the gates and perform
+// next run is the one the timer read, read the time zone, work out the slots due, record the missed ones, check the gates and perform
 // the action for the latest when it is less than an hour late, record its run, advance the schedule and write
 // schedule.fired. ErrScheduleMoved and ErrSlotClaimed roll it back for the timer to read again.
 func (m *Module) fireSchedule(ctx context.Context, due store.Schedule) error {
-	loc, _, err := m.zone(ctx)
-	if err != nil {
-		return err
+	if m.beforeFireTx != nil {
+		m.beforeFireTx()
 	}
 	var f fired
-	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		s, err := tx.LockSchedule(ctx, due.ID)
 		if err != nil {
 			return err
@@ -85,7 +84,13 @@ func (m *Module) fireSchedule(ctx context.Context, due store.Schedule) error {
 		if s.NextRunAt == nil || due.NextRunAt == nil || *s.NextRunAt != *due.NextRunAt {
 			return store.ErrScheduleMoved
 		}
-		timing, err := timingOf(s, loc)
+		// The zone is read inside the transaction, which holds the events lock: a change of time_zone that
+		// committed before it is seen, and none can commit until this firing does.
+		zone, err := tx.TimeZoneNow(ctx)
+		if err != nil {
+			return err
+		}
+		timing, err := timingOf(s, store.LoadZone(zone))
 		if err != nil {
 			return err
 		}

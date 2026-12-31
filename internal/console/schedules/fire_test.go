@@ -10,6 +10,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 // sendSchedule makes a schedule that sends to a live worker, and answers it with the worker.
@@ -232,5 +233,25 @@ func TestOnceScheduleRunsOnce(t *testing.T) {
 	}
 	if got := r.schedule(s.ID); got.NextRunAt != nil {
 		t.Errorf("a once-schedule that ran has next %v", *got.NextRunAt)
+	}
+}
+
+// A firing computes the next slot in the zone the database holds when the firing's transaction runs, not in the
+// zone read before it began (schedules.md, "Firing"). The zone changes without the settings hook, so the schedule's
+// next_run_at stays what the timer read and only the zone read decides the next slot.
+func TestFiringReadsTheZoneInsideItsTransaction(t *testing.T) {
+	r := newRig(t)
+	s, _ := r.sendSchedule("nine", "0 9 * * *")
+	slot := time.UnixMilli(*s.NextRunAt) // 09:00 in Paris
+	r.clock.Set(slot.Add(5 * time.Minute))
+	r.sched.beforeFireTx = func() { storetest.SetTimeZone(t, r.st, "America/New_York") }
+	r.mustFire(s.ID)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 12, 22, 9, 0, 0, 0, ny)
+	if got := r.schedule(s.ID); got.NextRunAt == nil || *got.NextRunAt != want.UnixMilli() {
+		t.Errorf("next = %v, want %v", deref(got.NextRunAt), want.UnixMilli())
 	}
 }

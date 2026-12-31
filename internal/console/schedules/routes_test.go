@@ -328,3 +328,25 @@ func TestRetentionOfRuns(t *testing.T) {
 		t.Errorf("runs past 90 days: %d", len(runs))
 	}
 }
+
+// A PATCH decides whether anything changes on the row it writes: a change committed between its request and its
+// transaction is not hidden by a no-change check against an older read (schedules.md, "Routes").
+func TestPatchChecksNoChangeOnTheLockedRow(t *testing.T) {
+	r := newRig(t)
+	r.sendSchedule("nine", "0 9 * * *")
+	r.sched.beforePatchTx = func() {
+		// Another owner request commits first: the schedule now runs at 09:30.
+		next := time.UnixMilli(*r.schedule(r.byName("nine")).NextRunAt).Add(30 * time.Minute).UnixMilli()
+		if _, err := r.st.UpdateSchedule(t.Context(), r.byName("nine"), store.ScheduleUpdate{Timing: true, Cron: "30 9 * * *", SetNext: true, Next: &next},
+			map[string]any{"cron": "30 9 * * *"}, store.OwnerActor(ownerLogin)); err != nil {
+			t.Error(err)
+		}
+	}
+	// The request asks for the expression the schedule had when it was made: it changes the row as it is now.
+	if got := r.do(http.MethodPatch, "/v1/schedules/nine", map[string]any{"cron": "0 9 * * *"}); got.status != 200 {
+		t.Fatalf("patch = %d %s", got.status, got.body)
+	}
+	if s := r.schedule(r.byName("nine")); s.Cron == nil || *s.Cron != "0 9 * * *" {
+		t.Errorf("cron = %q, want 0 9 * * *", deref(s.Cron))
+	}
+}
