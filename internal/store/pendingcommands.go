@@ -12,6 +12,7 @@ const (
 	CommandExpiredTimeout           = "timeout"
 	CommandExpiredLaneEnded         = "lane_ended"
 	CommandExpiredGenerationChanged = "generation_changed"
+	CommandExpiredRoleChanged       = "role_changed"
 )
 
 // PendingCommand is a coordinator's slash command that waits for its worker's prompt (atc_command with when_idle,
@@ -40,7 +41,10 @@ type NewPendingCommand struct {
 	Text              string
 	InstructionsBytes int
 	By                string
-	Timeout           time.Duration
+	// Role is the session's role when the caller checked the coordinator's rules: a session whose role changed since
+	// is refused (ErrConflict), since adopting it into a role drops its pending command (X113).
+	Role    string
+	Timeout time.Duration
 }
 
 // QueueCommand stores a lane's pending command in place of the one it had, writes session.command_queued (and
@@ -56,6 +60,9 @@ func (q *Queries) QueueCommand(ctx context.Context, c NewPendingCommand) (Pendin
 		s, err := q.lockSession(ctx, c.LaneID)
 		if err != nil {
 			return err
+		}
+		if s.Role != c.Role {
+			return fmt.Errorf("%w: lane:%s is a %s session now, no longer the %s it was checked as", ErrConflict, c.LaneID, s.Role, c.Role)
 		}
 		old, err := queryOne[PendingCommand](ctx, q.db,
 			"SELECT "+pendingCommandCols+" FROM pending_commands WHERE lane_id = $1", c.LaneID)
@@ -147,18 +154,20 @@ type expiringCommand struct {
 // ExpirePendingCommands deletes the pending commands past their expiry, and those whose worker ended or moved to
 // another generation, with session.command_expired for each, and moves their machines to a new revision. The
 // coordinators module calls it only when the earliest expiry it holds in memory is due; only when the read finds
-// a command to drop does it take the events lock and write. It returns what it expired.
-func (q *Queries) ExpirePendingCommands(ctx context.Context) ([]PendingCommand, error) {
+// a command to drop does it take the events lock and write. It returns what it expired, and asOf, the time its read
+// compared the expiries against: every command due by asOf that it did not return had left the table already, and
+// one due after asOf the read did not look at, so the caller has to keep its timer for it.
+func (q *Queries) ExpirePendingCommands(ctx context.Context) (expired []PendingCommand, asOf int64, err error) {
+	asOf = q.nowMs()
 	due, err := queryAll[expiringCommand](ctx, q.db, `
 SELECT `+prefixed("pc", pendingCommandCols)+`, s.machine_id,
   CASE WHEN s.state = 'ended' THEN 'lane_ended' WHEN s.generation <> pc.generation THEN 'generation_changed' ELSE 'timeout' END AS reason
 FROM pending_commands pc JOIN sessions s ON s.lane_id = pc.lane_id
 WHERE pc.expires_at <= $1 OR s.state = 'ended' OR s.generation <> pc.generation
-ORDER BY pc.queued_at, pc.id`, q.nowMs())
+ORDER BY pc.queued_at, pc.id`, asOf)
 	if err != nil || len(due) == 0 {
-		return nil, err
+		return nil, asOf, err
 	}
-	var expired []PendingCommand
 	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		expired = expired[:0]
 		bumped := map[string]bool{}
@@ -185,7 +194,7 @@ ORDER BY pc.queued_at, pc.id`, q.nowMs())
 		}
 		return nil
 	})
-	return expired, err
+	return expired, asOf, err
 }
 
 // DesiredCommands returns the pending commands a machine's atcd is to type: those of its live sessions, in the

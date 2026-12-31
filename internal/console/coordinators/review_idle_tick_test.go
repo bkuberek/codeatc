@@ -30,7 +30,7 @@ func TestReviewIdleWorkersAreCheckedOnPeriodicTick(t *testing.T) {
 	}
 	// Drain setup notifications before crossing the idle deadline. Periodic ticks
 	// continue every 50ms, but no user or daemon state changes during the wait.
-	time.Sleep(250 * time.Millisecond)
+	r.sweeps(5)
 	r.clock.Advance(31 * time.Minute)
 	deadline := time.NewTimer(time.Second)
 	defer deadline.Stop()

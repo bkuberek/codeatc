@@ -281,7 +281,8 @@ func TestThePaneViewStreamsScreensTakesInputAndReadsTheScrollback(t *testing.T) 
 	}
 	stream.cancel()
 	second.cancel()
-	time.Sleep(900 * time.Millisecond) // the idle close of this test, twice
+	// The relay closes once the last viewer has been gone for the idle close; the next viewer opens a new one.
+	waitFor(t, "the pane relay to close idle", func() bool { return terminal.OpenPanes(l.e.mod) == 0 })
 	third, _ := l.owner.stream("/v1/panes/" + l.lane)
 	if _, ok := third.next(10*time.Second, screenWith("echo: line")); !ok {
 		t.Error("a viewer after the idle close sees no screen")

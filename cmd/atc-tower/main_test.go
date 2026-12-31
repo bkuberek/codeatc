@@ -16,6 +16,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -260,19 +261,15 @@ func runAndStop(t *testing.T, dbURL string) {
 	go func() {
 		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr, console.EnvDataDir: dataDir}), strings.NewReader(""), &bytes.Buffer{}, &stderr)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
 		resp, err := http.Get("http://" + addr + "/healthz")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				break
-			}
+		if err != nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the console never answered; stderr: %s", stderr.String())
-		}
-		time.Sleep(20 * time.Millisecond)
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}) {
+		t.Fatalf("the console never answered; stderr: %s", stderr.String())
 	}
 	cancel()
 	select {
