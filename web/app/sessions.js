@@ -741,8 +741,10 @@
         else if (radar) radar.focusMessageControl();
       }
     }
+    // An Escape that something else used already (the radar ending a spotlight, clearing its selection or closing a
+    // group's list) leaves the composer and its text.
     function composerEscape(e) {
-      if (e.key === 'Escape' && composer && !root.document.fullscreenElement && !root.document.querySelector('dialog[open]')) { e.preventDefault(); closeComposer(true); }
+      if (e.key === 'Escape' && !e.defaultPrevented && composer && !root.document.fullscreenElement && !root.document.querySelector('dialog[open]')) { e.preventDefault(); closeComposer(true); }
     }
     root.document.addEventListener('keydown', composerEscape);
     function toggleComposer() { if (composer) closeComposer(); else openComposer(); }
@@ -899,8 +901,11 @@
     } });
     // The panel filters by the lane ID, which the page knows once the session is read: the address may be a handle.
     var messages = null;
+    var stop = null, gone = false;
 
     function draw(detail, events) {
+      // A read that answers after the page was left draws nothing and starts no panel (console-api.md, "Leaving a page").
+      if (gone) return;
       var s = detail.session;
       current = s;
       if (!messages) messages = root.LabMessages.threadsPanel({ lane: s.lane_id }, { empty: 'No message to or from this session yet.', actions: messageButton });
@@ -1001,12 +1006,12 @@
       return API.sessionDetail(lane).then(function (detail) {
         return API.eventsFor('session', detail.session.lane_id).then(function (events) { return [detail, events]; });
       }).then(function (r) { draw(r[0], r[1]); }, function (e) {
+        if (gone) return;
         U.clear(body); U.clear(head);
         head.appendChild(h('h1', { text: 'Session' }));
         body.appendChild(UI.errorBox(e.status === 404 ? 'This session is not known to the console.' : e));
       });
     }
-    var stop = null, gone = false;
     context().then(function (c) { ctxCache = c; }, function () {}).then(load).then(function () {
       if (gone) return;
       stop = Live.watch({ types: ['session.', 'message.'], match: function (ev) { return ev.subject && (ev.subject.id === (current ? current.lane_id : lane) || ev.subject.kind === 'machine'); }, every: 30000 }, load);

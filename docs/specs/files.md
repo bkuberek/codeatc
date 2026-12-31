@@ -68,12 +68,12 @@ Error codes, with the status the console answers with:
 The browser sends a root, an optional worktree and a relative path; the console checks their shapes and passes them on; `atcd` decides. For every `list` and `read`, in this order:
 
 1. **The root from the registry** (`root_missing`). `root` is the slug of a repository or folder of the relay's project in `atcd`'s registry with a path on this machine, and `worktree` one that checkout lists. The console never sends a directory, so it cannot name one outside the roots.
-2. **The path's shape** (`invalid`): relative, at most 1,024 bytes, no control character, no `.` or `..` element, no empty element, no leading or trailing slash, and no `.git` element.
+2. **The path's shape** (`invalid`): relative, at most 1,024 bytes, no control character, no `.` or `..` element, no empty element, no leading or trailing slash, and no `.git` element in any case (`.GIT` is `.git` on macOS), ignoring the code points HFS+ ignores in a name (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF, so `.g\u200cit` is `.git` on an HFS+ volume). The console checks this shape too, without knowing the machine's file system, so it refuses every case.
 3. **Confinement** (`outside_root`): the path joined to the root is resolved (`filepath.EvalSymlinks`), and its real path must be the root's real path or lie inside it, compared on path boundaries.
 4. **The shared check** (`refused`): `attachpath.Rules.Check` on the joined and the real path: the places a launch's `add_dirs` may never name (`/`, the home directory, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.claude`, `~/.codex`, `~/.config`, `atcd`'s state, the console's data, the keyrings) and the secret-looking names (`.env` and `.env.*`, `*.key`, `*.pem`, `auth.json`, `.credentials.json`, `id_*`), ignoring case on macOS ([messaging.md](./messaging.md#attachment-paths)).
-5. **The open** (`read`): `attachpath.ReadRegular` on the real path: `lstat` it (a regular file within `limit`, else `not_regular` or `too_large`), open it read-only with `O_NOFOLLOW`, `fstat` the open file and require the device and inode of the `lstat` (`changed`), and read at most `limit` bytes.
+5. **The open** (`read`): `attachpath.ReadRegular` on the real path: `lstat` it (a regular file within `limit`, else `not_regular` or `too_large`), open it read-only one directory at a time from the root, each with `O_NOFOLLOW` relative to the one before, so a directory swapped for a link after steps 3 and 4 is `changed` rather than followed, `fstat` the open file and require the device and inode of the `lstat` (`changed`), and read at most `limit` bytes.
 
-A listing applies steps 1 to 4 to the directory, reads it with one `ReadDir`, and `lstat`s each entry; it opens no file. `.git` is never listed. An entry whose name the shared check refuses is listed with `refused` set to the rule and no size or time, and can never be opened. The secrets the owner named are each refused twice: `~/.codex/auth.json` by its place and its name, and `~/.claude/sessions/*.key` by its place and its suffix.
+A listing applies steps 1 to 4 to the directory, reads it with one `ReadDir`, and `lstat`s each entry; it opens no file. `.git` is never listed, in any case. An entry whose name the shared check refuses is listed with `refused` set to the rule and no size or time, and can never be opened. The secrets the owner named are each refused twice: `~/.codex/auth.json` by its place and its name, and `~/.claude/sessions/*.key` by its place and its suffix.
 
 ## Owner routes
 
@@ -121,7 +121,7 @@ A markdown file link opens `UI.sheet` over the message: a side drawer on a desk 
 A **Files** tab on the project page, beside Sessions and Work, kept with them in `lab-ui-project-tab`. `web/app/browse.js` (`LabBrowse.panel(project)`, with `show()`, `hide()` and `stop()`) asks nothing while hidden.
 
 - **Header:** the machine picker (each machine with its state), the root picker (repositories with their worktrees beneath them, then folders; a worktree shows its branch; a missing root is greyed), the breadcrumb, **Refresh** and **Copy path** (the absolute path on the machine).
-- **Listing:** directories first, then files, by name, each with size and modification time; a refused entry greyed with its rule; a link with a mark; a name filter, which asks `atcd` with `prefix` when the listing had `more`.
+- **Listing:** directories first, then files, by name, each with size and modification time; a refused entry greyed with its rule; a link with a mark; a name filter, which asks `atcd` with `prefix` when the listing had `more`. The panel keeps the whole listing and `more` apart from the answer to a prefix: it filters the whole listing as the owner types, shows the answer for the filter as it arrives (dropping one that is no longer the filter), and shows the whole listing again, with its note of `more`, when the filter is cleared. A file's read has a counter of its own, so a listing by prefix (the name filter) asked while it reads does not drop it; a directory listing does. A prefix read has a counter of its own too: it never drops a directory listing in flight, and a directory listing drops the prefix reads before it.
 - **The file:** name, size, time and type, **Download**, and the view by type:
 
 | Type | Shown as | Limit |
@@ -144,7 +144,7 @@ An SVG sniffs as text and shows as its source. The text viewers fetch `raw`; not
 |---|---|
 | Who | The owner, in the browser. No `atc` command, MCP tool, machine route or local socket route reads a file: an agent reads its own machine with its own tools, and a tool would give it another machine's files (decision B7) |
 | Where | Inside a project's roots, decided by `atcd` from its registry ([Confinement](#confinement)) |
-| Secrets | The shared check, on the given and the real path; `.git` never listed or read |
+| Secrets | The shared check, on the given and the real path; `.git`, in any case, never listed or read |
 | Writes | None. `atcd`'s files handler opens files `O_RDONLY` and has no write path; the view has no edit, upload, rename or delete (decision B6) |
 | Untrusted content | File content renders as text or through `markdown.js`; HTML only in the artifact sandbox; file names as text |
 | Logs and events | None per read. The request log records the route pattern only, never the query (`logRequests`), and `atcd` logs codes, never a path |

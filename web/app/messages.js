@@ -472,8 +472,9 @@
   function threadList(filter, opts) {
     opts = opts || {};
     var node = h('div', null, UI.loading());
-    var threads = [], next = '';
-    function params(cursor) { return Object.assign({ limit: opts.limit || 50, cursor: cursor || '' }, filter()); }
+    var threads = [], next = '', reads = Sel.reads();
+    var PAGE = opts.limit || 50, MOST = 1000; // a page, and the most the route answers at once (console-api.md, GET /v1/threads)
+    function params(cursor, limit) { return Object.assign({ limit: limit || PAGE, cursor: cursor || '' }, filter()); }
     function draw() {
       U.clear(node);
       var now = Date.now();
@@ -493,15 +494,27 @@
       ], threads, { empty: opts.empty || 'No messages yet.', onRow: function (t) { root.location.hash = '#/threads/' + t.thread_id; } }));
       if (next) node.appendChild(h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', text: 'Older threads', onclick: more })));
     }
+    // load reads the threads again, as many as the list has loaded (the older pages too), so a live refresh does not
+    // shrink it to its first page. Reads run one at a time (LabSelection.reads), as the inbox's do.
     function load() {
-      return API.threads(params()).then(function (r) { threads = r.threads || []; next = r.next || ''; draw(); },
-        function (e) { U.clear(node); node.appendChild(UI.errorBox(e)); });
+      return reads.refresh(function () {
+        return API.threads(params('', Sel.refreshLimit(threads.length, PAGE, MOST))).then(function (r) { threads = r.threads || []; next = r.next || ''; draw(); },
+          function (e) { U.clear(node); node.appendChild(UI.errorBox(e)); });
+      });
     }
     function more() {
-      return API.threads(params(next)).then(function (r) { threads = threads.concat(r.threads || []); next = r.next || ''; draw(); },
-        function (e) { UI.toast(UI.messageOf(e), 'error'); });
+      return reads.more(function (current) {
+        if (!next) return;
+        return API.threads(params(next)).then(function (r) {
+          if (!current()) return;
+          threads = threads.concat(r.threads || []); next = r.next || ''; draw();
+        }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
+      });
     }
-    return { node: node, load: load };
+    // reset starts again at the first page: a page of the old filter asked before it is dropped, and what the list
+    // has loaded is no longer counted for the next read.
+    function reset() { reads.reset(); threads = []; next = ''; }
+    return { node: node, load: load, reset: reset };
   }
 
   // threadsPanel is a panel "Messages" of the threads that a fixed filter keeps, which reads again when a message
@@ -521,7 +534,7 @@
     var list = threadList(function () { return filter; });
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Threads' }),
       h('button', { class: 'btn primary', type: 'button', text: 'New message', onclick: function () { composeDialog().then(function (r) { if (r) list.load(); }); } })));
-    host.appendChild(filterBar(filter, function () { keepFilter(KEY, 'threads', filter); list.load(); }));
+    host.appendChild(filterBar(filter, function () { keepFilter(KEY, 'threads', filter); list.reset(); list.load(); }));
     host.appendChild(list.node);
     keepFilter(KEY, 'threads', filter);
     list.load();

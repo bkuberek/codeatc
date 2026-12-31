@@ -420,6 +420,11 @@ func satelliteMarks(p *terminalPage, id, handle string) {
 	p.waitFor(marked(false))
 	p.keys(kb.Escape)
 	p.waitFor(`!document.querySelector('.radar-scope').getAttribute('aria-activedescendant')`)
+	// The first Space opened the composer on Chosen; the Escape that cleared the selection leaves it open, and the next
+	// one closes it, so a plain click pins again.
+	p.waitFor(`!!document.querySelector('.radar-composer .bc-text')`)
+	p.keys(kb.Escape)
+	p.waitFor(`!document.querySelector('.radar-composer .bc-text')`)
 	// click presses the satellite where it is drawn, once that point has stood still for three reads and the canvas takes
 	// a click there: what a press shows in the panel can move the page under the scope.
 	p.read(`document.querySelector('.radar-scope canvas').scrollIntoView({ block: 'center' }), ''`)

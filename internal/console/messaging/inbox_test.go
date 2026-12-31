@@ -299,6 +299,11 @@ func TestAnAnswerToSeveralMessagesIsRefusedWhole(t *testing.T) {
 	var uploaded protocol.Attachments
 	upload.json(t, &uploaded)
 
+	// One more message than an answer names: refused before any of them is looked up.
+	overCap := make([]string, protocol.MaxInboxReply+1)
+	for i := range overCap {
+		overCap[i] = protocol.NewULID()
+	}
 	tests := []struct {
 		name   string
 		in     protocol.InboxReply
@@ -311,6 +316,7 @@ func TestAnAnswerToSeveralMessagesIsRefusedWhole(t *testing.T) {
 		{"an unknown message", protocol.InboxReply{IDs: []string{fromWorker, protocol.NewULID()}, Body: "x"}, http.StatusNotFound, protocol.CodeNotFound},
 		{"a message to a session", protocol.InboxReply{IDs: []string{toLane.Messages[0].ID}, Body: "x"}, http.StatusNotFound, protocol.CodeNotFound},
 		{"no IDs", protocol.InboxReply{Body: "x"}, http.StatusBadRequest, protocol.CodeInvalid},
+		{"more messages than an answer names", protocol.InboxReply{IDs: overCap, Body: "x"}, http.StatusBadRequest, protocol.CodeInvalid},
 		{"no body", protocol.InboxReply{IDs: []string{fromWorker}, Body: "  "}, http.StatusBadRequest, protocol.CodeInvalid},
 		{"a body that the line makes too long", protocol.InboxReply{IDs: []string{fromWorker, alsoWorker}, Body: strings.Repeat("a", protocol.MaxMessageBody-20)},
 			http.StatusRequestEntityTooLarge, protocol.CodeTooLarge},

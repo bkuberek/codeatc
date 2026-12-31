@@ -373,6 +373,8 @@ Discovery reaches the console in two ways. Journaled events (`POST /v1/machines/
 | `usage.window` | The newest reading of a Codex rate-limit window changed | `provider` `codex`, `window_name`, `used_pct`, `resets_at`, `window_minutes`, `plan_type`, `source` `codex_token_count`; `occurred_at` is the reading's own time |
 | `usage.minute` | The rollups of the local OTLP receiver | As described in `metrics.md` |
 
+A change in the selected cost, its availability, or its source also triggers `usage.session`, under the same 60-second gap. The final report bypasses the gap for a pending cost-only correction. Cost selection follows [Cost semantics](./metrics.md#cost-semantics).
+
 A fact names its session's lane in its envelope, so it waits until the console knows the lane: the row that carries the lane goes first, then the facts, oldest first, each with the time it happened. The queue of facts is bounded, and a newer `usage.session` of a generation replaces an older one. The tokens of `usage.session` are Claude's `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, counted once per `message.id` over the transcript and its subagents, and for Codex the newest `token_count` of the thread and its subagent threads, in the types of [metrics.md](./metrics.md#rollups) (`input` is `input_tokens` less `cached_input_tokens`). `context_tokens` is the input and cache tokens of Claude's newest assistant line, and for Codex the `input_tokens` of `last_token_usage`.
 
 The row, in the field list of `protocol.SessionRow`:
