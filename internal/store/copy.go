@@ -18,7 +18,7 @@ var copyOrder = []string{
 	"machines", "join_grants", "projects", "repositories", "repository_checkouts", "console_settings", "owner_sessions",
 	"subscriptions", "subscription_keys", "machine_subscriptions", "subscription_secrets", "usage_subscription_daily",
 	"schedules", "sessions", "session_generations", "session_usage", "approvals", "owner_requests", "messages",
-	"idle_worker_watches", "terminals", "file_deliveries", "attachments", "pending_commands", "self_commands", "schedule_runs", "project_roles", "folders", "folder_paths",
+	"idle_worker_watches", "terminals", "file_deliveries", "attachments", "pending_commands", "self_commands", "schedule_runs", "project_roles", "folders", "folder_paths", "workstreams",
 	"project_work", "events", "usage_minute", "usage_session", "usage_slot", "usage_slot_cutover", "usage_legacy_day", "usage_daily", "usage_daily_project", "provider_windows",
 	"handle_counters", "launch_queue",
 	"notification_destinations", "notification_devices", "notification_rules", "notification_secrets", "notification_attention", "notification_jobs", "notification_log",
@@ -31,14 +31,14 @@ var copyLater = map[string]struct {
 	cols []string
 }{
 	"projects": {"id", []string{"home_repository_id"}},
-	"sessions": {"lane_id", []string{"coordinator_lane_id", "resumed_from_lane_id", "parent_lane_id"}},
+	"sessions": {"lane_id", []string{"coordinator_lane_id", "resumed_from_lane_id", "parent_lane_id", "stream_id"}},
 	"messages": {"id", []string{"reply_to"}},
 }
 
 // arrayColumns are the TEXT[] columns of Postgres, JSON arrays on SQLite.
 var arrayColumns = map[string]bool{
 	"projects.allowed_machine_ids": true, "sessions.warnings": true, "usage_session.models": true,
-	"project_roles.folder_ids": true,
+	"project_roles.folder_ids": true, "workstreams.paths": true, "projects.stream_skip": true,
 }
 
 // ErrNotEmpty is a copy's destination that holds rows.

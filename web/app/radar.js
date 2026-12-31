@@ -1025,9 +1025,10 @@
 
   // hoverSkips says that a pointerover on an Items row selects nothing: the pointer is not a mouse (touch and pen select
   // on the tap alone; a touch's pointerover comes right before its click, and selecting then moves the row under it),
-  // a blip is pinned, or the pointer only moved within the row.
-  function hoverSkips(e, row, pinned) {
-    return e.type === 'pointerover' && (e.pointerType !== 'mouse' || !!pinned || row.contains(e.relatedTarget));
+  // a blip is pinned, the pointer only moved within the row, or the panel has one column (narrow): there the card sits
+  // above Items, and showing it would move the row from under the pointer before its click.
+  function hoverSkips(e, row, pinned, narrow) {
+    return e.type === 'pointerover' && (e.pointerType !== 'mouse' || !!pinned || !!narrow || row.contains(e.relatedTarget));
   }
 
   function groupBlips(blips, states) {
@@ -1181,7 +1182,11 @@
     var filterCount = 0;
     var legendDisclosure = h('details', { class: 'radar-reading' }, h('summary', { text: 'Reading the radar' }), legend);
     legendDisclosure.open = !display.legendClosed;
-    legendDisclosure.addEventListener('toggle', function () { display.legendClosed = !legendDisclosure.open; persistDisplay(); });
+    // A toggle event also follows the build's own setting of open; only a change is the owner's.
+    legendDisclosure.addEventListener('toggle', function () {
+      if (display.legendClosed === !legendDisclosure.open) return;
+      display.legendClosed = !legendDisclosure.open; persistDisplay();
+    });
     var prompt = h('p', { class: 'radar-prompt', text: 'Pick a blip or an attention item to see its details.' });
     var attention = h('div', { class: 'radar-attention' });
     var itemsList = h('div', { class: 'radar-items-list' });
@@ -1189,6 +1194,7 @@
     itemsDisclosure.open = !display.itemsClosed;
     itemsDisclosure.addEventListener('toggle', function () {
       if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
+      if (display.itemsClosed === !itemsDisclosure.open) return;
       display.itemsClosed = !itemsDisclosure.open; persistDisplay();
     });
     var command = opts.command || null;
@@ -1202,6 +1208,9 @@
     var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), head, panelBody);
     var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
+    // panelChosen: the panel's state is the owner's (stored, or set by their press), not the layout's default, which
+    // is never stored.
+    var panelChosen = panelInitialized;
     display.panel = panelVisible;
     panel.open = panelVisible;
     // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
@@ -1250,7 +1259,7 @@
     function showAttention() {
       if (!panelVisible) {
         forcedPanel = false;
-        panelVisible = true; display.panel = true; persistDisplay();
+        panelVisible = true; display.panel = true; panelChosen = true; persistDisplay();
         syncPanel(); resize(); redraw();
       }
       var first = attention.querySelector('.radar-attention-item');
@@ -1260,7 +1269,7 @@
     }
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'data-focus-key': 'radar-details', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       forcedPanel = false;
-      panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
+      panelVisible = !panelVisible; display.panel = panelVisible; panelChosen = true; persistDisplay();
       syncPanel(); resize(); redraw();
     } }, controlIcon('panel'));
     var forcedPanel = false;   // the composer opened a hidden panel, which closing it hides again
@@ -1292,7 +1301,7 @@
     panel.addEventListener('toggle', function () {
       if (panel.open === panelVisible) return;
       forcedPanel = false;
-      panelVisible = panel.open; display.panel = panelVisible; persistDisplay();
+      panelVisible = panel.open; display.panel = panelVisible; panelChosen = true; persistDisplay();
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
@@ -1307,7 +1316,10 @@
     frameEl.appendChild(groupList);
     syncPanel();
     function persistDisplay() {
-      try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
+      if (!toolbarConfig.storageKey) return;
+      var stored = Object.assign({}, display);
+      if (!panelChosen) delete stored.panel;
+      try { root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(stored)); } catch (e) { /* private mode */ }
     }
     // The Filters control keeps its icon and its badge, which only change their text and their attributes: a press on a
     // child that an update replaced would not click, and every draw of a page gives the count again.
@@ -1992,7 +2004,8 @@
         g.blip = { id: g.id, group: g.ids.length, tone: tone };
         g.name = ['Group of ' + g.ids.length].concat(URGENT.filter(function (t) { return count[t]; }).map(function (t) { return count[t] + ' ' + words[t]; })).join(', ');
       });
-      listedKey = '';
+      // null equals no key, not even '' (no group shown), so the list is rebuilt, or hidden when its group dissolved.
+      listedKey = null;
       syncGroupList();
     }
 
@@ -2890,16 +2903,25 @@
       placeChildren(itemsList, groups.length ? sections : [itemsNote]);
       // Setting the scroll lays out every row, so only a list the owner scrolled gets it back.
       if (scroll) itemsList.scrollTop = scroll;
-      if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
+      // The focus goes back to a row the update rebuilt or moved; that focus selects nothing (a row chosen with Shift
+      // keeps the focus its press gave it, and is not pinned by the next update).
+      if (focusedId && itemRows[focusedId] && root.document.activeElement !== itemRows[focusedId]) {
+        refocusing = true;
+        try { itemRows[focusedId].focus({ preventScroll: true }); } finally { refocusing = false; }
+      }
       syncItemSelection();
     }
     // On the Sessions radar a click on a row with Shift, Ctrl or Cmd, or any click while the composer chooses, chooses
-    // the session instead of pinning it. A row that is pressed with such a click is not pinned by the focus it takes.
-    var rowPress = false;
+    // the session instead of pinning it. A row that is pressed with such a click is not pinned by the focus it takes; the
+    // press ends with a mouse button's release, wherever it is, or a cancel, so a press dragged off its row leaves the next
+    // focus selecting. A touch or pen takes the focus after its release, with the click, which ends the press then.
+    var rowPress = false, refocusing = false;
+    function endRowPress(e) { if (e.type === 'pointercancel' || e.pointerType === 'mouse') rowPress = false; }
     function choosingGesture(e) { return !!command && (e.shiftKey || e.ctrlKey || e.metaKey || command.isChoosing()); }
     function selectItem(e) {
       var row = e.target.closest('.radar-item');
-      if (!row || !itemsList.contains(row) || hoverSkips(e, row, pinned)) return;
+      if (!row || !itemsList.contains(row) || hoverSkips(e, row, pinned, !panel.classList.contains('radar-panel-wide'))) return;
+      if (e.type === 'focusin' && refocusing) return;
       var id = row.getAttribute('data-blip');
       if (e.type === 'click' && choosingGesture(e)) { rowPress = false; command.onToggle(id); return; }
       if (e.type === 'focusin' && rowPress) return;
@@ -2911,6 +2933,8 @@
     itemsList.addEventListener('focusin', selectItem);
     itemsList.addEventListener('click', selectItem);
     itemsList.addEventListener('pointerdown', function (e) { rowPress = choosingGesture(e); });
+    root.addEventListener('pointerup', endRowPress, true);
+    root.addEventListener('pointercancel', endRowPress, true);
 
     // nearest is the blip or group drawn nearest a point of the square within reach: {blip} or {group}, or null. A member
     // of a group is reached through its group. The points are where the view draws them, and the reach is on the screen.
@@ -3242,6 +3266,8 @@
         if (root.visualViewport) root.visualViewport.removeEventListener('resize', onResize);
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
         root.document.removeEventListener('keydown', onDocKey);
+        root.removeEventListener('pointerup', endRowPress, true);
+        root.removeEventListener('pointercancel', endRowPress, true);
         if (ro) ro.disconnect();
         if (topRO) topRO.disconnect();
         if (topMO) topMO.disconnect();

@@ -1,0 +1,39 @@
+'use strict';
+// Run with `node --test web/app`.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const S = require('./streams.js');
+
+const UUID = '0b6f3c1e-1111-4a2b-9c3d-000000000001';
+
+test('a tracker project scope is offered only with Linear, a label with any tracker', () => {
+  assert.deepEqual(S.scopeOptions('none').map((o) => o[0]), ['none']);
+  assert.deepEqual(S.scopeOptions('github').map((o) => o[0]), ['none', 'label']);
+  assert.deepEqual(S.scopeOptions('linear').map((o) => o[0]), ['none', 'tracker_project', 'label']);
+});
+
+test('adding sends every field; editing only what changed', () => {
+  const added = S.streamBody({ name: ' Billing ', scope_kind: 'tracker_project', scope_ref: UUID, paths: 'services/api/billing/\n\n services/worker/ ', notes_root: 'shop', notes_path: 'docs/billing.md', max_workers: '2' }, null);
+  assert.deepEqual(added, { name: 'Billing', scope: { kind: 'tracker_project', ref: UUID }, paths: ['services/api/billing/', 'services/worker/'],
+    notes: { root: 'shop', path: 'docs/billing.md' }, max_workers: 2 });
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'services/web/', max_workers: '' }, null), { name: 'Web', paths: ['services/web/'] });
+  const s = { name: 'Billing', scope: { kind: 'tracker_project', ref: UUID }, paths: ['a/'], notes: { root: 'shop', path: 'n.md' }, max_workers: 2 };
+  assert.deepEqual(S.streamBody({ name: 'Billing', scope_kind: 'tracker_project', scope_ref: UUID, paths: 'a/', notes_root: 'shop', notes_path: 'n.md', max_workers: '2' }, s), {});
+  assert.deepEqual(S.streamBody({ name: 'Billing', scope_kind: 'tracker_project', scope_ref: UUID, paths: 'a/', notes_root: 'shop', notes_path: '', max_workers: '' }, s),
+    { notes: null, max_workers: null });
+});
+
+test('a stream refuses what the console would refuse, before anything is sent', () => {
+  assert.throws(() => S.streamBody({ name: ' ' }, null), /name/);
+  assert.throws(() => S.streamBody({ name: 'x', scope_kind: 'none', paths: '' }, null), /scope or paths/);
+  assert.throws(() => S.streamBody({ name: 'x', scope_kind: 'tracker_project', scope_ref: 'billing' }, null), /UUID/);
+  assert.throws(() => S.streamBody({ name: 'x', scope_kind: 'label', scope_ref: '' }, null), /label/);
+  assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', max_workers: '21' }, null), /cap/);
+  assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', slug: 'Billing' }, null), /slug/);
+});
+
+test('Make a stream posts the tracker project as the scope, named by it', () => {
+  assert.deepEqual(S.proposalBody({ id: UUID, name: 'Search', count: 7 }), { name: 'Search', scope: { kind: 'tracker_project', ref: UUID } });
+  assert.equal(S.scopeText({ scope: { kind: 'label', ref: 'search' } }), 'label search');
+  assert.equal(S.scopeText({ scope: { kind: 'none' } }), 'paths only');
+});

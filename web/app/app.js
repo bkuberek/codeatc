@@ -148,7 +148,7 @@
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
         navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
-      }, function () { setBadge('inbox', 0); });
+      }, function () { /* a failed read keeps the count the page shows; only a newer answer changes it */ });
       // The badge of Approvals and of More is the launch approvals pending plus the requests at the owner
       // (owner-requests.md, "The Approvals page"); either read that fails counts as none.
       Promise.all([
