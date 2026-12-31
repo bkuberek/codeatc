@@ -116,3 +116,22 @@ test('the action that clears an owner name is offered only for an owner name, an
   assert.equal(data.subscriptionResetLabel({ name: 'Personal', email: 'alice@example.com', owner_named: true }), 'Use the email');
   assert.equal(data.subscriptionResetLabel({ name: 'Work', email: null, owner_named: true }), 'Use the generated name');
 });
+
+test('the ledger line names attempts, tiers, reviews and retries', () => {
+  assert.equal(data.taskAttemptsLabel({ attempts: 1, tiers: [''], review_rounds: 0, same_tier_retries: 0, escalations: 0 }), '1 attempt · 0 reviews');
+  assert.equal(data.taskAttemptsLabel({ attempts: 2, tiers: ['light', 'standard'], review_rounds: 1, same_tier_retries: 0, escalations: 1 }),
+    '2 attempts (light → standard) · 1 review · 1 escalation');
+  assert.equal(data.taskAttemptsLabel({ attempts: 3, tiers: [''], review_rounds: 2, same_tier_retries: 2, escalations: 0 }), '3 attempts · 2 reviews · 2 same-tier retries');
+  assert.equal(data.taskAttemptsLabel({ attempts: 2, tiers: [''], review_rounds: 1, same_tier_retries: 1, escalations: 0 }), '2 attempts · 1 review · 1 same-tier retry');
+});
+
+test('a share is a whole percentage, and unknown is empty', () => {
+  assert.equal(data.shareLabel(0.4615), '46%');
+  assert.equal(data.shareLabel(null), '');
+  assert.equal(data.shareLabel(1), '100%');
+});
+
+test('window points list each window', () => {
+  assert.equal(data.windowPointsLabel([{ window: 'weekly', points: 4 }, { window: 'five_hour', points: 12.25 }]), '4 pts weekly, 12.3 pts five_hour');
+  assert.equal(data.windowPointsLabel([]), '');
+});

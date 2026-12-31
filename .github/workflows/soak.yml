@@ -1,0 +1,133 @@
+name: Soak
+
+# The nightly soak (deployment.md, "Nightly soak"; proposal 0008, rollout step 8). Every night it runs the system and
+# browser jobs of ci.yml three times each, on both backends, against the tip of main, to find the flakes a pull request's
+# single run and its stress gate missed. Each job is the same make target as its CI job and uploads the same go test
+# -json stream, named with its run, so the CI failure ledger (ci-failures.yml) records each failure like any other.
+# Nothing requires this workflow: it gates no pull request, and the release gate reads only CI runs, except through
+# the ledger issues the soak's failures open.
+
+on:
+  # 03:23 UTC, after the day's merges and well before the daily release (release.yml, 06:17 UTC), so a failure is in
+  # the ledger when the release gate reads it. Off the hour, when GitHub's scheduled runs queue the longest.
+  schedule:
+    - cron: '23 3 * * *'
+  # By hand: gh workflow run soak.yml (on main), or --ref <branch> to soak a branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One soak at a time; a second waits rather than cancelling the first, whose failures would then go unrecorded.
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The system packages, as ci.yml's go job runs them for GROUP=system, once per run.
+  system:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [no database, sqlite, postgres]
+        run: [1, 2, 3]
+    name: system (${{ matrix.backend }}, run ${{ matrix.run }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      ATC_TEST_REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: make test-group
+        env:
+          DATABASE: ${{ matrix.backend == 'no database' && 'none' || 'db' }}
+          TEST_JSON: ${{ runner.temp }}/go-test.json
+          TEST_TITLE: system (${{ matrix.backend }}, run ${{ matrix.run }})
+        run: make test-group GROUP=system DATABASE="$DATABASE" TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
+      - name: upload the go test -json stream
+        if: ${{ always() }}
+        # The stream is a diagnostic for the CI-failure ledger; an artifact service outage must not fail the tests.
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-json-system-${{ matrix.backend == 'no database' && 'none' || matrix.backend }}-run-${{ matrix.run }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-test.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The browser tests in ci.yml's two shards per backend, once per run, with the performance budgets on
+  # (ATC_BROWSER_BUDGET, console-api.md, "Tests of the UI").
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres]
+        shard: [1, 2]
+        run: [1, 2, 3]
+    name: browser (${{ matrix.backend }}, shard ${{ matrix.shard }}, run ${{ matrix.run }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      ATC_TEST_REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - uses: browser-actions/setup-chrome@v2
+        id: chromium
+        with:
+          chrome-version: stable
+      - run: make test-browser BROWSER_SHARD="$BROWSER_SHARD" TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
+        env:
+          BROWSER_SHARD: ${{ matrix.shard }}
+          ATC_BROWSER_TESTS: "1"
+          ATC_BROWSER_BUDGET: "1"
+          ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+          TEST_JSON: ${{ runner.temp }}/go-test.json
+          TEST_TITLE: browser (${{ matrix.backend }}, shard ${{ matrix.shard }}, run ${{ matrix.run }})
+      - name: upload the go test -json stream
+        if: ${{ always() }}
+        # The stream is a diagnostic for the CI-failure ledger; an artifact service outage must not fail the tests.
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-json-browser-${{ matrix.backend }}-shard-${{ matrix.shard }}-run-${{ matrix.run }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-test.json
+          if-no-files-found: ignore
+          retention-days: 30
