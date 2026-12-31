@@ -12,7 +12,7 @@
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles;
   var h = U.h;
 
-  var CLOSE_DETACHED = 1000, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
+  var CLOSE_DETACHED = 1000, CLOSE_SIGNED_OUT = 4401, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
   var RETRY_FIRST = 1000, RETRY_MAX = 10000;
   var HISTORY_LINES = 2000;
   // A finger scrolls one wheel step for each WHEEL_STEP_ROWS rows it moves (tmux scrolls 5 lines a step, so a
@@ -699,6 +699,8 @@
         if (mine !== socket) return;
         socket = null;
         if (!wanted) return;
+        // The owner signed out, or the sign-in expired: a reconnect would be refused, so go sign in.
+        if (e.code === CLOSE_SIGNED_OUT) { root.location.assign('/sign-in'); return; }
         if (terminalID && e.code === CLOSE_ENDED) { shellEnded(); return; }
         if (e.code === CLOSE_ENDED) { say('The session ended.', 'bad'); reconnectButton.classList.remove('hidden'); return; }
         if (e.code === CLOSE_DETACHED && opened) { say('Detached.'); reconnectButton.classList.remove('hidden'); return; }

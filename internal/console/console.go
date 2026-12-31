@@ -48,6 +48,8 @@ type Console struct {
 	lanes    *laneBook
 	register *failureLimiter
 	owners   *ownerCache
+	// holds are the open streams and sockets of the owner sessions, which end with their session.
+	holds *sessionHolds
 	// access is the access provider: who may use the console (security.md, "Access to the console").
 	access access.Provider
 	// signIn is the growing delay of wrong owner tokens (security.md, "Sign-in and sessions").
@@ -164,6 +166,7 @@ func New(cfg Config, st *store.Store, opts ...Option) (*Console, error) {
 		mux:    http.NewServeMux(), hub: newHub(), lanes: newLaneBook(),
 		register:    newFailureLimiter(protocol.FailedRegisterLimit, protocol.FailedRegisterWindow),
 		owners:      newOwnerCache(),
+		holds:       newSessionHolds(),
 		closing:     make(chan struct{}),
 		zoneChanged: make(chan struct{}, 1),
 	}

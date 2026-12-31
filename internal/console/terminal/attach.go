@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -100,7 +101,7 @@ func (m *Module) attach(w http.ResponseWriter, r *http.Request, _ console.Owner)
 		_ = browser.Close(websocket.StatusProtocolError, "the attach socket speaks "+protocol.SubprotocolAttach)
 		return nil
 	}
-	m.bridge(browser, rel, params.ReadOnly)
+	m.bridge(r.Context(), browser, rel, params.ReadOnly)
 	return nil
 }
 
@@ -119,7 +120,7 @@ type endOfAttach struct {
 // Reads and writes of the two sockets use a context that is never canceled: the WebSocket library closes a socket
 // whose read or write is canceled, and the close code of the browser's socket is how the page learns why the attach
 // ended. A socket ends its reader by being closed.
-func (m *Module) bridge(browser *websocket.Conn, rel *relay, readOnly bool) {
+func (m *Module) bridge(session context.Context, browser *websocket.Conn, rel *relay, readOnly bool) {
 	log := m.routes.Logger().With("lane", rel.laneID, "relay", rel.id)
 	closing := m.routes.Closing()
 
@@ -140,6 +141,11 @@ func (m *Module) bridge(browser *websocket.Conn, rel *relay, readOnly bool) {
 	case <-closing:
 		rel.finish(websocket.StatusGoingAway, "the console is shutting down")
 		_ = browser.Close(websocket.StatusGoingAway, "the console is shutting down")
+		return
+	case <-session.Done():
+		code := sessionEndCode(session)
+		rel.finish(code, closeReason(code))
+		_ = browser.Close(code, closeReason(code))
 		return
 	}
 	daemon := rel.daemon()
@@ -234,6 +240,8 @@ func (m *Module) bridge(browser *websocket.Conn, rel *relay, readOnly bool) {
 	case end = <-ends:
 	case <-closing:
 		end = endOfAttach{code: websocket.StatusGoingAway}
+	case <-session.Done():
+		end = endOfAttach{code: sessionEndCode(session)}
 	}
 	stopKeepalive()
 
@@ -267,6 +275,8 @@ func closeReason(code websocket.StatusCode) string {
 	switch code {
 	case websocket.StatusCode(protocol.CloseNormal):
 		return "detached"
+	case websocket.StatusCode(protocol.CloseSignedOut):
+		return "the owner signed out or the sign-in expired"
 	case websocket.StatusCode(protocol.CloseSessionEnded):
 		return "the session ended"
 	case websocket.StatusCode(protocol.CloseMachineUnreachable):
@@ -275,4 +285,13 @@ func closeReason(code websocket.StatusCode) string {
 		return "the console is shutting down"
 	}
 	return "the relay failed"
+}
+
+// sessionEndCode is the close code of an attach whose request context ended: 4401 when the owner's sign-in session
+// ended (sign-out or expiry), so that the page sends the owner to sign in, else going away.
+func sessionEndCode(session context.Context) websocket.StatusCode {
+	if errors.Is(context.Cause(session), console.ErrSessionEnded) {
+		return websocket.StatusCode(protocol.CloseSignedOut)
+	}
+	return websocket.StatusGoingAway
 }

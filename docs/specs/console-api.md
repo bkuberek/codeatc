@@ -156,7 +156,7 @@ The answer of `GET` and `PATCH`:
 
 `GET /v1/events` answers `{"events": [<event>, ...], "next": <rev>, "latest": <rev>}`: the events after `after` (a revision, 0 by default), oldest first, at most `limit` (1000, 100 by default). `type` selects one event type, and `subject_kind` with `subject_id` selects the events about one subject. `next` is the revision to ask from next, and `latest` the newest revision of the log, so a client that wants the last few events asks from `latest` minus a few. An event is the nested envelope of the data model: `{"rev", "id", "type", "actor": {"kind", "id"}, "subject": {"kind", "id"}, "data": {...}, "occurred_at", "recorded_at", "traceparent"}`.
 
-`GET /v1/events/stream` is the live feed for the web UI, as server-sent events: each new event as `event: event` with the revision as `id` and the envelope as `data`. A reader that sends `Last-Event-ID` (or `after`) gets what it missed; one that sends neither starts at the newest event. The console writes a `: still here` comment after 15 seconds of silence and ends the stream when it shuts down.
+`GET /v1/events/stream` is the live feed for the web UI, as server-sent events: each new event as `event: event` with the revision as `id` and the envelope as `data`. A reader that sends `Last-Event-ID` (or `after`) gets what it missed; one that sends neither starts at the newest event. The console writes a `: still here` comment after 15 seconds of silence and ends the stream when it shuts down, and when the owner session that opened it ends: sign-out or expiry ([security.md](./security.md#sign-in-and-sessions)), after which it delivers no further event.
 
 ## Messages
 

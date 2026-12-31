@@ -22,6 +22,11 @@ func (c *Console) handleOwner(pattern string, h OwnerHandler, needSession bool, 
 		r, cancel := c.budget(r, cfg)
 		defer cancel()
 		owner, err := c.authenticateOwner(r, needSession)
+		if err == nil && needSession && cfg.streaming {
+			var release func()
+			r, release = c.holdSession(r, owner)
+			defer release()
+		}
 		if err == nil && laneRoute {
 			err = c.resolveLanePath(r)
 		}
