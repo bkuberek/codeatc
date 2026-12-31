@@ -198,13 +198,14 @@ func TestMCPCoordinatorTools(t *testing.T) {
 // atc launch passes -model, -name and the other flags to atcd as the launch.
 func TestLabLaunchFlags(t *testing.T) {
 	f := startCoordLabd(t)
-	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "--permission-mode", "read-only:never", "-name", "alpha-app-reader", "Fix it.")
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "--permission-mode", "read-only:never", "-name", "alpha-app-reader", "--tier", "light", "--tier-reason", "a doc fix", "Fix it.")
 	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
 		t.Fatalf("atc launch = %d %q %q", status, stdout, stderr)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].PermissionMode != "read-only:never" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
+	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].PermissionMode != "read-only:never" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" ||
+		f.launches[0].Tier != "light" || f.launches[0].TierReason != "a doc fix" {
 		t.Errorf("atcd got %+v", f.launches)
 	}
 }
@@ -614,5 +615,28 @@ func TestHostsTextShowsTheWorktrees(t *testing.T) {
 	}
 	if line := strings.Split(text, "\n")[3]; !strings.Contains(line, " - ") {
 		t.Errorf("a machine with no count shows %q", line)
+	}
+}
+
+// atc project shows the tiers, how a launch's tier is chosen and the order of work (coordinators.md, "Tiers").
+func TestProjectTextShowsTheTiers(t *testing.T) {
+	text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Tiers: protocol.ProjectTiers{
+		Tiers:      map[string]map[string]protocol.TierEntry{"deep": {"claude": {Model: "opus", Effort: "high"}}, "coordinator": {"codex": {Effort: "low"}}},
+		TierChoice: "coordinator", DefaultTier: "standard", RiskLabels: map[string]string{"security": "deep", "ui": "standard"},
+		BugsFirst: true, BugLabels: []string{"bug", "regression"},
+	}, Roles: []protocol.ProjectRole{{Slug: "planner", Address: "planner:example", Name: "Planner", Lifecycle: "on_demand", Provider: "claude", Tier: "deep"}}})
+	for _, want := range []string{
+		"tier         deep: claude opus/high, codex default/default\n",
+		"tier         coordinator: claude default/default, codex default/low\n",
+		"tiers        choice coordinator, default standard; risk labels security deep, ui standard\n",
+		"order        bugs (bug, regression) first, then priority, then oldest\n",
+		", tier deep, model",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("atc project does not show %q:\n%s", want, text)
+		}
+	}
+	if status, _, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "huge", "Fix it."); status != exitUsage || !strings.Contains(stderr, "tier is light, standard or deep") {
+		t.Errorf("atc launch --tier huge = %d %q", status, stderr)
 	}
 }

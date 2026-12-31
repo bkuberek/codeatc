@@ -154,9 +154,13 @@ type SessionView struct {
 	// Repository is the slug of the project's repository a managed session was launched in, from its launch. A
 	// directory launch that took the home repository is in the repository whose checkout holds its directory
 	// (placeDirectoryLaunches), or in none.
-	Repository      string          `json:"repository,omitempty"`
-	Model           *string         `json:"model"`
-	Effort          *string         `json:"effort"`
+	Repository string  `json:"repository,omitempty"`
+	Model      *string `json:"model"`
+	Effort     *string `json:"effort"`
+	// Tier is the tier the launch ran at, and TierReason the coordinator's reason (coordinators.md, "Tiers"); empty
+	// when it named or resolved none.
+	Tier            string          `json:"tier,omitempty"`
+	TierReason      string          `json:"tier_reason,omitempty"`
 	CLIVersion      *string         `json:"cli_version"`
 	Entrypoint      *string         `json:"entrypoint"`
 	Subagents       int             `json:"subagents"`
@@ -223,7 +227,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		TerminalKind: s.TerminalKind, TTY: s.TTY, TmuxSocket: s.TmuxSocket, TmuxConsole: s.TmuxConsole,
 		TmuxTarget: s.TmuxTarget, PID: s.PID, ProcessStartedAt: s.ProcessStartedAt, ClientPID: s.ClientPID,
 		CWD: s.CWD, WorktreePath: s.WorktreePath, WorktreeState: s.WorktreeState, Branch: s.Branch,
-		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, CLIVersion: s.CLIVersion,
+		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, Tier: s.Tier, TierReason: s.TierReason, CLIVersion: s.CLIVersion,
 		Entrypoint: s.Entrypoint, Subagents: s.Subagents, Messaging: s.Messaging, Warnings: s.Warnings,
 		LastActivityAt: s.LastActivityAt, StopRequestedAt: s.StopRequestedAt, StopMode: s.StopMode,
 		StartedAt: s.StartedAt, EndedAt: s.EndedAt, EndReason: s.EndReason, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,

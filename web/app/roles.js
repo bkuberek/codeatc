@@ -78,7 +78,7 @@
     }
     var next = {
       name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
-      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), machine: v.machine === 'choose' ? '' : String(v.machine || ''),
+      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), tier: String(v.tier || ''), machine: v.machine === 'choose' ? '' : String(v.machine || ''),
       machine_choice: v.machine === 'choose' ? 'choose' : 'configured',
       coordinator_chooses: false,
       max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
@@ -91,6 +91,7 @@
       next.provider = 'other';
       next.model = '';
       next.effort = '';
+      next.tier = '';
       next.coordinator_chooses = true;
     }
     Object.keys(next).forEach(function (k) {
@@ -98,6 +99,7 @@
       if (r && k === 'coordinator_chooses') current = !!current;
       if (r && k === 'machine_choice') current = current || 'configured';
       if (r && k === 'effort') current = current || '';
+      if (r && k === 'tier') current = current || '';
       if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
     });
     return body;
@@ -168,7 +170,7 @@
       var off = provider.value === CHOOSES;
       var form = provider.closest && provider.closest('form');
       if (!form) return;
-      ['model', 'effort'].forEach(function (n) {
+      ['model', 'effort', 'tier'].forEach(function (n) {
         var c = form.querySelector('[name="' + n + '"]');
         var f = c && c.closest('.field');
         if (f) f.style.display = off ? 'none' : '';
@@ -192,6 +194,8 @@
       { name: 'provider', label: 'Provider', type: 'custom', node: provider, get: function () { return provider.value; } },
       root.LabLaunch.modelField(providerChoice(v), v.model),
       root.LabLaunch.effortField(providerChoice(v), v.effort),
+      { name: 'tier', label: 'Tier', type: 'select', value: v.tier || '', options: [['', 'None: its own model and effort'], ['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']],
+        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Economy); a model or effort above wins.' },
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_choice === 'choose' ? 'choose' : (v.machine_id || ''), options: [['', 'The coordinator’s machine'], ['choose', 'Coordinator chooses']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },

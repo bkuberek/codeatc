@@ -113,6 +113,9 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := m.gate(ctx, p); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		if err := checkTierChoice(p, in.Tier); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine

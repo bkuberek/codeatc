@@ -41,6 +41,8 @@ type Economy struct {
 	DigestMaxItems int `json:"digest_max_items"`
 	// DigestClasses are the Digest classes the console holds; the rest wake. Every class by default.
 	DigestClasses []string `json:"digest_classes"`
+	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
+	Tiering
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -88,6 +90,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
 	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
+	e.Tiering = parseTiering(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}

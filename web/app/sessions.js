@@ -280,6 +280,13 @@
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
+  // tierLine is what a session's card says of its tier (coordinators.md, "Tiers"): the tier, then the model and
+  // effort it ran with, or '' for a session launched at no tier.
+  function tierLine(s) {
+    if (!s.tier) return '';
+    return [s.tier, s.model || s.launch_model, s.effort || s.launch_effort].filter(Boolean).join(' · ');
+  }
+
   function radarCard(s, ctx) {
     var R = root.LabRadar;
     var st = R.steps(s);
@@ -302,6 +309,7 @@
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
+      tierLine(s) ? h('div', { class: 'rc-tier', text: tierLine(s), title: s.tier_reason || '' }) : null,
       s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
       h('dl', { class: 'rc-facts' },
@@ -893,6 +901,7 @@
         ['Project', s.project_id ? UI.link('#/projects/' + s.project_id, project || U.shortId(s.project_id)) : ''],
         ['Provider', h('span', null, UI.providerBadge(s.provider), (s.model ? ' · ' + s.model : '') + (s.effort ? ' · ' + s.effort : ''))],
         ['Kind and role', s.kind + ' · ' + s.role],
+        ['Tier', tierLine(s) ? tierLine(s) + (s.tier_reason ? ' — ' + s.tier_reason : '') : ''],
         ['Launched over', root.LabOverride.launchedOver(events)],
         ['State', s.state + (s.state_reason ? ' (' + s.state_reason + ')' : '') + ' since ' + U.clock(s.state_at) + (s.stalled ? ' · stalled' : '')],
         ['Last activity', s.last_activity_at ? U.ago(s.last_activity_at) + ' ago' : ''],

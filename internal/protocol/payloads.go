@@ -98,6 +98,11 @@ type SessionLaunchRequested struct {
 	// launched over (terminal.md, "Owner override").
 	Override   bool          `json:"override,omitempty"`
 	Overridden []LaunchBlock `json:"overridden,omitempty"`
+	// Tier is the tier the launch resolved, TierReason the coordinator's reason, and TierOverride the fields the launch
+	// set over the tier it named (coordinators.md, "Tiers").
+	Tier         string   `json:"tier,omitempty"`
+	TierReason   string   `json:"tier_reason,omitempty"`
+	TierOverride []string `json:"tier_override,omitempty"`
 }
 
 // LaunchStarted is the data of session.launch_started, uploaded by atcd when the tmux session exists.

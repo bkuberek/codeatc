@@ -77,3 +77,21 @@ test('the Economy group patches only the economy settings that changed', () => {
     { digest_max_items: 5, digest_classes: ['peer_notice', 'console_notice'] });
   assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
 });
+
+test('the Tiers group patches only the tier settings that changed, the tiers whole', () => {
+  const tiers = { light: { claude: { model: '', effort: '' }, codex: { model: '', effort: '' } }, coordinator: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: '', effort: 'low' } } };
+  const current = { tiers, tier_choice: 'coordinator', default_tier: 'standard', risk_labels: { security: 'deep', ui: 'standard' }, bugs_first: true, bug_labels: ['bug', 'regression'] };
+  const same = JSON.parse(JSON.stringify(current));
+  assert.equal(P.tiersPatch(current, same), null);
+  const edited = JSON.parse(JSON.stringify(current));
+  edited.tiers.light.claude = { model: 'haiku', effort: 'low' };
+  assert.deepEqual(P.tiersPatch(current, edited), { tiers: edited.tiers });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { tier_choice: 'fixed', bugs_first: false })), { tier_choice: 'fixed', bugs_first: false });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { risk_labels: P.riskLabels('security, db', 'ui') })), { risk_labels: { security: 'deep', db: 'deep', ui: 'standard' } });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { bug_labels: P.labelList(' defect, bug, defect ,') })), { bug_labels: ['defect', 'bug'] });
+});
+
+test('a label in both risk lists is deep', () => {
+  assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
+  assert.deepEqual(P.labelList(''), []);
+});

@@ -100,6 +100,7 @@ type issue struct {
 	Project                        *struct{ ID, Name string }
 	Assignee                       *struct{ ID, Name string }
 	Priority                       int
+	Estimate                       *float64
 	Parent                         *issueRef
 	Labels                         struct{ Nodes []struct{ Name string } }
 	InverseRelations               struct {
@@ -113,7 +114,7 @@ type issue struct {
 }
 
 const fields = `identifier title state { name type } team { key } project { id name }
-assignee { id name } priority parent { identifier }
+assignee { id name } priority estimate parent { identifier }
 labels(first: 20) { nodes { name } }
 inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } pageInfo { hasNextPage endCursor } }
 createdAt updatedAt completedAt canceledAt`
@@ -310,6 +311,10 @@ func (r *Reader) normalize(node issue, body bool) (protocol.WorkItem, error) {
 	if node.Priority >= 1 && node.Priority <= 4 {
 		p := node.Priority
 		item.Priority = &p
+	}
+	if node.Estimate != nil && *node.Estimate >= 0 && *node.Estimate <= protocol.MaxWorkEstimate {
+		e := *node.Estimate
+		item.Estimate = &e
 	}
 	if node.Assignee != nil {
 		item.Assignee = line(node.Assignee.Name, protocol.MaxWorkAssignee)

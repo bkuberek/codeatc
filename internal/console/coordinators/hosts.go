@@ -171,12 +171,15 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return protocol.ProjectSettings{}, err
 	}
+	// The model and effort a new coordinator starts with: the project's override, else the coordinator tier.
+	coordinatorModel, coordinatorEffort := coordinatorTier(p, deref(p.CoordinatorProvider))
 	out := protocol.ProjectSettings{
 		ID: p.ID, Slug: p.Slug, Name: p.Name, Repositories: []protocol.ProjectRepository{},
 		TrackerKind: p.TrackerKind, TrackerRef: deref(p.TrackerRef), MemoryKind: p.MemoryKind, MemoryRef: deref(p.MemoryRef), Autonomy: p.Autonomy,
 		Paused: p.Paused, MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy,
+		Tiers: p.EconomySettings().Project(),
 		Coordinator: protocol.ProjectCoordinator{
-			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), Effort: deref(p.CoordinatorEffort), LaneID: deref(p.CoordinatorLaneID),
+			Provider: deref(p.CoordinatorProvider), LaneID: deref(p.CoordinatorLaneID), Model: coordinatorModel, Effort: coordinatorEffort,
 			Machine: defaultMachine, Address: protocol.AddressCoordinator + p.Slug,
 		},
 		Limits: protocol.ProjectLimits{
@@ -252,7 +255,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	for _, r := range roles[p.ID] {
 		pr := protocol.ProjectRole{
 			MachineChoice: r.MachineChoice, Machine: r.Machine, Slug: r.Slug, Name: r.Name, Description: r.Description, Address: r.Address, Lifecycle: r.Lifecycle, Home: r.Home,
-			Provider: r.Provider, Model: r.Model, Effort: r.Effort, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Provider: r.Provider, Model: r.Model, Effort: r.Effort, Tier: r.Tier, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
 			Sessions: []protocol.ProjectRoleSession{},
 		}
 		for _, s := range r.Sessions {

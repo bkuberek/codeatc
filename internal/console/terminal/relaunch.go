@@ -145,6 +145,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
 		ServedLaneID: spec.ForLane, openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
 		repeat: &launchFolders{folder: last.Folder, folders: last.Folders},
+		Tier:   s.Tier, keepTier: true,
 	}
 	if s.Role == store.RoleDriven {
 		// A lane resumed here stays driven, the owner's own.

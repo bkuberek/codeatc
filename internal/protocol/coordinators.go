@@ -96,6 +96,10 @@ type LabLaunch struct {
 	// it here with 403 forbidden, from a coordinator and from the owner at a shell alike (terminal.md, "Owner
 	// override"). It is a field so the refusal is said, not a silent drop of an unknown field.
 	Override bool `json:"override,omitempty"`
+	// Tier is the tier the launch takes its model and effort from (coordinators.md, "Tiers"): light, standard or deep;
+	// a worker launch that names none takes the project's default_tier. TierReason is the coordinator's one line on why.
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tier_reason,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -105,6 +109,9 @@ func (l LabLaunch) Options() LaunchOptions {
 
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
+	if err := CheckTier(l.Tier, l.TierReason); err != nil {
+		return err
+	}
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
 		return err
 	}
@@ -662,6 +669,8 @@ type ProjectSettings struct {
 	ReviewPolicy string             `json:"review_policy"`
 	Coordinator  ProjectCoordinator `json:"coordinator"`
 	Limits       ProjectLimits      `json:"limits"`
+	// Tiers are the project's tiers and order of work (coordinators.md, "Tiers").
+	Tiers ProjectTiers `json:"tiers"`
 	// LiveWorkers and LaunchesLastHour are what the project uses of its limits now; PendingApprovals waits for the
 	// owner.
 	LiveWorkers      int `json:"live_workers"`
@@ -683,6 +692,8 @@ type ProjectFolder struct {
 
 // ProjectRole is one role of a project as atc_project shows it.
 type ProjectRole struct {
+	// Tier is the tier the role is bound to, empty when none (roles.md, "Tiers").
+	Tier                string               `json:"tier,omitempty"`
 	MachineChoice       string               `json:"machine_choice"`
 	Machine             string               `json:"machine"`
 	Slug                string               `json:"slug"`

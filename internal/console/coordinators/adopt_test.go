@@ -110,17 +110,26 @@ func TestAdoptAnObservedSessionAsCoordinator(t *testing.T) {
 	}
 	var out adopted
 	got.json(t, &out)
-	if deref(out.Project.CoordinatorLaneID) != lane || !out.Project.CoordinatorAdopted || len(out.MessageIDs) != 1 {
+	if deref(out.Project.CoordinatorLaneID) != lane || !out.Project.CoordinatorAdopted || len(out.MessageIDs) == 0 {
 		t.Fatalf("adopted = %+v", out)
 	}
 	s, _ := r.st.GetSession(t.Context(), lane)
 	if s.Role != store.RoleCoordinator {
 		t.Errorf("role = %s", s.Role)
 	}
-	msg, err := r.st.GetMessage(t.Context(), out.MessageIDs[0])
-	if err != nil || msg.FromKind != store.FromOwner || msg.Kind != store.MsgInstruction || deref(msg.ToLaneID) != lane ||
-		msg.Body != edited {
-		t.Errorf("brief message = %+v, %v", msg, err)
+	// A brief longer than one message goes in parts, in order (sendBrief); together they are what the owner gave.
+	var bodies []string
+	for _, id := range out.MessageIDs {
+		msg, err := r.st.GetMessage(t.Context(), id)
+		if err != nil || msg.FromKind != store.FromOwner || msg.Kind != store.MsgInstruction || deref(msg.ToLaneID) != lane {
+			t.Errorf("brief message = %+v, %v", msg, err)
+		}
+		bodies = append(bodies, msg.Body)
+	}
+	if len(bodies) == 1 && bodies[0] != edited ||
+		!strings.Contains(bodies[0], "The owner made this session the coordinator") ||
+		!strings.HasSuffix(bodies[len(bodies)-1], "Start with the open pull requests.") {
+		t.Errorf("brief messages = %q", bodies)
 	}
 
 	// atcd keeps reporting the session as it sees it, here in another project's directory: the role and the

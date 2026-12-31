@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -77,8 +78,10 @@ func Closed(state string) bool { return state == WorkDone || state == WorkCancel
 
 // Limits of the work item and the snapshot (work.md, "The work item").
 const (
-	MaxWorkItems         = 2000
-	MaxWorkTitle         = 300
+	MaxWorkItems = 2000
+	MaxWorkTitle = 300
+	// MaxWorkEstimate bounds an item's estimate, in the tracker's own unit.
+	MaxWorkEstimate      = 10000
 	MaxWorkLabels        = 20
 	MaxWorkLabel         = 64
 	MaxWorkAssignee      = 128
@@ -356,10 +359,13 @@ type WorkItem struct {
 	Ready       bool      `json:"ready"`
 	Head        *WorkHead `json:"head,omitempty"`
 	Priority    *int      `json:"priority,omitempty"`
-	Type        string    `json:"type,omitempty"`
-	Labels      []string  `json:"labels,omitempty"`
-	Assignee    string    `json:"assignee,omitempty"`
-	Parent      string    `json:"parent,omitempty"`
+	// Estimate is the tracker's own size of the item (work.md, "The work item"): a task file's estimate, Linear's
+	// estimate, or the Jira field the tracker configuration names. Absent when the tracker gives none.
+	Estimate *float64 `json:"estimate,omitempty"`
+	Type     string   `json:"type,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+	Assignee string   `json:"assignee,omitempty"`
+	Parent   string   `json:"parent,omitempty"`
 	// Kind is WorkKindOwner for an owner item, empty for every other item.
 	Kind      string   `json:"kind,omitempty"`
 	BlockedBy []string `json:"blocked_by,omitempty"`
@@ -404,6 +410,8 @@ func (w WorkItem) Validate() error {
 		return fmt.Errorf("item %s: state_label is too long", w.ID)
 	case w.Priority != nil && (*w.Priority < 0 || *w.Priority > 4):
 		return fmt.Errorf("item %s: priority is 0 to 4", w.ID)
+	case w.Estimate != nil && (*w.Estimate < 0 || *w.Estimate > MaxWorkEstimate || math.IsNaN(*w.Estimate)):
+		return fmt.Errorf("item %s: estimate is 0 to %d", w.ID, MaxWorkEstimate)
 	case len(w.Labels) > MaxWorkLabels:
 		return fmt.Errorf("item %s: at most %d labels", w.ID, MaxWorkLabels)
 	case (w.ProjectID != "" && !linearProjectPattern.MatchString(w.ProjectID)) || len(w.ProjectName) > 128 || strings.ContainsAny(w.ProjectName, "\r\n") || (w.ProjectName != "" && w.ProjectID == ""):

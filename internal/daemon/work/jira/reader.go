@@ -65,7 +65,7 @@ func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, erro
 	if r.config.Deployment == "data_center" {
 		endpoint = "/rest/api/2/search"
 	}
-	query := url.Values{"jql": {`project = "` + r.project + `" AND (statusCategory != Done OR resolved >= -14d) ORDER BY key ASC`}, "fields": {fields}}
+	query := url.Values{"jql": {`project = "` + r.project + `" AND (statusCategory != Done OR resolved >= -14d) ORDER BY key ASC`}, "fields": {r.fields()}}
 	var items []protocol.WorkItem
 	seenIDs, seenTokens := map[string]bool{}, map[string]bool{}
 	start := 0
@@ -91,7 +91,7 @@ func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, erro
 				continue
 			}
 			seenIDs[issue.Key] = true
-			items = append(items, issue.item(r.config.StateMap, false))
+			items = append(items, issue.item(r.config.StateMap, false, r.config.EstimateField))
 			added++
 			if len(items) == maxItems {
 				break
@@ -144,14 +144,14 @@ func (r *Reader) Item(ctx context.Context, id string) (protocol.WorkItem, error)
 		endpoint = "/rest/api/2/issue/"
 	}
 	var issue issue
-	err = r.get(ctx, auth, endpoint+id, url.Values{"fields": {fields + ",description"}}, &issue)
+	err = r.get(ctx, auth, endpoint+id, url.Values{"fields": {r.fields() + ",description"}}, &issue)
 	if err != nil {
 		return protocol.WorkItem{}, err
 	}
 	if issue.Key != id {
 		return protocol.WorkItem{}, failure("parse_failed")
 	}
-	return issue.item(r.config.StateMap, true), nil
+	return issue.item(r.config.StateMap, true, r.config.EstimateField), nil
 }
 
 func (r *Reader) validIssue(id string) bool {
@@ -244,4 +244,12 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 	frame := protocol.NewWorkSnapshot(time.Now().UnixMilli(), items, dropped, states)
 	frame.DroppedLowerBound = lowerBound
 	return frame, nil
+}
+
+// fields are the issue fields a read asks for: the estimate field too when the configuration names one.
+func (r *Reader) fields() string {
+	if r.config.EstimateField != "" {
+		return fields + "," + r.config.EstimateField
+	}
+	return fields
 }

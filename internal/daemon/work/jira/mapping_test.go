@@ -28,7 +28,7 @@ func TestRecordedMapping(t *testing.T) {
 			}
 			var states []string
 			for _, issue := range p.Issues {
-				item := issue.item(nil, false)
+				item := issue.item(nil, false, "")
 				if err := item.Validate(); err != nil {
 					t.Fatal(err)
 				}
@@ -41,7 +41,7 @@ func TestRecordedMapping(t *testing.T) {
 			if !reflect.DeepEqual(states, want) {
 				t.Fatalf("states %v, want %v", states, want)
 			}
-			first := p.Issues[0].item(nil, false)
+			first := p.Issues[0].item(nil, false, "")
 			if name == "cloud_last" {
 				if !first.Ready || len(first.BlockedBy) != 0 {
 					t.Fatalf("closed and outward links blocked readiness: %+v", first)
@@ -83,24 +83,48 @@ func TestDescriptionAndLimits(t *testing.T) {
 	if err := json.Unmarshal(fixture(t, "cloud_detail"), &i); err != nil {
 		t.Fatal(err)
 	}
-	if body := i.item(nil, true).Body; body != "Example description\nSecond line\nThird line" {
+	if body := i.item(nil, true, "").Body; body != "Example description\nSecond line\nThird line" {
 		t.Fatalf("body %q", body)
 	}
 	var p page
 	if err := json.Unmarshal(fixture(t, "data_center"), &p); err != nil {
 		t.Fatal(err)
 	}
-	if body := p.Issues[0].item(nil, true).Body; body != "Example description\nSecond line" {
+	if body := p.Issues[0].item(nil, true, "").Body; body != "Example description\nSecond line" {
 		t.Fatalf("body %q", body)
 	}
 	i.Key = "PRJ-1"
 	i.Fields.Summary = strings.Repeat("世", 200)
 	i.Fields.Description = json.RawMessage(`"` + strings.Repeat("a", protocol.MaxWorkBody+1) + `"`)
-	item := i.item(nil, true)
+	item := i.item(nil, true, "")
 	if err := item.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	if len(item.Body) != protocol.MaxWorkBody || len(item.Title) > protocol.MaxWorkTitle {
 		t.Fatal("limits not enforced")
+	}
+}
+
+// The Jira field estimate_field names is the item's estimate; without one, or with no number in it, the item has
+// none (work.md, "Jira").
+func TestTheEstimateField(t *testing.T) {
+	var i issue
+	if err := json.Unmarshal([]byte(`{"key":"PRJ-1","fields":{"summary":"x","status":{"name":"To Do","statusCategory":{"key":"new"}},"customfield_10016":3.5,"customfield_2":"big"}}`), &i); err != nil {
+		t.Fatal(err)
+	}
+	if e := i.item(nil, false, "customfield_10016").Estimate; e == nil || *e != 3.5 {
+		t.Fatalf("estimate = %v", e)
+	}
+	for _, field := range []string{"", "customfield_2", "customfield_9"} {
+		if e := i.item(nil, false, field).Estimate; e != nil {
+			t.Errorf("%q: estimate %v, want none", field, *e)
+		}
+	}
+	if _, err := ParseConfig("PRJ", json.RawMessage(`{"url":"https://jira.example.com","token_file":"/home/user/token","deployment":"cloud","estimate_field":"summary"}`)); err == nil {
+		t.Error("an estimate_field that is no custom field was taken")
+	}
+	r, err := New("PRJ", Config{URL: "https://jira.example.com", TokenFile: "/home/user/token", Deployment: "cloud", EstimateField: "customfield_10016"}, nil)
+	if err != nil || !strings.HasSuffix(r.fields(), ",customfield_10016") {
+		t.Fatalf("fields = %v, %v", r, err)
 	}
 }
