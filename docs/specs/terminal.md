@@ -501,11 +501,12 @@ An attach's PTY resizes (interactive resize frames, and the read-only window-siz
 - The tmux detach key (`Ctrl-b d`) ends the client. `atcd` sends `{"type":"exit","reason":"detached"}`, and the console closes the browser socket with `1000`.
 - When the session ends, `atcd` sends `exit` with `session_ended`, and the console closes with code `4409`. A session whose process died keeps its dead pane, and an attached client keeps showing it; the client ends when the session is closed.
 - An attach to a session that is not there ends at once with `not_found`, which the console closes with `4409` too. An attach that `atcd` cannot start ends with `error` and `4000`.
+- When the owner's sign-in session ends (sign-out, or its 12 hours), the console closes the browser socket with `4401` and the relay with `1000` ([security.md](./security.md#sign-in-and-sessions)); the page goes to the sign-in page instead of reconnecting.
 - Both ends ping every 15 seconds, the browser's socket as well as `atcd`'s. An `atcd` that stops answering ends the attach with `4504`, one whose socket drops with no exit frame with `4000`, and a console that shuts down closes the socket with `1001`.
 
 Restarts: a console restart drops every socket. The browser page reconnects after 1 second, doubling to at most 10 seconds, for as long as it stays open, and attaches again to the same process. An `atcd` restart ends its PTYs and tmux clients but not the sessions; the console closes the browser socket with code `4000`, and the page reconnects the same way.
 
-Close codes: `1000` normal, `4000` relay failed, `4409` session ended, `4504` machine unreachable, and `1001` (going away) when the console shuts down.
+Close codes: `1000` normal, `4000` relay failed, `4401` sign-in session ended, `4409` session ended, `4504` machine unreachable, and `1001` (going away) when the console shuts down.
 
 The console keeps relays in memory. A machine holds at most 16 and a session at most 4 `attach` relays; past either, the attach is refused with `409 too_many_relays` before the upgrade. `atcd` opens a relay item once: the journal records `relay:<relay_id>`, an item whose time passed is not dialed, and one the console answers `404 not_found` is dropped. A relay socket that dies leaves its viewers to reconnect, and `atcd` ends its PTY client with `SIGTERM` and `SIGKILL` 2 seconds later.
 

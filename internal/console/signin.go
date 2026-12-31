@@ -142,6 +142,7 @@ func (c *Console) signOut(w http.ResponseWriter, r *http.Request, owner Owner) e
 	if err := c.st.DeleteOwnerSession(r.Context(), owner.sessionDigest); err != nil {
 		return err
 	}
+	c.holds.end(owner.sessionDigest)
 	http.SetCookie(w, c.sessionCookie(r, "", -1))
 	c.log.Info("owner signed out", "login", owner.Login)
 	return nil
