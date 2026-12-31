@@ -1,26 +1,14 @@
 package store_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 func TestMigration0024PreservesRolesAndReferences(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
+	s := storetest.OpenAt(t, newestMigration(t))
 	ctx := t.Context()
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(s.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MigrateWith(ctx, migrations[:len(migrations)-1]); err != nil {
-		t.Fatal(err)
-	}
 	for _, sql := range []string{
 		`INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES ('project', 'example', 'Example', 1, 1)`,
 		`INSERT INTO machines (id, name, created_at, updated_at) VALUES ('machine', 'alpha', 1, 1)`,
