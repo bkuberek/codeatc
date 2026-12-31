@@ -21,6 +21,17 @@ const maxLaunches = 2
 
 // The keys under which desired-state items are recorded in the journal (worker-protocol.md, "Desired state").
 func launchKey(launchID string) string { return "launch:" + launchID }
+
+// worktreeAddedKey records that a launch added its worktree, with addedWithBranch when it made the branch too and
+// addedOnBranch when the branch was there, so a retry after an atcd restart knows the worktree is its own
+// (terminal.md, "Launch flow").
+func worktreeAddedKey(launchID string) string { return "worktree_added:" + launchID }
+
+const (
+	addedWithBranch = "new_branch"
+	addedOnBranch   = "branch"
+)
+
 func stopKey(laneID string, generation int) string {
 	return fmt.Sprintf("stop:%s:%d", laneID, generation)
 }
@@ -47,6 +58,9 @@ type Handler struct {
 
 	mu       sync.Mutex
 	inflight map[string]bool
+	// launching counts, for each lane, the launches of it in progress, from the start of the launch to its end: an
+	// owner's worktree removal of the lane is refused meanwhile (terminal.md, "Worktrees").
+	launching map[string]int
 	// starting holds, for each lane whose launch is still in its start watch, that launch's ID: the start watch alone
 	// reports a CLI that dies then, as exited_at_start, and the upkeep leaves the lane alone until it is over.
 	starting map[string]string
@@ -68,6 +82,14 @@ type Handler struct {
 	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
 	// cleanup lock and before it checks whether the launch is still its to report.
 	watchLocked func(laneID string)
+	// removalLocking, when set by a test, runs in an owner's worktree removal before it takes the removal locks.
+	removalLocking func(laneID string)
+	// worktreeReused, when set by a test, runs in a launch that found its worktree already there, once it decided to
+	// reuse it.
+	worktreeReused func(laneID string)
+	// stopClosing, when set by a test, runs in a stop after it reported the end and closed the tmux session, with
+	// phase "close" before it closes the stopped launch's entry and "closed" once it did.
+	stopClosing func(laneID, phase string)
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.
@@ -83,7 +105,7 @@ var _ daemon.Binder = (*Handler)(nil)
 func New(cfg Config) *Handler {
 	cfg = cfg.withDefaults()
 	return &Handler{
-		cfg: cfg, inflight: map[string]bool{}, starting: map[string]string{}, cwdLocks: map[string]chan struct{}{},
+		cfg: cfg, inflight: map[string]bool{}, launching: map[string]int{}, starting: map[string]string{}, cwdLocks: map[string]chan struct{}{},
 		slots: make(chan struct{}, maxLaunches),
 	}
 }
@@ -337,4 +359,25 @@ func (h *Handler) idleStopAllowed(item protocol.StopItem) bool {
 		IdleStopAllowed(context.Context, string, int, int64) bool
 	})
 	return ok && guard.IdleStopAllowed(h.ctx, item.LaneID, item.Generation, item.IdleStateAt)
+}
+
+// beginLaunch notes a launch of the lane in progress, until the function it returns is called.
+func (h *Handler) beginLaunch(laneID string) (end func()) {
+	h.mu.Lock()
+	h.launching[laneID]++
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.launching[laneID]--; h.launching[laneID] <= 0 {
+			delete(h.launching, laneID)
+		}
+	}
+}
+
+// launchInProgress says whether a launch of the lane is in progress.
+func (h *Handler) launchInProgress(laneID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.launching[laneID] > 0
 }

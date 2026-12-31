@@ -7,7 +7,7 @@
   var D = root.LabUsageData, C = root.LabCharts;
   var ESTIMATE = 'API-equivalent (estimate)';
   var RANGES = [['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days (daily)']];
-  var TABS = [['overview', 'Usage'], ['subscriptions', 'Subscriptions'], ['sessions', 'Sessions'], ['windows', 'Subscription windows'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['history', 'History'], ['fleet', 'Fleet']];
+  var TABS = [['overview', 'Usage'], ['subscriptions', 'Subscriptions'], ['sessions', 'Sessions'], ['tasks', 'Per task'], ['windows', 'Subscription windows'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['history', 'History'], ['fleet', 'Fleet']];
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -90,8 +90,12 @@
     function renderFilters() {
       filters.textContent = '';
       filters.appendChild(select('Range', state.range, RANGES, function (v) { state.range = v; save(); render(); }));
-      filters.appendChild(select('Provider', state.provider, [['', 'All'], ['claude', 'Claude Code'], ['codex', 'Codex']], function (v) { state.provider = v; save(); render(); }));
-      filters.appendChild(select('Machine', state.machine, [['', 'All']].concat(machines.map(function (m) { return [m.name, m.name]; })), function (v) { state.machine = v; save(); render(); }));
+      // The Per task ledger reads every provider and machine (metrics.md, "Spend per task"), so its tab shows only the
+      // filters it applies.
+      if (state.tab !== 'tasks') {
+        filters.appendChild(select('Provider', state.provider, [['', 'All'], ['claude', 'Claude Code'], ['codex', 'Codex']], function (v) { state.provider = v; save(); render(); }));
+        filters.appendChild(select('Machine', state.machine, [['', 'All']].concat(machines.map(function (m) { return [m.name, m.name]; })), function (v) { state.machine = v; save(); render(); }));
+      }
       var project = el('label', 'filter');
       project.appendChild(el('span', null, 'Project'));
       var input = document.createElement('input');
@@ -507,6 +511,46 @@
       }).catch(fail);
     }
 
+    // perTask draws the spend-per-task ledger (metrics.md, "Spend per task"): per project, the spend of a task
+    // delivered and the coordinator's share; the items; each coordinator's wakes by class and sender; and each
+    // subscription window's points per dollar. The ledger reads 30 days at most, so the 90-day choice reads 30.
+    function perTask() {
+      var params = { range: state.range === '90d' ? '30d' : state.range, project: state.project === 'unassigned' ? '' : state.project };
+      var usd = function (v) { return v === null || v === undefined ? 'n/a' : D.formatValue(v, 'usd'); };
+      Promise.all([get('/v1/usage/tasks', params), get('/v1/usage/wakes', params)]).then(function (r) {
+        var ledger = r[0], wakes = r[1];
+        var s = section('Per task');
+        note(s, 'Every session on a work item, every review of it and the coordinator turns of its project. ' +
+          'A task is delivered when its newest report says done or in review. ' + ESTIMATE + ' throughout.');
+        if (!ledger.projects.length) { note(s, 'No session worked on an item in this range.'); }
+        else {
+          s.appendChild(table('Projects', ['Project', 'Tasks', 'Delivered', 'Per task delivered', 'Coordinator per task', 'Coordinator share', 'Wakes per task', 'Review rounds', 'Same-tier retries'],
+            ledger.projects.map(function (p) {
+              return [p.project, p.tasks, p.delivered, usd(p.cost_per_delivered), usd(p.coordinator_cost_per_delivered), D.shareLabel(p.coordinator_share),
+                p.wakes_per_delivered === null ? '' : D.formatNumber(p.wakes_per_delivered), p.review_rounds, p.same_tier_retries];
+            })));
+          s.appendChild(table('Tasks', ['Project', 'Item', 'Outcome', 'Attempts', 'Tokens', ESTIMATE, 'Window points'],
+            ledger.tasks.map(function (t) {
+              return [t.project, t.item, t.outcome + (t.report ? ' (' + t.report + ')' : ''), D.taskAttemptsLabel(t), D.formatNumber(t.total_tokens), usd(t.cost_usd), D.windowPointsLabel(t.window_points)];
+            })));
+        }
+        var w = section('Coordinator wakes');
+        if (!wakes.coordinators.length) note(w, 'No message reached a coordinator in this range.');
+        else w.appendChild(table(null, ['Coordinator', 'Project', 'Wakes', 'Wake', 'Digest', 'Console', 'Senders'],
+          wakes.coordinators.map(function (c) {
+            return [c.handle, c.project, c.total, c.by_class.wake, c.by_class.digest, c.by_class.console,
+              c.senders.slice(0, 4).map(function (x) { return x.name + ' ' + x.message_kind + ' ×' + x.count; }).join(', ')];
+          })));
+        var p = section('Window points per dollar');
+        note(p, 'Points of a subscription window one estimated dollar took: a reading is a lower bound, so this overstates what CodeATC\'s own dollar costs.');
+        if (!ledger.windows.length) note(p, 'No subscription window has two readings of one reset period in this range.');
+        else p.appendChild(table(null, ['Subscription', 'Window', 'Periods', 'Points', ESTIMATE, 'Points per $'],
+          ledger.windows.map(function (x) {
+            return [x.subscription_name || x.subscription_id, x.window, x.periods, D.formatNumber(x.points), usd(x.cost_usd), x.points_per_usd === null ? 'n/a' : D.formatNumber(x.points_per_usd)];
+          })));
+      }).catch(fail);
+    }
+
     function fail(e) { content.appendChild(el('div', 'error', 'The usage views could not load: ' + e.message)); }
 
     function render() {
@@ -516,7 +560,7 @@
       content.textContent = '';
       renderTabs();
       renderFilters();
-      ({ overview: overview, subscriptions: subscriptionManager, sessions: sessions, windows: windows, claude: claude, codex: codex, history: history, fleet: fleet })[state.tab]();
+      ({ overview: overview, subscriptions: subscriptionManager, sessions: sessions, tasks: perTask, windows: windows, claude: claude, codex: codex, history: history, fleet: fleet })[state.tab]();
     }
 
     get('/v1/machines').then(function (r) { machines = (r.machines || []).filter(function (m) { return m.status !== 'revoked'; }); }).catch(function () { /* filters still work with no list */ }).then(render);

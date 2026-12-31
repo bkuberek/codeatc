@@ -135,7 +135,12 @@ func parseInterspersed(flags *flag.FlagSet, args []string) ([]string, error) {
 		if err := flags.Parse(args); err != nil {
 			return nil, err
 		}
-		args = flags.Args()
+		rest := flags.Args()
+		if endedAtTerminator(flags, args[:len(args)-len(rest)]) {
+			// A lone "--" ended the flags: everything after it is the body, whatever it looks like.
+			return append(words, rest...), nil
+		}
+		args = rest
 		if len(args) == 0 {
 			break
 		}
@@ -144,7 +149,6 @@ func parseInterspersed(flags *flag.FlagSet, args []string) ([]string, error) {
 			args = args[1:]
 			continue
 		}
-		// flags.Parse stopped at "--": everything after it is the body.
 		break
 	}
 	return append(words, args...), nil
@@ -206,4 +210,25 @@ func describeError(client *localapi.Client, err error) string {
 		text += fmt.Sprintf(" (try again in %s)", refused.RetryAfter.Round(time.Second))
 	}
 	return refused.Detail.Code + ": " + text
+}
+
+// endedAtTerminator says whether the arguments a Parse call consumed end with the "--" that terminates the flags, and
+// not with a "--" that is the value of a flag such as --to. It walks the words forward, because the word before the
+// "--" may itself be the value of an earlier flag (--to --kind --).
+func endedAtTerminator(flags *flag.FlagSet, consumed []string) bool {
+	for i := 0; i < len(consumed); i++ {
+		word := consumed[i]
+		if word == "--" {
+			return i == len(consumed)-1
+		}
+		if !strings.HasPrefix(word, "-") || strings.Contains(word, "=") {
+			continue
+		}
+		if f := flags.Lookup(strings.TrimLeft(word, "-")); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next word is this flag's value, whatever it spells
+			}
+		}
+	}
+	return false
 }

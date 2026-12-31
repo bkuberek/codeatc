@@ -99,7 +99,7 @@ Directed links use `sourceToTarget` for OUTWARD and `targetToSource` for INWARD.
 A `depends on` link contributes each unresolved target as a blocker, even outside
 the fetched project or page; a resolved target never blocks. A `subtask of` link
 supplies the parent. Inverse and unrelated links never block. Missing resolution
-information is conservatively unresolved. Ready means `todo` with no open blockers.
+information is conservatively unresolved. An open `depends on` target whose ID the reader cannot use (an underscore or a short name over ten characters) is listed in `unresolved`, never skipped, and the item is not ready. Ready means `todo` with no open blockers and nothing `unresolved`.
 List results omit descriptions; detail bodies and all metadata obey work item limits.
 
 The `tracker_youtrack.tmpl` brief tells the coordinator to find unresolved issues
@@ -158,7 +158,7 @@ A new project hub becomes shared only after its initial session and owner-reques
 The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
 
 1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
-2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub, Linear, YouTrack, and Jira. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub, Linear, YouTrack, and Jira. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic. An item that does not validate on the wire (an ID or path with a control character, a field past its limit) is left out of the snapshot and counted in `dropped`, and `atcd` logs the first one; a snapshot that still does not validate is sent as a `parse_failed` error frame naming the fault, and an item request whose item does not validate is answered with a `parse_failed` error for its `req_id`. One bad item never leaves the relay silent.
 3. The console keeps the latest snapshot in memory per project, joins sessions onto the items ([Sessions on an item](#sessions-on-an-item)) and sends it to the project's viewers as a server-sent event.
 4. **Refresh** in the view, and an `atc_progress` of a session of the project, send a `refresh` frame; `atcd` reads at once, at most once every 2 seconds per relay (a refresh inside the 2 seconds runs at its end).
 5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
@@ -183,7 +183,7 @@ Frames, besides the relay's common `ack`, `error` and `exit`:
 | `atcd` to console | `item_result` | `req_id`, `item` (with `body` and `checklist`) |
 | `atcd` to console | `error` | `req_id` (for an `item`), `code`, `message` |
 
-An `error` without `req_id` is a failed read; the console keeps the last good snapshot and shows the error beside it. `atcd` sends an error frame, like a snapshot, only when it differs from the last one sent. The codes: `bd_missing`, `bd_failed`, `database_not_found`, `checkout_missing`, `glob_matched_nothing`, `file_refused` (a match the path check refuses, with the file's path relative to the checkout), `parse_failed` (with the file), `too_many_files`, `not_found` (an item), `invalid`.
+An `error` without `req_id` is a failed read; the console keeps the last good snapshot and shows the error beside it. `atcd` sends an error frame, like a snapshot, only when it differs from the last one sent. The codes: `bd_missing`, `bd_failed`, `database_not_found`, `checkout_missing`, `glob_matched_nothing`, `file_refused` (a match the path check refuses, with the file's path relative to the checkout, quoted with escapes when it is no valid path), `parse_failed` (with the file), `too_many_files`, `not_found` (an item), `invalid`.
 
 The console waits 10 seconds for the socket to open (`machine_unreachable`), then 45 seconds for its first snapshot or error without `req_id`. A silent open relay is closed, the view stops reading and shows `machine_unreachable` with a message naming the tracker machine and the missing answer; the normal retry applies. Refresh after a failure immediately requests a new relay instead of waiting for the retry interval. The initial-answer deadline applies only to the live Work hub; folder checks and one-shot reads retain their own request deadlines. An answer already accepted is not relabeled as an initial-answer timeout if the timer fired concurrently. After that first answer, unchanged trackers may remain silent indefinitely. An `atcd` that knows no `work` relay ignores the item until it expires: the view then says the tracker machine's `atcd` must be upgraded (`atcd` names `work` in its manifest's `features`, and the console asks only a machine whose current session names it).
 
@@ -208,7 +208,7 @@ A reader is built from the relay’s `work` part and its optional checkout. Loca
 
 ### Limits
 
-At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed` for local trackers, `unreachable` for an API tracker). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
+At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed` for local trackers, `unreachable` for an API tracker). A running read or item read never stops `atcd` reading the relay socket: it answers pings and takes `refresh` and `item` frames during the read. A `refresh` keeps only the latest `branches`, and the next read or item read hands them to the reader before it starts; hints that arrive during a read apply from the next one. A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
 
 ## API tracker credentials and transport
 
@@ -359,9 +359,9 @@ A declared state is matched in lowercase, trimmed, with `_` and `-` as spaces:
 
 Task files are read by `internal/daemon/work/files`, the read-only file reader that the file browser (F2) will use too:
 
-- The glob is expanded with `filepath.Glob` against the checkout (`**` is not supported, and `*` does not cross a `/`, so `odd/tasks/*.md` reads only the directory's top-level files and never a subfolder such as `odd/tasks/archive/`). Each match is resolved to its real path, and is read only when the real path is inside the checkout's real path, ends in `.md`, has no `.git` element, and passes the attachment path check (`attachpath.Rules.Check`: the credential directories, `.env*`, `*.key`, `*.pem`, `auth.json`, `.credentials.json`, `id_*`). A refused match is skipped and named in the snapshot's error only when nothing else was read.
+- The glob is expanded with `filepath.Glob` against the checkout (`**` is not supported, and `*` does not cross a `/`, so `odd/tasks/*.md` reads only the directory's top-level files and never a subfolder such as `odd/tasks/archive/`). Each match is resolved to its real path, and is read only when the real path is inside the checkout's real path, ends in `.md`, has no `.git` element, and passes the attachment path check (`attachpath.Rules.Check`: the credential directories, `.env*`, `*.key`, `*.pem`, `auth.json`, `.credentials.json`, `id_*`), and when its path relative to the checkout is one the wire carries (`protocol.ValidBrowsePath`: valid UTF-8 and no control character), since that path is the item's `path` and its stem the item's ID. A refused match is skipped and named in the snapshot's error only when nothing else was read.
 - The file is opened with `O_NOFOLLOW`, and read only when `fstat` gives the device and inode that `lstat` of the real path gave and it is a regular file of at most 256 KiB, or 4 MiB for the one file of the table layout, which holds every item (the ledger of a real project was 1.2 MB).
-- At most 1,000 matches and 8 MiB a read; more is `too_many_files`.
+- At most 1,000 matches and 8 MiB a read; more is `too_many_files`. The 8 MiB are the sizes `lstat` gave of every match the checks let through, summed before any file is read, so the limit holds on every read, whether a file is parsed again or comes from the cache below.
 - Between reads, a file whose size and modification time did not change is not parsed again: its last items are kept in memory.
 
 ## Sessions on an item
@@ -369,10 +369,10 @@ Task files are read by `internal/daemon/work/files`, the read-only file reader t
 The console joins sessions onto items, from data it has, in this order, and marks where each link came from (`via`):
 
 1. **`issue`**: the session's `issue_ref` equals the item's ID (a managed launch's issue, or what the session last named with `atc_progress`).
-2. **`assignee`**: the item's `assignee` equals the session's handle (a Beads claim under `BEADS_ACTOR`, a task file's `owner`, a ledger table's heading).
+2. **`assignee`**: the item's `assignee` equals the session's handle (a Beads claim under `BEADS_ACTOR`, a task file's `owner`, a ledger table's heading). When several items name the handle, the session is on the one with the longest ID (a tie goes to the smaller ID), as the branch rule picks.
 3. **`branch`**: the session's branch is `lab/<id>`, `<id>`, or starts with `<id>-` (the brief's older form), case ignored, for an ID of at least 3 characters.
 
-The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
+The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project, a change inside the 5 seconds being read at their end rather than waiting for a later change; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
 
 Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`, and `work_done` and `work_total` while it has steps) when it made one.
 
@@ -386,15 +386,15 @@ Each attached request is `{"id", "kind", "question", "options", "expires_at", "s
 
 | Tool | `atc` | Body |
 |---|---|---|
-| `atc_progress {item?, state?, note?, done?, total?}` | `atc progress [--item <id>] [--state <state>] [--done <n> --total <n>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes; `done` and `total` whole numbers, given together, with `0 <= done <= total` and `1 <= total <= 10000` |
+| `atc_progress {item?, state?, note?, done?, total?}` | `atc progress [--item <id>] [--state <state>] [--done <n> --total <n>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes of UTF-8 with no control character; `done` and `total` whole numbers, given together, with `0 <= done <= total` and `1 <= total <= 10000` |
 
 It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note", "done", "total"}`, the last two only when given), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
 
 - It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note`, `work_done`, `work_total` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note; one without `done` and `total` keeps the steps, unless it names another item than the stored one, which clears them (the steps were the last item's). It **never writes to the tracker**.
 - **Steps** are how far the session is through its item: `done` of `total`, which the session counts itself (the steps of its plan, the boxes of its task file's checklist). They are optional, for a session that knows its step count; the [radar](./console-api.md#web-ui) places a session by them. `done` without `total`, or the reverse, `total` under 1 or over 10000, and `done` under 0 or over `total` are `400 invalid`. The steps never change the state: a session says `done` with `state` too.
 - At least one of the four (item, state, note, steps) is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
-- The note is redacted as a message body is ([security.md](./security.md#secrets-in-data)), and one line: a line break is `400 invalid`.
-- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state`, `work_note` and steps writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`, and `done` and `total` while there are steps; never the note), and pokes the project's open `work` relay with a `refresh`.
+- The note is redacted as a message body is ([security.md](./security.md#secrets-in-data)), and one line: a control character (a line break, a tab, a null) or text that is not UTF-8 is `400 invalid`.
+- **Writes only on change.** The call reads the session's row inside its write transaction, which takes the events lock first (on SQLite the single writer serializes), so two overlapping calls of one lane run one after the other and the second starts from the first's result: neither change is lost. A call that repeats the stored `issue_ref`, `work_state`, `work_note` and steps writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`, and `done` and `total` while there are steps; never the note), and pokes the project's open `work` relay with a `refresh`.
 - At most 60 calls an hour per lane (`429 limit_reached`), counted in memory, changed or not.
 - Only a session with a lane calls it, for itself: the owner at a shell is `403 forbidden` with the message `atc_progress reports a session's own work; the owner changes items in the tracker`, and an ended lane is `409 lane_ended`.
 - The answer: `200 {"lane_id", "item", "state", "note", "done", "total", "changed"}`, without `done` and `total` while the session has no steps. `atc progress` prints it as `bd-42: in review (3 of 7) — PR #41 open`.
@@ -499,7 +499,7 @@ The console's Postgres is shared with other applications. This feature writes no
 
 | Operation | Database cost |
 |---|---|
-| A Work view open | One read of the project's work sessions, of its open requests that name an item, and of the project, again after a change the console commits, at most every 5 seconds per project |
+| A Work view open | One read of the project's work sessions, of its open requests that name an item, and of the project, again after a change the console commits, at most every 5 seconds per project (a change inside the 5 seconds is read at their end) |
 | A snapshot that changes nothing | Nothing: `atcd` sends no frame |
 | A snapshot whose summary is unchanged | Nothing |
 | The project list | One read of `project_work` (a row per project) |
@@ -534,7 +534,6 @@ Browser tests wait for the requested item and its owner request in the current s
 
 ## Deferred
 
-- Linear and Jira (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
 - Editing items from the console.
 
 
@@ -581,9 +580,8 @@ Cloud uses GET `/rest/api/3/search/jql` and sequential `nextPageToken` paging,
 ending on `isLast: true`, a missing token, or 500 unique items. A repeated token
 or duplicate-only page fails rather than presenting a partial ready queue.
 Data Center uses GET `/rest/api/2/search`, advancing `startAt` by the number
-returned, ending at `total` or an empty page. Both request open issues and issues
-resolved in the last 14 days with a bounded project JQL, and poll every 60 seconds.
-A short Cloud page is not the end when it carries a new cursor. Both deployments retain at most 500 unique items. At that cap, Cloud reports `dropped = 1` with `dropped_lower_bound = true` when its final page has a next cursor and is not last; an explicitly final page reports zero, including exactly 500 issues. Data Center reports the remaining `total - startAt - returned` count. Snapshot, API adaptation, and relay framing preserve the count and lower-bound flag without shared mutable pagination state.
+returned, ending at `total` or an empty page. Both read in two passes that share one 500-item budget, and poll every 60 seconds: first every issue whose status category is not Done (`ORDER BY key ASC`), then the issues resolved in the last 14 days (`statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC, key DESC`), newest first. Open issues therefore never lose their place to closed ones. When the open pass uses the whole budget, the closed pass is a one-issue probe: any closed issue it finds is counted as dropped (Cloud: `dropped = 1` with `dropped_lower_bound = true`; Data Center: its `total`).
+A short Cloud page is not the end when it carries a new cursor. Both deployments retain at most 500 unique items. At that cap (the two passes together), Cloud reports `dropped = 1` with `dropped_lower_bound = true` when its final page has a next cursor and is not last; an explicitly final page reports zero, including exactly 500 issues. Data Center reports the remaining `total - startAt - returned` count of the pass that stopped, plus the closed total when the open pass filled the budget. Cloud skips the closed probe once the open pass already reported a lower bound. Snapshot, API adaptation, and relay framing preserve the count and lower-bound flag without shared mutable pagination state.
 
 Mapping uses `status.statusCategory.key`: `new` maps to `todo` (`Backlog` by
 name maps to `backlog`), `indeterminate` to `in_progress` (`review` in the name
