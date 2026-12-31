@@ -731,14 +731,17 @@ func TestMigration0041AcrossHomesProjectsAndWorktrees(t *testing.T) {
 	}
 }
 
-// laterProjectColumns are the project columns that migrations after the ones these tests stop at add, and that this
+// laterProjectColumns are the project, session and role columns that migrations after the ones these tests stop at add, and that this
 // release's project queries read: a fixture written by this store before such a migration needs them, and drops them
 // again before the migrations run.
-var laterProjectColumns = []struct{ name, def string }{
-	{"trust_own_worktrees", "BOOLEAN NOT NULL DEFAULT TRUE"}, // 0049
-	{"done_keep_days", "INTEGER NOT NULL DEFAULT 7"},         // 0051
-	{"done_max_items", "INTEGER NOT NULL DEFAULT 20"},        // 0051
-	{"economy", "JSONB NOT NULL DEFAULT '{}'"},               // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+var laterProjectColumns = []struct{ table, name, def string }{
+	{"projects", "trust_own_worktrees", "BOOLEAN NOT NULL DEFAULT TRUE"}, // 0049
+	{"projects", "done_keep_days", "INTEGER NOT NULL DEFAULT 7"},         // 0051
+	{"projects", "done_max_items", "INTEGER NOT NULL DEFAULT 20"},        // 0051
+	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},               // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+	{"sessions", "tier", "TEXT NOT NULL DEFAULT ''"},                     // 0054
+	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"},              // 0057
+	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},                // 0057
 }
 
 type rawExecer interface {
@@ -748,7 +751,7 @@ type rawExecer interface {
 func addLaterProjectColumns(t *testing.T, st rawExecer) {
 	t.Helper()
 	for _, c := range laterProjectColumns {
-		if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN "+c.name+" "+c.def); err != nil {
+		if err := st.RawExec(t.Context(), "ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.def); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -757,7 +760,7 @@ func addLaterProjectColumns(t *testing.T, st rawExecer) {
 func dropLaterProjectColumns(t *testing.T, st rawExecer) {
 	t.Helper()
 	for _, c := range laterProjectColumns {
-		if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN "+c.name); err != nil {
+		if err := st.RawExec(t.Context(), "ALTER TABLE "+c.table+" DROP COLUMN "+c.name); err != nil {
 			t.Fatal(err)
 		}
 	}

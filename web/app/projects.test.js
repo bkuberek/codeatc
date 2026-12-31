@@ -124,3 +124,28 @@ test('a blank Economy field saves its default, never 0', () => {
   // A blank field whose setting is at its default already changes nothing.
   assert.equal(P.economyPatch(defaults, { digest_hold_minutes: '', digest_max_items: '', digest_classes: all }, defaults), null);
 });
+
+test('the Tiers group patches only the tier settings that changed, the tiers as their non-default cells', () => {
+  const tiers = { light: { claude: { model: '', effort: '' }, codex: { model: '', effort: '' } }, coordinator: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: '', effort: 'low' } } };
+  const current = { tiers, tier_choice: 'coordinator', default_tier: 'standard', risk_labels: { security: 'deep', ui: 'standard' }, bugs_first: true, bug_labels: ['bug', 'regression'] };
+  const same = JSON.parse(JSON.stringify(current));
+  assert.equal(P.tiersPatch(current, same, tiers), null);
+  const edited = JSON.parse(JSON.stringify(current));
+  edited.tiers.light.claude = { model: 'haiku', effort: 'low' };
+  // Only the cell the owner changed is stored: the coordinator tier left at its default is not pinned.
+  assert.deepEqual(P.tiersPatch(current, edited, tiers), { tiers: { light: { claude: { model: 'haiku', effort: 'low' } } } });
+  // A stored cell that differs stays in the patch, which replaces the key; one put back to its default leaves it.
+  const pinned = JSON.parse(JSON.stringify(edited));
+  pinned.tiers.coordinator.codex = { model: '', effort: 'high' };
+  assert.deepEqual(P.tiersPatch(edited, pinned, tiers), { tiers: { light: { claude: { model: 'haiku', effort: 'low' } }, coordinator: { codex: { model: '', effort: 'high' } } } });
+  // Every cell back at its default resets the stored tiers.
+  assert.deepEqual(P.tiersPatch(edited, same, tiers), { tiers: null });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { tier_choice: 'fixed', bugs_first: false })), { tier_choice: 'fixed', bugs_first: false });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { risk_labels: P.riskLabels('security, db', 'ui') })), { risk_labels: { security: 'deep', db: 'deep', ui: 'standard' } });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { bug_labels: P.labelList(' defect, bug, defect ,') })), { bug_labels: ['defect', 'bug'] });
+});
+
+test('a label in both risk lists is deep', () => {
+  assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
+  assert.deepEqual(P.labelList(''), []);
+});

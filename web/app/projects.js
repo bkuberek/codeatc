@@ -80,6 +80,70 @@
     return any ? patch : null;
   }
 
+  // TIERS are the tiers of coordinators.md, "Tiers", with the words Settings shows for each; TIER_PROVIDERS the
+  // providers each tier has an entry for.
+  var TIERS = [
+    ['light', 'Light', 'specified, local, checkable work'], ['standard', 'Standard', 'specified features and fixes'],
+    ['deep', 'Deep', 'design, cross-cutting and risky work'], ['coordinator', 'Coordinator', 'the coordinator itself'],
+  ];
+  var TIER_PROVIDERS = [['claude', 'Claude'], ['codex', 'Codex']];
+
+  // labelList reads a comma-separated list of labels: trimmed, without blanks or repeats.
+  function labelList(text) {
+    var out = [];
+    String(text || '').split(',').forEach(function (l) { l = l.trim(); if (l && out.indexOf(l) < 0) out.push(l); });
+    return out;
+  }
+
+  // riskLabels is the risk_labels map the two label lists make: deep for the first, standard (never light) for the
+  // second; a label in both is deep.
+  function riskLabels(deep, standard) {
+    var out = {};
+    labelList(standard).forEach(function (l) { out[l] = 'standard'; });
+    labelList(deep).forEach(function (l) { out[l] = 'deep'; });
+    return out;
+  }
+
+  function sameJSON(a, b) {
+    function sorted(v) {
+      if (Array.isArray(v)) return v.map(sorted);
+      if (v && typeof v === 'object') { var o = {}; Object.keys(v).sort().forEach(function (k) { o[k] = sorted(v[k]); }); return o; }
+      return v;
+    }
+    return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+  }
+
+  // tierCells is the tiers object a patch stores: only the cells (a tier's entry for a provider) that differ from the
+  // defaults, so a later change of a default reaches every cell the owner left alone; null when none differs, which
+  // resets the stored tiers to the defaults.
+  function tierCells(tiers, defaults) {
+    var out = {}, any = false;
+    Object.keys(tiers || {}).forEach(function (t) {
+      Object.keys(tiers[t] || {}).forEach(function (pr) {
+        var e = tiers[t][pr] || {}, d = ((defaults || {})[t] || {})[pr] || {};
+        if ((e.model || '') !== (d.model || '') || (e.effort || '') !== (d.effort || '')) {
+          (out[t] = out[t] || {})[pr] = { model: e.model || '', effort: e.effort || '' };
+          any = true;
+        }
+      });
+    });
+    return any ? out : null;
+  }
+
+  // tiersPatch is the merge patch of the tier settings that the Tiers group's values make: only the keys that differ
+  // from the settings in effect, or null when none does. When a cell changed, tiers names every cell that differs from
+  // the defaults (the merge patch replaces the key), never the cells the owner left at their default.
+  function tiersPatch(current, values, defaults) {
+    var patch = {}, any = false;
+    function set(k, v) { patch[k] = v; any = true; }
+    if (!sameJSON(values.tiers, current.tiers)) set('tiers', tierCells(values.tiers, defaults));
+    ['tier_choice', 'default_tier'].forEach(function (k) { if (values[k] !== current[k]) set(k, values[k]); });
+    if (!sameJSON(values.risk_labels, current.risk_labels || {})) set('risk_labels', values.risk_labels);
+    if (!!values.bugs_first !== !!current.bugs_first) set('bugs_first', !!values.bugs_first);
+    if ((values.bug_labels || []).join(',') !== (current.bug_labels || []).join(',')) set('bug_labels', values.bug_labels);
+    return any ? patch : null;
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
@@ -120,7 +184,7 @@
     };
   }
 
-  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -878,6 +942,88 @@
     };
   }
 
+  // tiersField is the Tiers group of the Economy section (coordinators.md, "Tiers" and "The order of work"): the
+  // tiers as a table, how a launch's tier is chosen, the risk labels and the order of work, each with its default.
+  function tiersField(p) {
+    var e = p.economy || {}, d = p.economy_defaults || {};
+    function pick(k) { return e[k] === undefined ? d[k] : e[k]; }
+    function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
+    var tiers = pick('tiers') || {}, dt = d.tiers || {};
+    var cells = {};
+    var rows = TIERS.map(function (t) {
+      cells[t[0]] = {};
+      var tds = TIER_PROVIDERS.map(function (pr) {
+        var entry = (tiers[t[0]] || {})[pr[0]] || {}, def = (dt[t[0]] || {})[pr[0]] || {};
+        var id = 'tier-' + t[0] + '-' + pr[0];
+        var model = h('input', { type: 'text', id: id + '-model', list: 'tier-models-' + pr[0], value: entry.model || '', placeholder: 'the CLI’s default',
+          'aria-label': t[1] + ' tier, ' + pr[1] + ' model', spellcheck: 'false', autocomplete: 'off' });
+        var effort = h('select', { id: id + '-effort', 'aria-label': t[1] + ' tier, ' + pr[1] + ' effort' },
+          [['', 'the CLI’s default']].concat(LL.effortValues(pr[0], entry.effort).map(function (v) { return [v, v]; })).map(function (o) {
+            return h('option', { value: o[0], text: o[1], selected: o[0] === (entry.effort || '') });
+          }));
+        cells[t[0]][pr[0]] = { model: model, effort: effort };
+        return h('td', null, h('div', { class: 'tier-cell' }, model, effort),
+          h('span', { class: 'economy-default', text: 'Default: ' + (def.model || 'CLI default') + ', ' + (def.effort || 'CLI default') }));
+      });
+      return h('tr', null, [h('th', { scope: 'row' }, h('span', { text: t[1] }), h('span', { class: 'help', text: t[2] }))].concat(tds));
+    });
+    var table = h('table', { class: 'tier-table' },
+      h('thead', null, h('tr', null, [h('th', { scope: 'col', text: 'Tier' })].concat(TIER_PROVIDERS.map(function (pr) { return h('th', { scope: 'col', text: pr[1] }); })))),
+      h('tbody', null, rows));
+    var lists = [h('datalist', { id: 'tier-models-claude' }, ['sonnet', 'opus', 'haiku'].map(function (m) { return h('option', { value: m }); })),
+      h('datalist', { id: 'tier-models-codex' })];
+    var choice = h('select', { id: 'economy-tier-choice' },
+      [['coordinator', 'The coordinator picks each launch’s tier by its risk'], ['fixed', 'Every launch runs at the default tier']].map(function (o) {
+        return h('option', { value: o[0], text: o[1], selected: o[0] === pick('tier_choice') });
+      }));
+    var deflt = h('select', { id: 'economy-default-tier' }, TIERS.slice(0, 3).map(function (t) {
+      return h('option', { value: t[0], text: t[1], selected: t[0] === pick('default_tier') });
+    }));
+    function labelsOf(map, floor) { return Object.keys(map || {}).sort().filter(function (l) { return map[l] === floor; }).join(', '); }
+    var risk = pick('risk_labels') || {};
+    var deepLabels = h('input', { type: 'text', id: 'economy-risk-deep', value: labelsOf(risk, 'deep'), spellcheck: 'false' });
+    var standardLabels = h('input', { type: 'text', id: 'economy-risk-standard', value: labelsOf(risk, 'standard'), spellcheck: 'false' });
+    var bugsFirst = h('input', { type: 'checkbox', id: 'economy-bugs-first', checked: !!pick('bugs_first') });
+    var bugLabels = h('input', { type: 'text', id: 'economy-bug-labels', value: (pick('bug_labels') || []).join(', '), spellcheck: 'false' });
+    function values() {
+      var t = {};
+      TIERS.forEach(function (tier) {
+        t[tier[0]] = {};
+        TIER_PROVIDERS.forEach(function (pr) {
+          var c = cells[tier[0]][pr[0]];
+          t[tier[0]][pr[0]] = { model: c.model.value.trim(), effort: c.effort.value };
+        });
+      });
+      return { tiers: t, tier_choice: choice.value, default_tier: deflt.value, risk_labels: riskLabels(deepLabels.value, standardLabels.value),
+        bugs_first: bugsFirst.checked, bug_labels: labelList(bugLabels.value) };
+    }
+    var current = values();
+    var dr = d.risk_labels || {};
+    return {
+      name: 'economy_tiers', label: '', type: 'custom',
+      node: h('div', { class: 'economy-field', 'data-economy-tiers': '' },
+        h('h4', { text: 'Tiers' }),
+        h('span', { class: 'help', text: 'Each tier is a model and an effort per provider. A launch names a tier; a model or effort it also names wins, and is recorded as an override. Empty: the CLI’s default.' }),
+        h('div', { class: 'tier-table-wrap' }, table), lists,
+        h('div', { class: 'field' }, h('label', { for: 'economy-tier-choice', text: 'Who chooses a launch’s tier' }), choice, defaultText('the coordinator picks'),
+          h('span', { class: 'help', text: 'Fixed: the brief carries no rubric and the coordinator may name no other tier, model or effort. You may always name any yourself.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-default-tier', text: 'Default tier' }), deflt, defaultText(d.default_tier || 'standard'),
+          h('span', { class: 'help', text: 'The tier of a worker launch that names none.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-risk-deep', text: 'Labels that make an item deep' }), deepLabels, defaultText(labelsOf(dr, 'deep') || 'none'),
+          h('span', { class: 'help', text: 'Comma-separated tracker labels. The coordinator’s rubric runs these items at the deep tier.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-risk-standard', text: 'Labels that keep an item off light' }), standardLabels, defaultText(labelsOf(dr, 'standard') || 'none'),
+          h('span', { class: 'help', text: 'Comma-separated tracker labels. These items run at standard or above.' })),
+        h('h4', { text: 'Order of work' }),
+        h('div', { class: 'field' }, h('div', { class: 'field check' }, bugsFirst, h('label', { for: 'economy-bugs-first', text: 'Bugs before features' })), defaultText('on'),
+          h('span', { class: 'help', text: 'The coordinator picks bugs first, then the highest priority, then the oldest. Off: priority, then age.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-bug-labels', text: 'Labels that make an item a bug' }), bugLabels, defaultText((d.bug_labels || []).join(', ') || 'none'),
+          h('span', { class: 'help', text: 'Comma-separated, beside the tracker’s own bug type.' }))),
+      get: values,
+      // After the Quiet coordinator group, which sets patch.economy: these keys join it.
+      update: function (patch) { var t = tiersPatch(current, values(), d.tiers); if (t) patch.economy = Object.assign(patch.economy || {}, t); },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -943,6 +1089,7 @@
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
       economyField(p),
+      tiersField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -983,7 +1130,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy']],
+      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],

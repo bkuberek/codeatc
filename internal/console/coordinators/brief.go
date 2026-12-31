@@ -83,6 +83,8 @@ type briefData struct {
 	// Streams are the project's streams, for the coordinator's Streams section, in their order (data-model.md,
 	// "Workstreams"); empty in a role's brief and in a project without streams.
 	Streams []briefStream
+	// Tiers is the project's tiers and order of work (coordinators.md, "Tiers").
+	Tiers briefTiers
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -349,7 +351,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement,
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement, Tiers: briefTiersOf(p, roles),
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{

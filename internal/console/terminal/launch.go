@@ -137,6 +137,17 @@ type LaunchRequest struct {
 	// Safety is whether the machine's safeties are checked first, and whether the launch may go over them. Only the
 	// owner's browser routes set it, from their override field; it is never read from a body.
 	Safety Safety `json:"-"`
+	// Tier is the tier the launch takes its model and effort from (coordinators.md, "Tiers"): light, standard or deep.
+	// A worker launch that names none takes the project's default_tier; a role's and the coordinator's launch are
+	// resolved by the coordinators feature, which names the tier it resolved. TierReason is the coordinator's one line on
+	// why. TierOverride names the fields the launch set over its tier, for the record.
+	Tier         string   `json:"tier,omitempty"`
+	TierReason   string   `json:"tier_reason,omitempty"`
+	TierOverride []string `json:"-"`
+	// TierEffortDropped says the tier's effort was dropped on a machine whose atcd cannot apply one, for the record.
+	TierEffortDropped bool `json:"-"`
+	// keepTier is a relaunch: the lane keeps the tier, model and effort of its last generation.
+	keepTier bool
 }
 
 // storedSpec is what the console stores as a session's launch_spec: the launch item atcd reads from desired state,
@@ -173,6 +184,9 @@ func (m *Module) Launch(ctx context.Context, req LaunchRequest, by store.Actor) 
 		return Launched{}, err
 	}
 	if err := m.launchStream(ctx, &req, project); err != nil {
+		return Launched{}, err
+	}
+	if req, err = withTier(req, machine, project); err != nil {
 		return Launched{}, err
 	}
 	if req.LaunchID == "" {
@@ -228,6 +242,9 @@ func (m *Module) Prepare(ctx context.Context, req LaunchRequest, by store.Actor)
 		return store.LaunchRequest{}, err
 	}
 	if err := m.launchStream(ctx, &req, project); err != nil {
+		return store.LaunchRequest{}, err
+	}
+	if req, err = withTier(req, machine, project); err != nil {
 		return store.LaunchRequest{}, err
 	}
 	if !protocol.ValidULID(req.LaunchID) {
@@ -287,6 +304,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
 		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID, StreamID: stream,
 		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
+		Tier: req.Tier, TierReason: req.TierReason, TierOverride: req.TierOverride, TierEffortDropped: req.TierEffortDropped,
 		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
 		Override: item.OwnerOverride, Overridden: overridden,
 	}, nil

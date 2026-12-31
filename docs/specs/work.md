@@ -121,6 +121,7 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 | `state_label` | The tracker's own name of the state (`fix round`, `deferred`, `in_progress`) |
 | `ready` | True when the item is `todo` and nothing it waits on is open: the ready queue |
 | `priority` | 0 (highest) to 4, or absent |
+| `estimate` | The tracker's own size of the item, a number from 0 to 10000 in the tracker's unit, or absent: a task file's `estimate:`, Linear's estimate, or the Jira field `estimate_field` names. The coordinator's tier rubric uses it only to keep large work off the light tier ([coordinators.md](./coordinators.md#tiers)). GitHub Projects, GitLab, YouTrack, Beads and the one-table layout give none yet (proposal 0011, a later slice) |
 | `type`, `labels` | The tracker's type and labels, when it has them (at most 20 labels of 64 bytes) |
 | `project_id`, `project_name` | A Linear project UUID and its name (at most 128 bytes on one line), optional; used to group related issues across teams |
 | `assignee` | The tracker's assignee: a name or a session handle (at most 128 bytes) |
@@ -246,6 +247,7 @@ The reader sends compiled GraphQL queries with variables, never mutations. It pa
 | Any other state type | `unknown` |
 | State name | `state_label`; a normalized-name `state_map` override takes precedence |
 | Priority 0 (none) | Absent; priorities 1 through 4 retain their values |
+| Estimate | `estimate`, when it is set and from 0 to 10000 |
 | Parent | Parent's issue identifier |
 | Incoming relation of type `blocks` | The source issue is a blocker unless completed or canceled; outgoing blocks and related or duplicate links do not block this item |
 
@@ -317,7 +319,7 @@ Failures: no `bd` on the `PATH` of `atcd` is `bd_missing`; a `bd` that answers "
 
 The glob's matches, sorted by path. The ID is the file's stem; the title the first `# ` heading, else the stem. The state comes from the first of these that the file has:
 
-1. **Front matter**, YAML between `---` lines or TOML between `+++` lines, at the file's start: `status`, and optionally `id` (replaces the stem), `title`, `owner` (the assignee), `depends_on` (a list or a comma-separated string), `parent`, `priority` (0 to 4), `labels`, `type`. Only those keys are read, as strings, numbers or lists of strings; nested tables and other keys are ignored.
+1. **Front matter**, YAML between `---` lines or TOML between `+++` lines, at the file's start: `status`, and optionally `id` (replaces the stem), `title`, `owner` (the assignee), `depends_on` (a list or a comma-separated string), `parent`, `priority` (0 to 4), `estimate` (a number from 0 to 10000), `labels`, `type`. Only those keys are read, as strings, numbers or lists of strings; nested tables and other keys are ignored.
 2. **A status line** among the first 10 lines: `Status: <word>`, `**Status:** <word>` or `**Status: <word>.**`, case ignored. The state is the text after the colon up to a period, a comma, a parenthesis or a date (a month's name or a digit), trimmed (`Done November 17, 2026` is `done`).
 3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo` when the item is ready and `backlog` while it waits on something ([Ready](#the-state-table)), some → `in_progress`, all → `done`, with the label `checklist`.
 4. **Nothing**: `unknown`, with the label `no status`.
@@ -564,7 +566,9 @@ Browser tests wait for the requested item and its owner request in the current s
 The `jira` reader runs on the tracker machine, never in the console. It connects
 out only during a Work read. `tracker_ref` is the project key; `tracker_config`
 names the HTTPS API base `url`, an absolute machine-local `token_file`,
-`deployment` (`cloud` or `data_center`), and optional `state_map` overrides.
+`deployment` (`cloud` or `data_center`), optional `state_map` overrides, and an optional
+`estimate_field`, a custom field such as `customfield_10016` (story points), which
+the reader asks for and reads as the item's `estimate`. Jira sends the field as `null` on an issue that has none: that item has no estimate, not 0.
 The database CHECK widening is integrated with the other phase E trackers.
 
 The owner creates the `token_file`, for example

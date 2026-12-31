@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -212,6 +213,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Model, "model", "", "the model, when not the CLI's default")
 	flags.StringVar(&req.PermissionMode, "permission-mode", "", "provider permission mode: Claude default/acceptEdits/auto/manual/dontAsk/plan/bypassPermissions; Codex default/full_auto/bypass/approve_for_me or sandbox:approval (read-only/workspace-write/danger-full-access and on-request/never); a coordinator's equals or narrows the project's")
 	flags.StringVar(&req.Effort, "effort", "", "the effort, when not the CLI's default")
+	flags.StringVar(&req.Tier, "tier", "", "light, standard or deep: the project's tier to take the model and effort from; the default tier when absent")
+	flags.StringVar(&req.TierReason, "tier-reason", "", "one line on why this tier")
 	flags.StringVar(&req.Mode, "mode", "", "worktree, checkout or directory")
 	flags.StringVar(&req.Directory, "dir", "", "the working directory, an absolute path on the machine (implies -mode directory)")
 	flags.StringVar(&req.Folder, "folder", "", "a folder of the project, by slug: the session runs in it")
@@ -466,6 +469,9 @@ func projectText(p protocol.ProjectSettings) string {
 		if r.MachineChoice == "choose" {
 			choice += ", coordinator chooses machine"
 		}
+		if r.Tier != "" {
+			choice += ", tier " + r.Tier
+		}
 		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s, effort %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), orDash(r.Effort), sessions)
 	}
 	for _, s := range p.Streams {
@@ -494,8 +500,9 @@ func projectText(p protocol.ProjectSettings) string {
 		fmt.Fprintf(&b, "beads        %s\nengram       %s\nmerging      %s\n", orDash(p.BeadsDatabase), orDash(p.EngramProject), p.MergePolicy)
 	}
 	fmt.Fprintf(&b, "review       %s\n", orDash(p.ReviewPolicy))
-	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, orDash(p.Coordinator.Effort), p.Coordinator.Machine,
+	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), coordinatorModelText(p.Coordinator), orDash(p.Coordinator.Effort), p.Coordinator.Machine,
 		p.Coordinator.Address)
+	b.WriteString(tiersText(p.Tiers))
 	rate := "no limit"
 	if p.Limits.LaunchesPerHour > 0 {
 		rate = fmt.Sprintf("%d", p.Limits.LaunchesPerHour)
@@ -597,4 +604,44 @@ func coordinate(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return projectCommand(args[1:], stdout, stderr)
 	}
 	return switchCommand(args[0], args[1:], stdout, stderr)
+}
+
+// tiersText is the project's tiers and order of work as atc project shows them (coordinators.md, "Tiers").
+func tiersText(t protocol.ProjectTiers) string {
+	var b strings.Builder
+	for _, tier := range protocol.Tiers {
+		var cells []string
+		for _, provider := range []string{protocol.ProviderClaude, protocol.ProviderCodex} {
+			e := t.Tiers[tier][provider]
+			cells = append(cells, fmt.Sprintf("%s %s/%s", provider, orDefault(e.Model), orDefault(e.Effort)))
+		}
+		fmt.Fprintf(&b, "tier         %s: %s\n", tier, strings.Join(cells, ", "))
+	}
+	labels := make([]string, 0, len(t.RiskLabels))
+	for _, label := range slices.Sorted(maps.Keys(t.RiskLabels)) {
+		labels = append(labels, label+" "+t.RiskLabels[label])
+	}
+	order := "priority, then oldest"
+	if t.BugsFirst {
+		order = "bugs (" + strings.Join(t.BugLabels, ", ") + ") first, then priority, then oldest"
+	}
+	fmt.Fprintf(&b, "tiers        choice %s, default %s; risk labels %s\norder        %s\n", t.TierChoice, orDash(t.DefaultTier),
+		orDash(strings.Join(labels, ", ")), order)
+	return b.String()
+}
+
+func orDefault(s string) string { return cmp.Or(s, "default") }
+
+// coordinatorModelText is the coordinator's model for atc project: a running coordinator whose model neither
+// discovery nor its launch names ran the CLI's default, which is unknown here; one not started yet takes the CLI's
+// default.
+func coordinatorModelText(c protocol.ProjectCoordinator) string {
+	switch {
+	case c.Model != "":
+		return c.Model
+	case c.LaneID != "":
+		return "unknown"
+	default:
+		return "(the CLI's default)"
+	}
 }

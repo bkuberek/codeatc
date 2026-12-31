@@ -121,6 +121,9 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := m.gate(ctx, p); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		if err := checkTierChoice(p, in.Tier); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine
@@ -154,6 +157,11 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		}
 		if err != nil {
 			return protocol.LabLaunchReply{}, err
+		}
+		if !c.owner {
+			if err := checkFixedOptions(p, in.Provider, in.Model, in.Effort); err != nil {
+				return protocol.LabLaunchReply{}, err
+			}
 		}
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner

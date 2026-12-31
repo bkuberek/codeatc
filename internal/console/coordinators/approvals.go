@@ -401,6 +401,7 @@ func (m *Module) approve(ctx context.Context, a store.Approval, by, note string)
 		}
 		start := labRoleStart(req.LabLaunch)
 		start.resolvedProvider = true
+		start.approved = true
 		start.coordinatorLane = deref(a.RequestedByLaneID)
 		if launch, _, err = m.roleRequest(ctx, p, role, start); err != nil {
 			return nil, a, err

@@ -660,7 +660,7 @@ For each item the ledger gives:
 | Field | Rule |
 |---|---|
 | `attempts`, `review_rounds` | The counts above |
-| `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is empty until slice E1 lets a launch name one |
+| `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is the tier a launch resolved ([coordinators.md](./coordinators.md#tiers)), empty for launches from before slice E1 |
 | `same_tier_retries` | Attempts at a tier an earlier attempt of the item already ran at. Slice E3's `escalates` will tell an escalation from a retry; until then every later attempt at the same tier is a retry, so with every tier empty it is the attempts less one |
 | `escalations` | 0 until slice E3 |
 | `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null`. A review's report never counts, so a reviewer's later `in_progress` or `blocked` does not take a delivered item back to open or abandoned |

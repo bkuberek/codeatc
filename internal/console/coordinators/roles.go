@@ -45,6 +45,7 @@ type RoleView struct {
 	Provider            string             `json:"provider"`
 	Model               string             `json:"model"`
 	Effort              string             `json:"effort,omitempty"`
+	Tier                string             `json:"tier"`
 	MaxSessions         int                `json:"max_sessions"`
 	CoordinatorMayStart bool               `json:"coordinator_may_start"`
 	CoordinatorChooses  bool               `json:"coordinator_chooses"`
@@ -129,7 +130,7 @@ func (m *Module) roleViews(ctx context.Context, projects []store.Project, names 
 		v := RoleView{
 			ID: r.ID, ProjectID: r.ProjectID, Slug: r.Slug, Name: r.Name, Description: r.Description, Instructions: r.Instructions,
 			Lifecycle: r.Lifecycle, HomeKind: r.HomeKind, HomeID: r.HomeID, Home: homes[r.HomeID], Mode: r.Mode, MachineID: r.MachineID, MachineChoice: r.MachineChoice,
-			Provider: r.Provider, Model: r.Model, Effort: r.Effort, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, CoordinatorChooses: r.CoordinatorChooses,
+			Provider: r.Provider, Model: r.Model, Effort: r.Effort, Tier: r.Tier, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, CoordinatorChooses: r.CoordinatorChooses,
 			Reviews: r.Reviews, Folders: []string{}, LaneID: r.LaneID, Adopted: r.Adopted,
 			Address: protocol.RoleAddress(r.Slug, slugOf[r.ProjectID]), Sessions: []RoleSessionView{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
@@ -187,6 +188,7 @@ type roleInput struct {
 	Provider            *string         `json:"provider"`
 	Model               *string         `json:"model"`
 	Effort              *string         `json:"effort,omitempty"`
+	Tier                *string         `json:"tier"`
 	MaxSessions         *int            `json:"max_sessions"`
 	CoordinatorMayStart *bool           `json:"coordinator_may_start"`
 	CoordinatorChooses  *bool           `json:"coordinator_chooses"`
@@ -341,6 +343,7 @@ func (m *Module) createRole(w http.ResponseWriter, r *http.Request, owner consol
 	n := store.NewRole{
 		Slug: *in.Slug, Name: *in.Name, Description: deref(in.Description), Instructions: deref(in.Instructions),
 		Lifecycle: *in.Lifecycle, Mode: deref(in.Mode), Provider: deref(in.Provider), Model: deref(in.Model), Effort: deref(in.Effort),
+		Tier:        deref(in.Tier),
 		MaxSessions: deref(in.MaxSessions), CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: deref(in.CoordinatorChooses), Reviews: deref(in.Reviews),
 	}
 	if n.HomeKind, n.HomeID, err = m.roleHome(ctx, p, *in.Home); err != nil {
@@ -385,7 +388,7 @@ func (m *Module) updateRole(w http.ResponseWriter, r *http.Request, owner consol
 	u := store.RoleUpdate{
 		MachineChoice: in.MachineChoice,
 		Name:          in.Name, Description: in.Description, Instructions: in.Instructions, Lifecycle: in.Lifecycle, Mode: in.Mode,
-		Provider: in.Provider, Model: in.Model, Effort: in.Effort, MaxSessions: in.MaxSessions, CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: in.CoordinatorChooses, Reviews: in.Reviews,
+		Provider: in.Provider, Model: in.Model, Effort: in.Effort, Tier: in.Tier, MaxSessions: in.MaxSessions, CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: in.CoordinatorChooses, Reviews: in.Reviews,
 	}
 	if in.Home != nil {
 		kind, id, err := m.roleHome(ctx, p, *in.Home)
@@ -440,6 +443,9 @@ type roleStart struct {
 	Queue            bool   `json:"queue,omitempty"`
 	TTL              string `json:"ttl,omitempty"`
 	resolvedProvider bool   // approved provider was resolved before the approval was requested
+	// approved is the owner's approval of a supervised launch, whose model and effort are the ones resolved when it was
+	// requested: tier_choice fixed was checked then (checkFixedOptions), and the owner approves what it runs.
+	approved bool
 	// Prompt is the opening prompt: nil is the role brief (a restart repeats its last one), empty sends nothing.
 	Prompt *string `json:"prompt"`
 	// Task is a coordinator's prompt: it follows the role brief as the session's task.
@@ -454,6 +460,9 @@ type roleStart struct {
 	Provider string `json:"-"`
 	Model    string `json:"-"`
 	Effort   string `json:"effort"`
+	// Tier is the tier the launch names (roles.md, "Tiers"), and TierReason the coordinator's reason for it.
+	Tier       string `json:"tier"`
+	TierReason string `json:"-"`
 	// Folders add folders to the role's own; Folder is refused beside a role's home.
 	Folders     []string             `json:"-"`
 	AddDirs     []string             `json:"-"`
@@ -549,16 +558,25 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			if in.Provider != "" && in.Provider != provider {
 				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds provider to %s; coordinator_chooses is false", r.Slug, provider)
 			}
-			if in.Effort != "" && in.Effort != r.Effort {
-				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds effort to %q; coordinator_chooses is false", r.Slug, r.Effort)
+			bound := roleBinding(p, r, provider)
+			if in.Effort != "" && in.Effort != bound.Effort {
+				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds effort to %q; coordinator_chooses is false", r.Slug, bound.Effort)
 			}
-			if in.Model != "" && in.Model != r.Model {
-				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds model to %q; coordinator_chooses is false", r.Slug, r.Model)
+			if in.Model != "" && in.Model != bound.Model {
+				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds model to %q; coordinator_chooses is false", r.Slug, bound.Model)
+			}
+			if err := checkRoleTier(p, r, provider, in.Tier); err != nil {
+				return terminal.LaunchRequest{}, machine, err
 			}
 		}
 	}
 	if provider == "" {
 		provider = m.roleProvider(r, in.Provider, served)
+	}
+	if in.coordinatorLane != "" && r.CoordinatorChooses && !in.approved {
+		if err := checkFixedOptions(p, provider, in.Model, in.Effort); err != nil {
+			return terminal.LaunchRequest{}, machine, err
+		}
 	}
 	if r.MachineChoice == "choose" && in.Machine == "" {
 		machine, err = m.chooseRoleMachine(ctx, p, r, in, provider, "")
@@ -571,10 +589,12 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	}
 	req := terminal.LaunchRequest{
 		LaunchID: cmpOr(in.LaunchID, protocol.NewULID()), Machine: machine.ID, Project: p.ID, Provider: provider,
-		Role: r.Slug, Name: in.Name, Model: cmpOr(in.Model, r.Model), Effort: cmpOr(in.Effort, r.Effort), CoordinatorLaneID: in.coordinatorLane,
+		Role: r.Slug, Name: in.Name, CoordinatorLaneID: in.coordinatorLane, TierReason: in.TierReason,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
 		Stream: in.Stream,
 	}
+	resolved := resolveRoleTier(p, r, machine, provider, in.Tier, in.Model, in.Effort)
+	req.Tier, req.Model, req.Effort, req.TierOverride, req.TierEffortDropped = resolved.tier, resolved.model, resolved.effort, resolved.override, resolved.dropped
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
 		return req, machine, err
@@ -984,6 +1004,7 @@ func (m *Module) roleForLaunch(ctx context.Context, p store.Project, slug string
 func labRoleStart(in protocol.LabLaunch) roleStart {
 	s := roleStart{
 		Name: in.Name, ForLane: in.ForLane, Machine: in.Machine, Provider: in.Provider, Model: in.Model, Effort: in.Effort, Folders: in.Folders,
+		Tier: in.Tier, TierReason: in.TierReason,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, LaunchID: in.LaunchID, Stream: in.Stream,
 	}
 	// The coordinator's prompt is the session's task, after the role's brief.
@@ -1062,3 +1083,62 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 	}
 	return m.launchedReply(ctx, launched.Session, launched.Created)
 }
+
+// roleBinding is the model and effort a role binds for the provider (roles.md, "Tiers"): its own, field by field,
+// then its tier's entry when it is bound to a tier.
+func roleBinding(p store.Project, r store.Role, provider string) store.TierEntry {
+	var entry store.TierEntry
+	if r.Tier != "" {
+		entry = p.EconomySettings().Entry(r.Tier, provider)
+	}
+	return store.TierEntry{Model: cmpOr(r.Model, entry.Model), Effort: cmpOr(r.Effort, entry.Effort)}
+}
+
+// checkRoleTier refuses a coordinator's launch of a bound role (coordinator_chooses false) that names a tier whose
+// entry differs from the role's binding (400 invalid); its own tier, or one that matches, is accepted.
+func checkRoleTier(p store.Project, r store.Role, provider, tier string) error {
+	if tier == "" || tier == r.Tier {
+		return nil
+	}
+	bound, entry := roleBinding(p, r, provider), p.EconomySettings().Entry(tier, provider)
+	if entry.Model == bound.Model && entry.Effort == bound.Effort {
+		return nil
+	}
+	return protocol.Invalid("role %s binds %s to model %s and effort %s; tier %s is model %s and effort %s; coordinator_chooses is false",
+		r.Slug, provider, orCLIDefault(bound.Model), orCLIDefault(bound.Effort), tier, orCLIDefault(entry.Model), orCLIDefault(entry.Effort))
+}
+
+// resolveRoleTier is a role launch's tier, model and effort: what the launch names, field by field, then the tier it
+// names, then the role's binding. The tier recorded is the one named, else the role's. A model or effort the launch
+// names that differs from the tier's entry (the named tier's, else the role's binding) is recorded as an override. A
+// tier's effort is dropped on a machine whose atcd cannot apply one (terminal.TierEffort), and that is recorded too.
+func resolveRoleTier(p store.Project, r store.Role, machine store.Machine, provider, tier, model, effort string) resolvedTier {
+	bound := roleBinding(p, r, provider)
+	var dropped bool
+	if r.Effort == "" {
+		bound.Effort, dropped = terminal.TierEffort(machine, bound.Effort, effort) // the role's tier gives it, a default
+	}
+	out := resolvedTier{tier: cmpOr(tier, r.Tier)}
+	switch {
+	case tier != "":
+		entry := p.EconomySettings().Entry(tier, provider)
+		entry.Effort, dropped = terminal.TierEffort(machine, entry.Effort, effort)
+		model, effort, out.override = terminal.ResolveTier(entry, model, effort)
+	case r.Tier != "":
+		// A coordinator_chooses role launched with no tier runs at its own: what the launch names over it is recorded.
+		out.override = terminal.TierOverride(bound, model, effort)
+	}
+	out.model, out.effort = cmpOr(model, bound.Model), cmpOr(effort, bound.Effort)
+	out.dropped = dropped && out.effort == ""
+	return out
+}
+
+// resolvedTier is a role launch's resolved tier, model and effort, the fields it set over the tier, and whether the
+// tier's effort was dropped.
+type resolvedTier struct {
+	tier, model, effort string
+	override            []string
+	dropped             bool
+}
+
+func orCLIDefault(s string) string { return cmpOr(s, "(the CLI's default)") }
