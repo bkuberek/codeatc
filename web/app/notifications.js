@@ -99,7 +99,7 @@
   }
   function devices(state, load) {
     var label = h('input', { type: 'text', maxlength: '80', placeholder: 'Device label', 'aria-label': 'Device label' });
-    return UI.panel('Web Push devices', h('div', null, h('p', { class: 'note', text: 'Install CodeATC over trusted HTTPS, then enable from this device. On iOS 16.4 or later, use the Home Screen app. Subscriptions survive sign-out. Push service sees routing metadata; alert content is encrypted.' }),
+    return UI.panel('Web Push devices', h('div', null, h('p', { class: 'note', text: 'Install CodeATC over trusted HTTPS, then enable from this device. On Android, choose Install in Chrome\'s menu, not Create shortcut: a shortcut\'s alerts show as Chrome. After installing, open the app, sign in if asked and enable this device again from the installed app. On iOS 16.4 or later, use the Home Screen app. Subscriptions survive sign-out. Push service sees routing metadata; alert content is encrypted.' }),
       field('This device', label), button('Enable on this device', function () { if (!root.Notification || !root.navigator.serviceWorker || !root.PushManager) { UI.toast('Web Push is unavailable in this browser.', 'error'); return; }
         // Permission request stays directly inside the user gesture.
         action(root.Notification.requestPermission().then(function (permission) { if (permission !== 'granted') throw new Error('Notification permission was not granted.'); return call('POST', '/devices/prepare', {}).then(function (prepared) { state.vapid_public_key = prepared.vapid_public_key; return root.navigator.serviceWorker.ready; }); }).then(function (registration) {

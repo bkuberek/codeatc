@@ -228,7 +228,7 @@ func TestReadFirstRunLoginLookalikes(t *testing.T) {
 // StartDialog sees them, as it sees every dialog ReadFirstRun reads. A prompt, a permission menu and a conversation
 // that quotes such a dialog are not start dialogs.
 func TestStartDialog(t *testing.T) {
-	for _, capture := range []string{"adddir", "mcp", "trust-worktree", "trust-narrow", "theme", "login", "apikey"} {
+	for _, capture := range []string{"adddir", "mcp", "trust-worktree", "trust-narrow", "theme", "login", "apikey", "bypass", "bypass-narrow"} {
 		if !tmux.StartDialog(firstRunCapture(t, capture)) {
 			t.Errorf("%s: not a start dialog", capture)
 		}
@@ -254,6 +254,88 @@ func TestStartDialog(t *testing.T) {
 		if tmux.StartDialog(string(raw)) {
 			t.Errorf("%s: a start dialog", name)
 		}
+	}
+}
+
+// autoModeScreen is the auto mode dialog of Claude Code 2.1.353, rebuilt from the screen an X156 capture printed with
+// its blank rows taken out (a signed-in account sees it once, so it cannot be captured again on demand), with the blank
+// rows of Claude Code's other two-choice dialogs put back; the bypass warning captures show that layout.
+func autoModeScreen(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "first-run", "claude-2.1.353-automode.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// The one verbatim capture of the offer (claude-2.1.353-automode-manual.ansi): Claude Code 2.1.353 in a disposable tmux
+// server under a temporary home on December 28, 2026, 120 columns, in "default" (manual) mode, so its choice is "No,
+// keep manual mode". It shows the layout the rebuilt fixture assumes: the blank rows, no numbers, the footer last.
+func TestReadFirstRunAutoModeCapture(t *testing.T) {
+	for name, s := range map[string]string{"plain": plainCapture(t, "automode-manual"), "styled": firstRunCapture(t, "automode-manual")} {
+		d, ok := tmux.ReadFirstRun(s)
+		if !ok || d.Kind != tmux.DialogAutoMode || !d.Yes || d.Keep != "manual mode" {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", name, d, ok)
+		}
+		if !tmux.StartDialog(s) {
+			t.Errorf("%s: not a start dialog", name)
+		}
+	}
+}
+
+func TestReadFirstRunAutoMode(t *testing.T) {
+	screen := autoModeScreen(t)
+	var squeezed []string // as the X156 capture printed it: no blank rows
+	for _, row := range strings.Split(screen, "\n") {
+		if strings.TrimSpace(row) != "" {
+			squeezed = append(squeezed, row)
+		}
+	}
+	for name, s := range map[string]string{"capture": screen, "no blank rows": strings.Join(squeezed, "\n"),
+		"esc to cancel": strings.Replace(screen, "esc to decline", "esc to cancel", 1)} {
+		d, ok := tmux.ReadFirstRun(s)
+		if !ok || d.Kind != tmux.DialogAutoMode || !d.Yes || d.Keep != "bypass permissions" {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", name, d, ok)
+		}
+		if !tmux.StartDialog(s) {
+			t.Errorf("%s: not a start dialog", name)
+		}
+	}
+	moved := strings.NewReplacer("❯ Yes, set", "  Yes, set", "    No, keep", "  ❯ No, keep").Replace(screen)
+	if d, ok := tmux.ReadFirstRun(moved); !ok || d.Kind != tmux.DialogAutoMode || d.Yes {
+		t.Errorf("selection on No: ReadFirstRun = %+v, %v", d, ok)
+	}
+	for name, s := range map[string]string{
+		"no selection":     strings.Replace(screen, "❯ Yes, set", "  Yes, set", 1),
+		"two selections":   strings.Replace(screen, "    No, keep", "  ❯ No, keep", 1),
+		"no title":         strings.Replace(screen, "Make auto mode your default permission mode?", "Make it so?", 1),
+		"other choice":     strings.Replace(screen, "No, keep bypass permissions", "Not now", 1),
+		"quoted in a chat": screen + "\n────────────────\n❯ \n────────────────\n  ? for shortcuts\n",
+		"other footer":     strings.Replace(screen, "esc to decline", "esc to go back", 1),
+	} {
+		if d, ok := tmux.ReadFirstRun(s); ok && d.Kind == tmux.DialogAutoMode {
+			t.Errorf("%s: read as %+v", name, d)
+		}
+	}
+}
+
+func TestReadFirstRunBypassWarning(t *testing.T) {
+	for _, capture := range []string{"bypass", "bypass-narrow"} {
+		d, ok := tmux.ReadFirstRun(firstRunCapture(t, capture))
+		if !ok || d.Kind != tmux.DialogBypass || d.Yes {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", capture, d, ok)
+		}
+		if d.Names("", "/") {
+			t.Errorf("%s: the bypass warning names a path", capture)
+		}
+	}
+	accepted := strings.NewReplacer("❯ No, exit", "  No, exit", "    Yes, I accept", "  ❯ Yes, I accept").Replace(plainCapture(t, "bypass"))
+	if d, ok := tmux.ReadFirstRun(accepted); !ok || d.Kind != tmux.DialogBypass || !d.Yes {
+		t.Errorf("selection on Yes: ReadFirstRun = %+v, %v", d, ok)
+	}
+	if d, ok := tmux.ReadFirstRun(strings.Replace(plainCapture(t, "bypass"), "Bypass Permissions mode\n", "Something else\n", 1)); ok {
+		t.Errorf("a two-choice dialog with another title: read as %+v", d)
 	}
 }
 

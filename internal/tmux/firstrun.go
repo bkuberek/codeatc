@@ -17,6 +17,13 @@ const (
 	DialogLogin = "login"
 	// DialogAPIKey asks whether to use an API key found in the environment.
 	DialogAPIKey = "api_key"
+	// DialogAutoMode asks "Make auto mode your default permission mode?", once per signed-in account, in a session
+	// that starts in another mode; its choices are "Yes, set auto mode as my default permission mode" (selected) and
+	// "No, keep <the session's mode>".
+	DialogAutoMode = "auto_mode"
+	// DialogBypass is the warning of a configuration that has not accepted Bypass Permissions mode: "No, exit"
+	// (selected) or "Yes, I accept".
+	DialogBypass = "bypass"
 )
 
 // FirstRun is a first-run dialog open at the bottom of a screen.
@@ -26,8 +33,11 @@ type FirstRun struct {
 	// Repository says a trust dialog asks about a repository, whose rows name the repository and the folder it was
 	// opened from, rather than a folder.
 	Repository bool
-	// Yes says a trust dialog's selection is on its "Yes, I trust this …" choice, and not on "No, exit".
+	// Yes says the selection is on the dialog's "Yes" choice: "Yes, I trust this …" of a trust dialog, "Yes, set auto
+	// mode as my default permission mode" of the auto mode dialog, or "Yes, I accept" of the bypass warning.
 	Yes bool
+	// Keep is the mode the auto mode dialog's "No, keep …" choice keeps, as it reads ("bypass permissions").
+	Keep string
 	// rows are a trust dialog's path rows, top to bottom, joined by newlines: each without its box border and the
 	// blanks at its edges, with the blanks inside it kept.
 	rows string
@@ -107,10 +117,17 @@ var (
 	trustNo     = regexp.MustCompile(`^(❯ )?No, exit$`)
 	trustYes    = regexp.MustCompile(`^(❯ )?Yes, I trust this (folder|repository)$`)
 	loginChoice = regexp.MustCompile(`^(❯ )?([1-9])\. \S`)
+	autoYes     = regexp.MustCompile(`^(❯ )?Yes, set auto mode as my default permission mode$`)
+	autoNo      = regexp.MustCompile(`^(❯ )?No, keep (\S.*)$`)
+	bypassNo    = regexp.MustCompile(`^(❯ )?No, exit$`)
+	bypassYes   = regexp.MustCompile(`^(❯ )?Yes, I accept$`)
+	// autoFooter is the auto mode dialog's key hint: "esc to decline" in the capture, "esc to cancel" as the other
+	// dialogs read.
+	autoFooter = regexp.MustCompile(`^enter to confirm · esc to (decline|cancel)$`)
 	// startFooter is the key hint under the dialogs of Claude Code's that take the whole screen before its prompt:
-	// the trust and API key dialogs end "esc to cancel", the added directory dialog "esc to exit", and the MCP
-	// server dialog "esc to reject".
-	startFooter = regexp.MustCompile(`^enter to confirm · esc to (cancel|exit|reject)$`)
+	// the trust, bypass warning and API key dialogs end "esc to cancel", the added directory dialog "esc to exit",
+	// the MCP server dialog "esc to reject", and the auto mode dialog "esc to decline".
+	startFooter = regexp.MustCompile(`^enter to confirm · esc to (cancel|exit|reject|decline)$`)
 	// oscLink is an OSC 8 hyperlink mark, which Claude Code puts around its "Learn more" link.
 	oscLink = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 )
@@ -121,6 +138,9 @@ const (
 	themeFooter = "↑/↓ to navigate · enter to continue"
 	// trustWarning starts the row under a trust dialog's paths.
 	trustWarning = "Files here can run code without asking."
+	// autoTitle and bypassTitle are the titles of the auto mode dialog and the bypass warning.
+	autoTitle   = "Make auto mode your default permission mode?"
+	bypassTitle = "WARNING: Claude Code running in Bypass Permissions mode"
 	// trustPathRows and trustNoteRows bound the rows of a trust dialog's paths and of its warning.
 	trustPathRows = 8
 	trustNoteRows = 3
@@ -147,10 +167,18 @@ func ReadFirstRun(screen string) (FirstRun, bool) {
 		return FirstRun{}, false
 	}
 	bottom := strings.TrimSpace(rows[last])
+	if autoFooter.MatchString(bottom) {
+		if yes, no, ok := readChoices(rows, last, autoYes, autoNo, autoTitle); ok {
+			return FirstRun{Kind: DialogAutoMode, Yes: yes[1] != "", Keep: no[2]}, true
+		}
+	}
 	switch {
 	case bottom == trustFooter:
 		if d, ok := readTrust(rows, last); ok {
 			return d, true
+		}
+		if _, yes, ok := readChoices(rows, last, bypassNo, bypassYes, bypassTitle); ok {
+			return FirstRun{Kind: DialogBypass, Yes: yes[1] != ""}, true
 		}
 		if above(rows, last, "Detected a custom API key in your environment") && above(rows, last, "Do you want to use this API key?") {
 			return FirstRun{Kind: DialogAPIKey}, true
@@ -278,3 +306,21 @@ func above(rows []string, last int, text string) bool {
 }
 
 func rule(line string) bool { return line != "" && strings.Trim(line, "─") == "" }
+
+// readChoices reads a two-choice dialog whose footer is row last: the upper and lower choices on two rows next to each
+// other, with exactly one selection marker, at most one blank row under them, and the title within firstRunRows above
+// them. It answers each choice's submatches.
+func readChoices(rows []string, last int, upper, lower *regexp.Regexp, title string) (up, low []string, ok bool) {
+	i := last - 1
+	if i >= 0 && strings.TrimSpace(rows[i]) == "" {
+		i--
+	}
+	if i < 1 {
+		return nil, nil, false
+	}
+	up, low = upper.FindStringSubmatch(strings.TrimSpace(rows[i-1])), lower.FindStringSubmatch(strings.TrimSpace(rows[i]))
+	if up == nil || low == nil || (up[1] != "") == (low[1] != "") || !above(rows, i-1, title) {
+		return nil, nil, false
+	}
+	return up, low, true
+}
