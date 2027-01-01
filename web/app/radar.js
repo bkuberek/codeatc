@@ -369,11 +369,12 @@
 
   // --- zoom and pan ---
 
-  // The view ("Zoom and pan") is a transform of the drawing, never a layout of its own: the blips keep the places of the
-  // scope at 1x (its own coordinates), and a point (x, y) of the scope is drawn at (c + view.x + (x − c) × view.z, …), c
-  // the square's centre. view.z runs from 1 to ZOOM_MAX; the + and − controls and the keys step through ZOOM_STEPS, and a
-  // pinch or Ctrl/Cmd and the wheel zoom smoothly between them. view.x and view.y are the pan, clamped so that the zoomed
-  // square always covers the square: the scope never leaves its frame.
+  // The view ("Zoom and pan") is a transform of the drawing, never a layout of its own: the blips keep their places in the
+  // scope's own coordinates, worked out for the zoom (placementZoom), and a point (x, y) of the scope is drawn at
+  // (c + view.x + (x − c) × view.z, …), c the square's centre. view.z runs from 1 to ZOOM_MAX; the + and − controls
+  // and the keys step through ZOOM_STEPS, and a pinch or Ctrl/Cmd and the wheel zoom smoothly between them.
+  // view.x and view.y are the pan, clamped so that the zoomed square always covers the square: the scope never leaves
+  // its frame.
   var ZOOM_STEPS = [1, 1.5, 2, 3, 4], ZOOM_MAX = 4;
   // clampView is a view kept inside its bounds on a square of a side.
   function clampView(view, side) {
@@ -387,6 +388,23 @@
     if (dir > 0) { for (var i = 0; i < ZOOM_STEPS.length; i++) if (ZOOM_STEPS[i] > z + e) return ZOOM_STEPS[i]; return ZOOM_MAX; }
     for (var j = ZOOM_STEPS.length - 1; j >= 0; j--) if (ZOOM_STEPS[j] < z - e) return ZOOM_STEPS[j];
     return 1;
+  }
+  // placementZoom is the zoom the blips are placed for ("Zoom and pan", Groups follow the zoom), after zp, the one they
+  // were placed for last, when the view's zoom is z. Placed for zp, the discs keep clear of each other at any zoom of
+  // zp or more, so it never exceeds z: a zoom under zp places them again for z less GROUP_HYSTERESIS (a step of
+  // ZOOM_STEPS at or under z where that is more, so the controls' steps place the same way both ways), and a zoom of at
+  // least zp times GROUP_HYSTERESIS squared places them for z; anything in between keeps zp, so that a zoom held
+  // still, or a pinch that trembles about a size, never splits and merges a group over and over.
+  var GROUP_HYSTERESIS = 1.15;
+  function placementZoom(zp, z) {
+    var e = 1e-6;
+    z = Math.max(1, Math.min(ZOOM_MAX, Number(z) || 1)); zp = Math.max(1, Math.min(ZOOM_MAX, Number(zp) || 1));
+    if (z < zp - e) {
+      var under = 1;
+      ZOOM_STEPS.forEach(function (st) { if (st <= z + e) under = st; });
+      return Math.max(1, under, z / GROUP_HYSTERESIS);
+    }
+    return z >= zp * GROUP_HYSTERESIS * GROUP_HYSTERESIS - e ? z : zp;
   }
   // zoomAbout is the view zoomed to z about a point of the square (px, py), which stays where it is on the screen
   // (the cursor of a wheel, the middle of a pinch, the square's centre for the controls and the keys), clamped.
@@ -1581,6 +1599,8 @@
       view = next; staticDirty = true; listAt = '';
       syncZoom();
       if (keep !== false) saveView();
+      // A zoom that gives the members of a group room draws them, one that takes it away gathers them again.
+      if (W && placementZoom(placeZ, view.z) !== placeZ) arrange(Date.now());
       redraw();
     }
     // placeZoom puts the zoom controls, as many as show, in controlBounds with the bar's groups over the corners
@@ -1622,6 +1642,8 @@
     // placements counts the times the places were worked out.
     var places = Object.create(null), satellites = Object.create(null), arranged = {}, lightKey = null;
     var groups = [], groupById = Object.create(null), groupOf = Object.create(null), gstate = Object.create(null), placements = 0;
+    // placeZ is the zoom the places were worked out for (placementZoom): they keep 3 px between discs on the screen.
+    var placeZ = 1;
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', pinned = false, touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
@@ -1962,7 +1984,7 @@
     // sameInputs says whether the placement's inputs are those of the last arrangement.
     function sameInputs(ids, nums, orbits) {
       var last = arranged;
-      if (last.R !== R || last.T !== T || last.orbits !== orbits || !last.ids || last.ids.length !== ids.length) return false;
+      if (last.R !== R || last.T !== T || last.z !== placeZ || last.orbits !== orbits || !last.ids || last.ids.length !== ids.length) return false;
       for (var i = 0; i < ids.length; i++) if (ids[i] !== last.ids[i]) return false;
       for (var j = 0; j < nums.length; j++) if (nums[j] !== last.nums[j]) return false;
       return true;
@@ -1973,6 +1995,7 @@
     // that changes none of them keeps them. A parent's disc reaches round its satellites' orbit, which grows with their
     // number; the blips that find no free place go to their sector's group, a parent with its satellites.
     function arrange(now) {
+      placeZ = placementZoom(placeZ, view.z);
       if (!W || !blips.length) { places = Object.create(null); satellites = Object.create(null); arranged = {}; setGroups([]); return; }
       var many = blips.length > 300, sats = Object.create(null), ids = [], nums = [];
       blips.forEach(function (b) {
@@ -1992,9 +2015,11 @@
         var k = i * 6;
         return { id: id, sector: byId[id].sector, r: nums[k], a: nums[k + 1], lo: nums[k + 2], hi: nums[k + 3], size: nums[k + 4], tier: nums[k + 5] };
       });
-      var out = spread(items, { R: R, T: T, group: blipReach({ group: 1 }, many) });
+      // The places are worked out on the screen's scale at placeZ: the rim and the tower where the zoom draws them, the
+      // discs at their own size, so a zoom that gives blips room places them on their own instead of in a group.
+      var out = spread(items, { R: R * placeZ, T: T * placeZ, group: blipReach({ group: 1 }, many) });
       placements++;
-      arranged = { R: R, T: T, ids: ids, nums: nums, orbits: orbits };
+      arranged = { R: R, T: T, z: placeZ, ids: ids, nums: nums, orbits: orbits };
       places = Object.create(null); satellites = sats;
       items.forEach(function (it) {
         var p = out.places[it.id];
@@ -2016,7 +2041,7 @@
     // goals are where what takes a place of its own goes now, each {id, r, a, size, drift (how far it has drifted from
     // where it was placed, in pixels), group (a group)}: every blip that is not a satellite or in a group, and each group.
     function goals(now) {
-      var list = [], span = Math.max(1, R - T), many = blips.length > 300;
+      var list = [], span = Math.max(1, R - T) * placeZ, many = blips.length > 300;
       blips.forEach(function (b) {
         var place = places[b.id], raw = target(b, now);
         if (place && (place.parent || place.group)) return;
@@ -2032,7 +2057,7 @@
       var cell = 2 * GAP, grid = new Map(), out = [];
       list.forEach(function (g) { cell = Math.max(cell, 2 * g.size + GAP); });
       list.forEach(function (g) {
-        var d = px(eased ? g.cr : g.r), a = eased ? g.ca : g.a;
+        var d = px(eased ? g.cr : g.r) * placeZ, a = eased ? g.ca : g.a;
         g.x = d * Math.cos(a); g.y = d * Math.sin(a);
         var cx = Math.floor(g.x / cell) + 4096, cy = Math.floor(g.y / cell) + 4096;
         for (var i = cx - 1; i <= cx + 1; i++) {
@@ -2088,6 +2113,14 @@
       syncGroupList();
     }
 
+    // gathered is the middle of where a group's members are drawn, {r, a}, or null when none is drawn yet.
+    function gathered(id) {
+      var g = groupById[id], x = 0, y = 0, n = 0;
+      (g ? g.ids : []).forEach(function (m) { var st = state[m]; if (st && st.x !== undefined) { x += st.x - C; y += st.y - C; n++; } });
+      if (!n) return null;
+      x /= n; y /= n;
+      return { r: Math.max(0, Math.min(1, (Math.hypot(x, y) - T) / Math.max(1, R - T))), a: Math.atan2(y, x) };
+    }
     // step moves each blip towards its place: a quick ease when it changes, nothing at all with reduced motion. No frame
     // it draws has two discs within GAP of each other ("A blip", No overlap; "Motion"): a drifting blip that would come
     // too near another has the places worked out again first, and a blip whose eased place would clash with another
@@ -2100,8 +2133,12 @@
       var moving = false;
       list.forEach(function (g) {
         var store = g.group ? gstate : state, st = store[g.id];
-        // A blip of the first picture is there at once; one that comes later fades in.
-        if (!st) st = store[g.id] = { r: g.r, a: g.a, al: reduce.matches || !shown ? (g.group ? 1 : baseAlpha(byId[g.id])) : 0 };
+        // A blip of the first picture is there at once; one that comes later fades in, and a group that gathers blips
+        // already drawn (a zoom out, an update) comes from where they are. A blip that leaves a group starts from it.
+        if (!st) {
+          var from = g.group && shown && !reduce.matches ? gathered(g.id) : null;
+          st = store[g.id] = { r: from ? from.r : g.r, a: from ? from.a : g.a, al: reduce.matches || !shown ? (g.group ? 1 : baseAlpha(byId[g.id])) : 0 };
+        }
         var da = wrap(g.a - st.a);
         g.cr = st.r + (g.r - st.r) * k; g.ca = st.a + da * k;
         if (Math.abs(g.r - g.cr) * span < 0.05 && Math.abs(wrap(g.a - g.ca)) * px(g.r) < 0.05) { g.cr = g.r; g.ca = g.a; } else moving = true;
@@ -3387,7 +3424,7 @@
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
-    ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect, zoomPlace: zoomPlace,
+    ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, GROUP_HYSTERESIS: GROUP_HYSTERESIS, placementZoom: placementZoom, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect, zoomPlace: zoomPlace,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

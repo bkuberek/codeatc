@@ -416,6 +416,42 @@ test('a saturated sector gathers the blips with no free place into one group, wh
   }
 });
 
+test('the zoom the blips are placed for follows the view with a hysteresis, never above it (G51)', () => {
+  const H = R.GROUP_HYSTERESIS;
+  assert.ok(H > 1);
+  assert.strictEqual(R.placementZoom(1, 1), 1, 'at 1x the blips are placed as they always were');
+  // The controls' steps place for the step itself, both ways.
+  let zp = 1;
+  for (const z of [1.5, 2, 3, 4]) { zp = R.placementZoom(zp, z); assert.strictEqual(zp, z, 'zoom in to ' + z); }
+  for (const z of [3, 2, 1.5, 1]) { zp = R.placementZoom(zp, z); assert.strictEqual(zp, z, 'zoom out to ' + z); }
+  // A pinch that trembles about a size keeps the places: no split and merge over and over.
+  zp = R.placementZoom(1, 2.6);
+  assert.strictEqual(zp, 2.6);
+  const trembles = [2.55, 2.62, 2.5, 2.58, 2.52, 2.6, 2.51];
+  const seen = new Set();
+  for (const z of trembles) { zp = R.placementZoom(zp, z); seen.add(zp); assert.ok(zp <= z + 1e-9, 'placed for ' + zp + ' at ' + z + ': discs would overlap'); }
+  assert.ok(seen.size <= 1, 'a trembling pinch places once at most: ' + [...seen]);
+  // It never places for more than the view's zoom, so the discs keep their gap on the screen.
+  for (let z = 1; z <= 4; z += 0.05) for (const from of [1, 1.3, 2, 2.7, 4]) assert.ok(R.placementZoom(from, z) <= z + 1e-9);
+  assert.strictEqual(R.placementZoom(2, 2 * H * H - 0.01), 2, 'a little more zoom keeps the places');
+  assert.strictEqual(R.placementZoom(2, 2 * H * H), 2 * H * H, 'enough more places again');
+  assert.strictEqual(R.placementZoom(2.6, 2.5), 2.5 / H, 'a little less places for less still, with room to tremble');
+});
+
+test('a group splits into blips on the screen scale of a zoom that gives them room, and gathers again at 1x (G51)', () => {
+  // The scope places on the screen's scale: the rim and the tower at the zoom, the discs at their own size.
+  const geo = { R: 100, T: 10, group: 10 }, items = crowd(40, [0.6], null, 3);
+  const at = (z) => R.spread(items, { R: geo.R * z, T: geo.T * z, group: geo.group });
+  const one = at(1);
+  assert.strictEqual(one.groups.length, 1, 'at 1x the sector is full: a group');
+  const four = at(4), all = discs(items, four, { R: geo.R * 4, T: geo.T * 4 });
+  assert.deepStrictEqual(four.groups, [], 'at 4x every member has room of its own');
+  assert.deepStrictEqual(overlaps(all), [], 'and none overlaps another on the screen');
+  const two = at(2);
+  assert.ok(two.groups.length === 0 || two.groups[0].ids.length < one.groups[0].ids.length, 'at 2x the group is smaller or gone');
+  assert.deepStrictEqual(at(1), one, 'back at 1x the same group returns');
+});
+
 test('a blip near the centre stays inside its sector when the sector\'s fan is full (X168)', () => {
   // Many sectors make each narrow: its central fan fills, and the blips that do not fit must group, not take a place
   // in another sector.
