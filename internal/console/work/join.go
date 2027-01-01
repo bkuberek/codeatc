@@ -41,6 +41,8 @@ type ItemView struct {
 	protocol.WorkItem
 	Sessions []SessionOnItem `json:"sessions"`
 	Requests []RequestOnItem `json:"requests,omitempty"`
+	// Stream is the slug of the first stream whose scope claims the item, absent for none (work.md, "Streams").
+	Stream string `json:"stream,omitempty"`
 }
 
 // RequestOnItem is an open owner request attached to an item (work.md, "Owner requests on an item"): what the card

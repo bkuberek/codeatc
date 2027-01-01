@@ -1,0 +1,1 @@
+53872	1	Wed Nov 26 19:13:02 2025		codex	--listen --managed-daemon

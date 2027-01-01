@@ -12,14 +12,40 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/fixtures/capture"
+	"github.com/bkuberek/codeatc/internal/fixtures/upstream"
 )
 
-// runFixtures runs `atcd fixtures <command>`. The only command is capture, which the owner runs on each
-// machine; nothing captures remotely (session-discovery.md, "Test fixtures").
+// fixtureVersions runs `atcd fixtures versions`: the latest released version of each CLI next to the versions
+// the fixtures cover. It exits 1 when a source cannot be read.
+func fixtureVersions(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		_, _ = fmt.Fprintf(stderr, "atcd fixtures versions: unexpected argument %q\n", args[0])
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := upstream.Report(ctx, upstreamClient, discovery.TestedVersions, stdout); err != nil {
+		_, _ = fmt.Fprintln(stderr, "atcd fixtures versions:", err)
+		return 1
+	}
+	return 0
+}
+
+// upstreamClient reads the latest CLI versions for `atcd fixtures versions`; tests point it at a fake.
+var upstreamClient upstream.Client
+
+// runFixtures runs `atcd fixtures <command>`: capture, which the owner runs on each machine (nothing captures
+// remotely), and versions, which reads the network and changes nothing (session-discovery.md, "Test
+// fixtures").
 func runFixtures(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "versions" {
+		return fixtureVersions(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "capture" {
 		_, _ = fmt.Fprintln(stderr, "usage: atcd fixtures capture --provider <claude|codex> --case <name> --out <dir> (--pid <claude pid> | --thread <thread id> [--client-pid <pid>])")
+		_, _ = fmt.Fprintln(stderr, "       atcd fixtures versions")
 		return 2
 	}
 	opts, err := parseCapture(args[1:], stderr)

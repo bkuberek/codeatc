@@ -525,6 +525,44 @@ func (c CommandTyped) Validate() error {
 	return nil
 }
 
+// Why a pending command waits while its worker's machine could type it (session.command_waiting). The screen's
+// reasons are tmux's CommandPromptCode values.
+const (
+	CommandWaitingNotAtPrompt   = "not_at_prompt"
+	CommandWaitingTurnRunning   = "turn_running"
+	CommandWaitingInputNotEmpty = "input_not_empty"
+	CommandWaitingHistorySearch = "history_search"
+	CommandWaitingUnrecognized  = "prompt_unrecognized"
+	CommandWaitingNoPane        = "no_pane"
+)
+
+// CommandWaiting is the data of session.command_waiting: atcd says why a pending command it holds is not typed yet,
+// each time the reason changes (coordinators.md, "Commands when idle"). State is the worker's discovered state with
+// not_at_prompt, empty otherwise. It holds no text of the command.
+type CommandWaiting struct {
+	CommandID string `json:"command_id"`
+	Reason    string `json:"reason"`
+	State     string `json:"state,omitempty"`
+}
+
+// Validate requires the command's ID and a reason of the list.
+func (c CommandWaiting) Validate() error {
+	switch {
+	case !ValidULID(c.CommandID):
+		return errors.New("command_id is the pending command's ULID")
+	case !oneOf(c.Reason, CommandWaitingNotAtPrompt, CommandWaitingTurnRunning, CommandWaitingInputNotEmpty,
+		CommandWaitingHistorySearch, CommandWaitingUnrecognized, CommandWaitingNoPane):
+		return errors.New("reason is not one atcd reports")
+	case c.Reason == CommandWaitingNotAtPrompt && c.State == "":
+		return errors.New("state names the worker's state")
+	case c.State != "" && c.Reason != CommandWaitingNotAtPrompt:
+		return errors.New("state comes only with not_at_prompt")
+	case c.State != "" && !oneOf(c.State, StateStarting, StateWorking, StateWaitingForInput, StateIdle):
+		return errors.New("state is not a live session state")
+	}
+	return nil
+}
+
 // Why a pending command expired (session.command_expired).
 const (
 	CommandExpiredTimeout           = "timeout"

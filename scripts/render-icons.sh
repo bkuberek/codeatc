@@ -4,6 +4,7 @@
 # transparency with black) and the manifest's 192 and 512 px icons, and icon-maskable.svg (full bleed, the mark in the
 # safe zone) for the maskable ones. favicon.svg, which follows the browser's scheme, needs no PNG of its own: the
 # 32 px PNG is the fallback of browsers without SVG favicons, and the Night tile reads on a light and a dark tab bar.
+# badge.svg (the mark as a white silhouette, no background) gives the 96 px notification badge, badge-96.png.
 # Run it after changing an SVG and commit the PNGs it writes. It needs rsvg-convert (librsvg) or, failing that, uv
 # (it runs CairoSVG with uvx); oxipng, when present, makes the files smaller.
 set -eu
@@ -11,6 +12,7 @@ set -eu
 dir="$(cd "$(dirname "$0")/../web/app" && pwd)"
 icon="$dir/app-icon.svg"
 maskable="$dir/icon-maskable.svg"
+badge="$dir/badge.svg"
 tile='#070B14' # Night, the icon's background, which fills the corners of the apple-touch-icon
 
 if command -v rsvg-convert >/dev/null; then
@@ -40,8 +42,10 @@ render "$icon" 192 icon-192.png
 render "$icon" 512 icon-512.png
 render "$maskable" 192 icon-maskable-192.png
 render "$maskable" 512 icon-maskable-512.png
+# The notification badge: the mark as a white silhouette on transparent, which Android reads for its alpha only.
+render "$badge" 96 badge-96.png
 
 if command -v oxipng >/dev/null; then
-	oxipng -q -o 4 --strip safe "$dir"/favicon-32.png "$dir"/apple-touch-icon.png "$dir"/icon-*.png
+	oxipng -q -o 4 --strip safe "$dir"/favicon-32.png "$dir"/apple-touch-icon.png "$dir"/icon-*.png "$dir"/badge-96.png
 fi
 echo "render-icons.sh: wrote the icons in $dir"

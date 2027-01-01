@@ -9,10 +9,10 @@
 // screen, so the history is tmux's, and the drag becomes mouse-wheel input for it.
 (function (root) {
   'use strict';
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles, COMPOSE = root.LabTermCompose;
   var h = U.h;
 
-  var CLOSE_DETACHED = 1000, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
+  var CLOSE_DETACHED = 1000, CLOSE_SIGNED_OUT = 4401, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
   var RETRY_FIRST = 1000, RETRY_MAX = 10000;
   var HISTORY_LINES = 2000;
   // A finger scrolls one wheel step for each WHEEL_STEP_ROWS rows it moves (tmux scrolls 5 lines a step, so a
@@ -177,8 +177,11 @@
     var composeQueue = Promise.resolve(), enterDueAt = 0;
     function attached() { return !!socket && socket.readyState === 1 && !readOnly; }
     var NOT_SENT = 'Not connected: the line was not sent. Send it again once the terminal is attached.';
+    var keptText = '';
     function keepLine(text) {
-      composeInput.value = composeInput.value ? text + '\n' + composeInput.value : text;
+      var r = COMPOSE.restoreLine(composeInput.value, keptText, text);
+      composeInput.value = r.value;
+      keptText = r.kept;
       fitCompose();
       UI.toast(NOT_SENT, 'error');
     }
@@ -188,6 +191,7 @@
       if (!text && Date.now() < enterDueAt) return;
       if (!attached()) { UI.toast(NOT_SENT, 'error'); return; }
       composeInput.value = '';
+      keptText = '';
       fitCompose();
       if (text) enterDueAt = Date.now() + ENTER_DELAY_MS;
       composeQueue = composeQueue.then(function () {
@@ -703,7 +707,7 @@
       socket.binaryType = 'arraybuffer';
       var mine = socket;
       mine.onopen = function () {
-        opened = true; everOpened = true; delay = RETRY_FIRST;
+        opened = true; everOpened = true; delay = RETRY_FIRST; keptText = '';
         reconnectButton.classList.add('hidden');
         say(readOnly ? 'Read-only' : 'Attached', 'ok');
         focusTyping();
@@ -717,6 +721,8 @@
         if (mine !== socket) return;
         socket = null;
         if (!wanted) return;
+        // The owner signed out, or the sign-in expired: a reconnect would be refused, so go sign in.
+        if (e.code === CLOSE_SIGNED_OUT) { root.location.assign('/sign-in'); return; }
         if (terminalID && e.code === CLOSE_ENDED) { shellEnded(); return; }
         if (e.code === CLOSE_ENDED) { say('The session ended.', 'bad'); reconnectButton.classList.remove('hidden'); return; }
         if (e.code === CLOSE_DETACHED && opened) { say('Detached.'); reconnectButton.classList.remove('hidden'); return; }

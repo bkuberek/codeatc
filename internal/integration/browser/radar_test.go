@@ -168,7 +168,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			width, height int64
 			mobile        bool
 			layout, dock  string // of the normal frame, as the rule gives them
-		}{{"wide", 2560, 1300, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
+		}{{"wide", 2560, 1440, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
 			{"portrait-large", 480, 1040, true, "below", "top"}, {"portrait-square", 900, 868, false, "beside", "side"},
 			{"short-landscape", 756, 210, false, "beside", "side"}, {"medium", 900, 600, false, "beside", "side"}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
@@ -250,7 +250,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				// Details starts hidden in a Drawer and shown Below and Beside.
 				waitFor(`document.querySelector('.radar-drawer') ? document.querySelector('.radar-panel-toggle[aria-expanded=false]') : document.querySelector('.radar-panel-toggle[aria-expanded=true]')`)
 				// The layout and the bar's place are those the rule gives, here and for each size: Beside at 1440x900, 900x600 and 756x210,
-				// Below at 390x844 and 480x1040; the bar over the corners at 2560x1300, a row at 390x844 and 480x1040, a rail at the others.
+				// Below at 390x844 and 480x1040; the bar over the corners at 2560x1440, a row at 390x844 and 480x1040, a rail at the others.
 				waitFor(`document.querySelector('.radar-frame').classList.contains('radar-` + size.layout + `') && document.querySelector('.radar-frame').classList.contains('radar-dock-` + size.dock + `')`)
 				waitFor(radarRuleHolds("sessions"))
 				waitFor("(" + barClearOfCircle + ").length === 0")
@@ -395,7 +395,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if got := read(`String(document.querySelectorAll('.radar-display-controls[aria-label="Radar display"]').length)`); got != "1" {
 					t.Errorf("display groups = %s", got)
 				}
-				waitFor(`[...document.querySelectorAll('.radar-display-controls[aria-label="Radar display"] button')].every(b => b.getBoundingClientRect().height >= 38)`)
+				waitFor(`[...document.querySelectorAll('.radar-display-controls[aria-label="Radar display"] button')].every(b => (` + hitArea + `)(b).h >= (matchMedia('(pointer: coarse)').matches ? 44 : 32))`)
 				// Observe four consecutive rendered frames for each state. The click's immediate draw is not
 				// sufficient evidence, and frames without canvas draws must not make an off assertion pass.
 				read(`(() => {
@@ -820,7 +820,7 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	if got := read(`(document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent`); got != read(`window.__navBadge`) {
 		t.Errorf("the navigation's Inbox badge changed from %q to %q", read(`window.__navBadge`), got)
 	}
-	// The attention control, the last of the bar, names the rows of Needs attention in place: in the controls' own style with the
+	// The attention count, the readout's first, names the rows of Needs attention in place: in the readout's own style with the
 	// first row on screen, in amber while they are off screen; Details stays "Details".
 	read(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'}), ''`)
 	waitFor(attentionControlIs("shown") + ` && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)

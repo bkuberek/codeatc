@@ -181,6 +181,7 @@ type settingsAnswer struct {
 		DefaultWorkerCap          int    `json:"default_worker_cap"`
 		MemoryFloorBytes          int64  `json:"memory_floor_bytes"`
 		NewMachinesRunWorkers     bool   `json:"new_machines_run_workers"`
+		CommandWaitNoticeMinutes  int    `json:"command_wait_notice_minutes"`
 		DefaultCoordinatorMachine *struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
@@ -205,6 +206,7 @@ func TestSettingsRoutes(t *testing.T) {
 	r.json(t, &got)
 	if r.StatusCode != http.StatusOK || got.Settings.TimeZone != storetest.TestTimeZone || got.Settings.DefaultWorkerCap != 2 ||
 		got.Settings.MemoryFloorBytes != 4<<30 || got.Settings.NewMachinesRunWorkers || got.Settings.DefaultCoordinatorMachine != nil ||
+		got.Settings.CommandWaitNoticeMinutes != 10 ||
 		!slices.Equal(got.Set, []string{store.SettingTimeZone}) || got.Console["mode"] != console.ModeFleet {
 		t.Fatalf("GET = %d %s", r.StatusCode, r.Body)
 	}
@@ -213,7 +215,7 @@ func TestSettingsRoutes(t *testing.T) {
 			t.Fatalf("console.%s is empty: %v", k, got.Console)
 		}
 	}
-	if _, ok := got.Defaults[store.SettingTimeZone]; ok || got.Defaults[store.SettingDefaultWorkerCap] != float64(2) {
+	if _, ok := got.Defaults[store.SettingTimeZone]; ok || got.Defaults[store.SettingDefaultWorkerCap] != float64(2) || got.Defaults[store.SettingCommandWaitNoticeMinutes] != float64(10) {
 		t.Fatalf("defaults = %v", got.Defaults)
 	}
 
@@ -239,21 +241,27 @@ func TestSettingsRoutes(t *testing.T) {
 	if n := h.countEvents("console.settings_changed"); n != 1 {
 		t.Fatalf("an unchanged PATCH wrote an event: %d", n)
 	}
+	owner.patch("/v1/settings", map[string]any{"command_wait_notice_minutes": 0}).json(t, &got)
+	if got.Settings.CommandWaitNoticeMinutes != 0 || !slices.Contains(got.Set, store.SettingCommandWaitNoticeMinutes) {
+		t.Fatalf("wait notice off = %+v %v", got.Settings, got.Set)
+	}
 	owner.patch("/v1/settings", map[string]any{"default_worker_cap": nil}).json(t, &got)
 	if got.Settings.DefaultWorkerCap != 2 || slices.Contains(got.Set, store.SettingDefaultWorkerCap) {
 		t.Fatalf("after reset = %+v %v", got.Settings, got.Set)
 	}
 
 	for name, body := range map[string]map[string]any{
-		"unknown key":         {"colour": "blue"},
-		"cap out of range":    {"default_worker_cap": 101},
-		"cap with a fraction": {"default_worker_cap": 2.5},
-		"floor negative":      {"memory_floor_bytes": -1},
-		"bool as a string":    {"new_machines_run_workers": "yes"},
-		"zone reset":          {"time_zone": nil},
-		"zone Local":          {"time_zone": "Local"},
-		"zone unknown":        {"time_zone": "Mars/Olympus"},
-		"machine unknown":     {"default_coordinator_machine": "gamma"},
+		"unknown key":            {"colour": "blue"},
+		"cap out of range":       {"default_worker_cap": 101},
+		"cap with a fraction":    {"default_worker_cap": 2.5},
+		"floor negative":         {"memory_floor_bytes": -1},
+		"wait notice over a day": {"command_wait_notice_minutes": 1441},
+		"wait notice fraction":   {"command_wait_notice_minutes": 2.5},
+		"bool as a string":       {"new_machines_run_workers": "yes"},
+		"zone reset":             {"time_zone": nil},
+		"zone Local":             {"time_zone": "Local"},
+		"zone unknown":           {"time_zone": "Mars/Olympus"},
+		"machine unknown":        {"default_coordinator_machine": "gamma"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := owner.patch("/v1/settings", body)

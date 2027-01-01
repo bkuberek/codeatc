@@ -27,7 +27,7 @@ func TestThePortableQueriesCostWhatTheOldOnesDid(t *testing.T) {
 	now := f.ms()
 	// 20,000 lanes with two generations of five snapshots each, and a reading a minute of two windows on four
 	// machines for a week.
-	rawExec(t, url, `INSERT INTO session_usage (lane_id, generation, taken_at, provider, machine_id, project_id, input_tokens,
+	seedExec(t, url, `INSERT INTO session_usage (lane_id, generation, taken_at, provider, machine_id, project_id, input_tokens,
   output_tokens, context_tokens, context_used_tokens, context_window_tokens, context_pct, source)
 SELECT s.lane_id, g, $1::bigint - s.n * 1728000 + g * 60000 + k * 1000, 'claude', s.machine_id, s.project_id, k * 100, k * 10,
   k * 1000, k * 1000, 200000, k, 'transcript'

@@ -29,20 +29,41 @@ type fixtureCase struct {
 }
 
 // fixtureFor finds the case of a provider ("claude" or "codex") by name for this operating system: the
-// captured sets are one per CLI version and system, so the version is whichever one the system has.
+// captured sets are one per CLI version and system, and the newest version that has the case is used.
 func fixtureFor(t *testing.T, provider, name string) fixtureCase {
 	t.Helper()
 	return fixtureOn(t, provider, runtime.GOOS, name)
 }
 
-// fixtureOn finds the case of a provider by name as it was captured on one operating system.
+// fixtureOn finds the case of a provider by name as it was captured on one operating system, in the newest
+// CLI version that has it.
 func fixtureOn(t *testing.T, provider, goos, name string) fixtureCase {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(fixtureRoot, provider, "*", goos, name))
-	if err != nil || len(matches) != 1 {
+	if err != nil || len(matches) == 0 {
 		t.Fatalf("fixture %s/%s for %s: %v %v", provider, name, goos, matches, err)
 	}
-	return fixtureCase{dir: matches[0]}
+	return fixtureCase{dir: slices.MaxFunc(matches, func(a, b string) int {
+		return compareVersions(filepath.Base(filepath.Dir(filepath.Dir(a))), filepath.Base(filepath.Dir(filepath.Dir(b))))
+	})}
+}
+
+// compareVersions orders dotted version numbers by their numeric parts: 2.1.353 is after 2.1.346.
+func compareVersions(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(as), len(bs)) {
+		var x, y int
+		if i < len(as) {
+			x, _ = strconv.Atoi(as[i])
+		}
+		if i < len(bs) {
+			y, _ = strconv.Atoi(bs[i])
+		}
+		if x != y {
+			return x - y
+		}
+	}
+	return 0
 }
 
 // workingFixture is a Claude Code session in the middle of a turn on every operating system: the Linux capture of

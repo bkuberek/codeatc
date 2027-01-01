@@ -42,7 +42,7 @@
   --field-line: #7d8aa5;
   --chart-ink: #3a4763; --chart-grid: rgba(11, 18, 32, 0.12);
   --chart-1: #2f5bd3; --chart-2: #b86e00; --chart-3: #0a8a70; --chart-4: #8b4fd1; --chart-5: #c0397a; --chart-6: #4a5874; --chart-7: #0e7c9a; --chart-8: #7a5c00;
-  --claude: #d97757; --codex: #10a37f; --claude-ink: #9c4429; --codex-ink: #056b4f;
+  --claude: #d97757; --codex: #a463f2; --claude-ink: #9c4429; --codex-ink: #6d2fc0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -57,7 +57,7 @@
     --field-line: #5b6b8c;
     --chart-ink: var(--ink-200); --chart-grid: rgba(194, 203, 221, 0.12);
     --chart-1: #7aa2ff; --chart-2: #ffb547; --chart-3: #4de3c1; --chart-4: #c99bf0; --chart-5: #ff8fb8; --chart-6: #8d9bb8; --chart-7: #5fd4e6; --chart-8: #e0d07a;
-    --claude-ink: #e5896a; --codex-ink: #1fb489;
+    --claude-ink: #e5896a; --codex-ink: #c4a0ff;
   }
 }
 /* a provider's label: its name in the brand's ink on a 14% tint of the brand, after a dot of the brand itself */
@@ -69,6 +69,8 @@
 .prov::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--prov, var(--muted)); }
 .prov-claude { --prov: var(--claude); --prov-ink: var(--claude-ink); }
 .prov-codex { --prov: var(--codex); --prov-ink: var(--codex-ink); }
+/* Codex's dot is a square, Claude Code's a circle, so that a provider shows without its colour */
+.prov-codex::before { border-radius: 1px; }
 html { background: var(--bg); }
 body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.5 var(--font-body); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 .usage-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); }
@@ -134,6 +136,7 @@ tr.clickable:hover { background: color-mix(in srgb, var(--accent) 10%, transpare
 .subscription-segment { display: block; min-height: 1.4rem; border-right: 2px solid var(--paper, #fff); }
 .subscription-segment.provider-claude, .subscription-key.provider-claude { background: var(--claude); }
 .subscription-segment.provider-codex, .subscription-key.provider-codex { background: var(--codex); }
+.subscription-key.provider-codex { border-radius: 1px; }
 .subscription-segment.shade-1, .subscription-key.shade-1 { opacity: .8; }
 .subscription-segment.shade-2, .subscription-key.shade-2 { opacity: .6; }
 .subscription-segment.shade-3, .subscription-key.shade-3 { opacity: .4; }

@@ -210,10 +210,11 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	if err := in.composeEnv(); err != nil {
 		return err
 	}
+	tokenSaved := false
 	// A token this run made is printed even when a later step fails, because its digest is written in step 3 and
 	// a run that finishes the work makes no new one.
 	defer func() {
-		if in.token != "" && err != nil && in.secrets.Exists() {
+		if in.token != "" && err != nil && tokenSaved {
 			in.printToken()
 		}
 	}()
@@ -231,10 +232,11 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 		return err
 	}
 	envNew := !in.env.Exists()
-	secretsChanged, err := in.secrets.Save()
+	secretsChanged, err := in.secrets.SaveForService(in.env.Path())
 	if err != nil {
 		return err
 	}
+	tokenSaved = true
 	envChanged, err := in.env.Save()
 	if err != nil {
 		return err
@@ -867,7 +869,27 @@ func purgeData(host *setup.Host, values map[string]string, report *setup.Report)
 		}
 	}
 	if len(files) > 0 {
-		report.RemoveTree(filepath.Join(filepath.Dir(files[0]), "backups"), 1)
+		dir := filepath.Join(filepath.Dir(files[0]), "backups")
+		// Never traverse a linked backup directory or remove another source's history.
+		info, err := os.Lstat(dir)
+		switch {
+		case os.IsNotExist(err):
+		case !report.Check(err):
+		case info.Mode()&os.ModeSymlink != 0:
+			report.Did("kept %s, which is a symlink", dir)
+		default:
+			entries, err := os.ReadDir(dir)
+			if report.Check(err) {
+				for _, entry := range entries {
+					if !entry.IsDir() && store.SQLiteBackupNameMatches(files[0], entry.Name()) {
+						report.Remove(filepath.Join(dir, entry.Name()))
+					} else {
+						report.Did("kept %s, which is outside this database backup namespace", filepath.Join(dir, entry.Name()))
+					}
+				}
+				report.RemoveDir(dir)
+			}
+		}
 	} else {
 		report.Did("kept the Postgres database: teardown never drops one")
 	}

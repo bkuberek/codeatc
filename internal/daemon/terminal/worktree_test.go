@@ -423,8 +423,14 @@ func TestAnInterruptedWorktreeKeepsWhatTheLedgerRecordsOfTheLane(t *testing.T) {
 
 func TestAnInterruptedWorktreeOfALaneThatHasNotEndedIsLeftAlone(t *testing.T) {
 	cases := map[string]func(e *terminal.LedgerEntry){
-		"a live launch":                    func(e *terminal.LedgerEntry) { e.State = "live" },
-		"a child cleanup still pending":    func(e *terminal.LedgerEntry) { e.CleanupPending = true },
+		"a live launch":                 func(e *terminal.LedgerEntry) { e.State = "live" },
+		"a child cleanup still pending": func(e *terminal.LedgerEntry) { e.CleanupPending = true },
+		"an earlier launch's child cleanup still pending": func(e *terminal.LedgerEntry) {
+			e.EarlierCleanups = []terminal.LedgerEarlierCleanup{{
+				// Started in the far future, so no process of the machine is taken for its child.
+				LaunchID: "launch-earlier", Generation: 1, ProcessStartedAt: 1 << 62,
+			}}
+		},
 		"an exit report not yet journaled": func(e *terminal.LedgerEntry) { e.PendingExit = &terminal.LedgerPendingExit{ID: protocol.NewULID()} },
 	}
 	for name, change := range cases {

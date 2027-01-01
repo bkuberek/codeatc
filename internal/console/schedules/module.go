@@ -81,6 +81,10 @@ type Module struct {
 	after    func(time.Duration) <-chan time.Time
 	maxSleep time.Duration
 
+	// beforeFireTx and beforePatchTx run just before a firing's or a PATCH's transaction begins; tests use them to
+	// commit a change at the point where a read outside the transaction would go stale.
+	beforeFireTx, beforePatchTx func()
+
 	wake chan struct{}
 
 	mu      sync.Mutex

@@ -76,7 +76,7 @@ The stdlib-only Go helper `scripts/quarantine` needs only the existing Go toolch
 
 A test that touches real processes, tmux, a browser, timers or concurrency must pass many times in a row on a loaded machine before it merges. A test that waits waits on a condition, never on a fixed sleep; a longer sleep or a bigger timeout is never the fix for a flaky test.
 
-`make lint` refuses `time.Sleep` in a test file (`forbidigo`). Poll with `testwait.Until(guard, interval, condition)` from `internal/testwait`; to show that something did not happen, wait for the code under test to go round its loop (the delivery tests count the passes that read the sessions) rather than for time to pass; for a timer, inject the clock or run the test in a `testing/synctest` bubble. The files `.golangci.yml` still exempts are the remaining debt: take a file's line out when you remove its last sleep, and never add one. A JavaScript test under `web/` bounds work the same way: it counts operations through a hook (`scanStep` in `markdown.js`), never elapsed time.
+`make lint` refuses `time.Sleep` in a test file (`forbidigo`). Poll with `testwait.Until(guard, interval, condition)` from `internal/testwait`; to show that something did not happen, wait for the code under test to go round its loop (the delivery tests count the passes that read the sessions) rather than for time to pass; for a timer, inject the clock or run the test in a `testing/synctest` bubble. The files `.golangci.yml` still exempts are the remaining debt: take a file's line out when you remove its last sleep, and never add one. A test that needs one operating system calls `testos.Only(t, "darwin")` (`internal/testos`); the gate reports it as "not stressed: needs darwin" on Linux instead of failing it, and you run `make stress` on that OS. Any other skip on every backend fails the gate. A JavaScript test under `web/` bounds work the same way: it counts operations through a hook (`scanStep` in `markdown.js`), never elapsed time.
 
 ```bash
 make stress                                  # the tests this branch added or changed, 20 times each
@@ -141,10 +141,32 @@ The script reads only files Git tracks, so `git add` a new file before you check
 
 ## Fixtures for a new agent version
 
-Session discovery is tested against redacted captures of real Claude Code and Codex sessions in `testdata/fixtures/<provider>/<version>/<os>/<case>/`. To add a CLI version:
+Session discovery is tested against redacted captures of real Claude Code and Codex sessions in `testdata/fixtures/<provider>/<version>/<os>/<case>/`. An agent session on a version with no capture carries the warning `untested_version`.
 
-1. Start a session of that version in tmux, and bring it to the state the case names (for example `idle` or `waiting-permission`).
-2. Capture it on the machine where it runs:
+### Weekly check
+
+Every week, check the newest releases against the fixtures:
+
+```bash
+make cli-versions
+```
+
+The command (`atcd fixtures versions`) reads the newest Claude Code version from npm and the newest Codex version from GitHub releases, and prints each next to the tested versions of each OS. It installs nothing. When its last line says `to certify: ...`, certify that version on Linux and on macOS by the steps below, and pin it on the machines only after it is certified and merged.
+
+### To add a CLI version
+
+1. Install the candidate beside the version the machine runs, with a path of its own, so a running session and the pinned default stay as they are:
+
+   ```bash
+   mise install codex@<version>
+   "$(mise where codex@<version>)/bin/codex" --version
+   mise install claude@<version>
+   "$(mise where claude@<version>)/claude" --version
+   ```
+
+   Start the candidate by that path, never by the shim or the name on `PATH`, and never with the native Claude Code installer, which switches the default `claude` on the machine. Leave the running sessions alone.
+2. Start a session of the candidate in tmux, in a scratch repository, and bring it to the state the case names (for example `idle` or `waiting-permission`). Every case comes from a new session of the candidate; an old session of another version proves nothing. Stop the scratch sessions when the captures are done.
+3. Capture it on the machine where it runs:
 
    ```bash
    atcd fixtures capture --provider claude --case idle --pid <claude pid> \
@@ -154,9 +176,9 @@ Session discovery is tested against redacted captures of real Claude Code and Co
    ```
 
    The tool redacts by allowlist and runs the redaction check on its own output. Read every file it wrote before you commit it anyway.
-3. Add the version to `TestedVersions` in `internal/discovery/tested_versions.go`.
-4. Write the golden output with `go test ./internal/discovery/... -update`, read the diff, and run the suite again without `-update`.
-5. List the version in the README's tested versions.
+4. Add the version to `TestedVersions` in `internal/discovery/tested_versions.go`.
+5. Write the golden output with `go test ./internal/discovery/... -update`, read the diff, and run the suite again without `-update`.
+6. List the version in the README's tested versions.
 
 [session-discovery.md, "Test fixtures"](docs/specs/session-discovery.md#test-fixtures) defines the cases, the files of a case and the redaction rules.
 
