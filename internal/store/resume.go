@@ -34,6 +34,12 @@ func relaunchRequestedData(r Relaunch, s Session, generation int) map[string]any
 	if r.ScheduleID != "" {
 		data["schedule_id"] = r.ScheduleID
 	}
+	if s.Tier != "" {
+		data["tier"] = s.Tier
+	}
+	if len(r.TierOverride) > 0 {
+		data["tier_override"] = r.TierOverride
+	}
 	addOverride(data, r.Override, r.Overridden)
 	return data
 }

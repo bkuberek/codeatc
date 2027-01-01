@@ -80,6 +80,10 @@ type ProjectView struct {
 	MaxLeadsPerStream    int          `json:"max_leads_per_stream"`
 	StandingLeadsAllowed bool         `json:"standing_leads_allowed"`
 	Streams              []StreamView `json:"streams"`
+	// Economy is the economy settings in effect, each key at its value or its default, and EconomyDefaults the
+	// defaults beside them (data-model.md, "Projects"; messaging.md, "Digest").
+	Economy         store.Economy `json:"economy"`
+	EconomyDefaults store.Economy `json:"economy_defaults"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -262,6 +266,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		StreamsFromTracker: p.StreamsFromTracker, StreamSkip: nonNilStrings(p.StreamSkip), LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth,
 		MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream, StandingLeadsAllowed: p.StandingLeadsAllowed, Streams: []StreamView{},
 		DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
+		Economy: p.EconomySettings(), EconomyDefaults: store.ParseEconomy(nil),
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -461,6 +466,8 @@ type projectInput struct {
 	MaxLeads             *int      `json:"max_leads"`
 	MaxLeadsPerStream    *int      `json:"max_leads_per_stream"`
 	StandingLeadsAllowed *bool     `json:"standing_leads_allowed"`
+	// Economy is a merge patch of the economy settings: a key replaces its value, and null returns it to its default.
+	Economy *json.RawMessage `json:"economy"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -814,6 +821,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		MaxLeads: in.MaxLeads, MaxLeadsPerStream: in.MaxLeadsPerStream, StandingLeadsAllowed: in.StandingLeadsAllowed,
 		DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
+		Economy:       in.Economy,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err

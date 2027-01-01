@@ -283,6 +283,13 @@
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
+  // tierLine is what a session's card says of its tier (coordinators.md, "Tiers"): the tier, then the model and
+  // effort it ran with, or '' for a session launched at no tier.
+  function tierLine(s) {
+    if (!s.tier) return '';
+    return [s.tier, s.model || s.launch_model, s.effort || s.launch_effort].filter(Boolean).join(' · ');
+  }
+
   // activeSubagents are the subagents of a live session that are at work now (session-discovery.md, "Subagents"): the
   // radar's moons.
   function activeSubagents(s) {
@@ -330,6 +337,8 @@
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
+      tierLine(s) ? h('div', { class: 'rc-tier', text: tierLine(s), title: s.tier_reason || '' }) : null,
+      heldLine(s),
       s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
       showSubagents ? subagentList(s, now) : null,
@@ -340,6 +349,19 @@
         c ? h('dt', { text: 'Tokens' }) : null, c ? h('dd', { text: c.tip + ' (' + c.pct + '%)' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dt', { text: 'Running' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { class: 'radar-relative-time', text: U.runningFor(s, now) }) : null));
+  }
+
+  // heldLine is a coordinator's held digest on its card (messaging.md, "Digest"): "3 held" with Deliver now, which sends
+  // them at once as one digest. Nothing when none is held.
+  function heldLine(s) {
+    if (!(s.held > 0)) return null;
+    var button = UI.action('button', { class: 'btn small', type: 'button', text: 'Deliver now', 'aria-label': 'Deliver the ' + s.held + ' held messages now',
+      onclick: function (e) {
+        e.stopPropagation();
+        button.disabled = true;
+        API.deliverDigest(s.lane_id).then(function () { UI.toast('Delivered the held messages.'); }, function (err) { button.disabled = false; UI.toast(UI.messageOf(err), 'error'); });
+      } });
+    return h('div', { class: 'rc-held' }, h('span', { text: s.held + ' held' }), button);
   }
 
   function radarActions(session) {
@@ -962,6 +984,7 @@
         ['Project', s.project_id ? UI.link('#/projects/' + s.project_id, project || U.shortId(s.project_id)) : ''],
         ['Provider', h('span', null, UI.providerBadge(s.provider), (s.model ? ' · ' + s.model : '') + (s.effort ? ' · ' + s.effort : ''))],
         ['Kind and role', s.kind + ' · ' + s.role],
+        ['Tier', tierLine(s) ? tierLine(s) + (s.tier_reason ? ' — ' + s.tier_reason : '') : ''],
         ['Launched over', root.LabOverride.launchedOver(events)],
         ['State', s.state + (s.state_reason ? ' (' + s.state_reason + ')' : '') + ' since ' + U.clock(s.state_at) + (s.stalled ? ' · stalled' : '')],
         ['Last activity', s.last_activity_at ? U.ago(s.last_activity_at) + ' ago' : ''],

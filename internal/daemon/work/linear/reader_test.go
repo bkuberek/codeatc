@@ -199,3 +199,23 @@ func TestPatternsAndInvalidConfig(t *testing.T) {
 		}
 	}
 }
+
+// Linear's estimate is the item's estimate; the query asks for it (work.md, "Linear").
+func TestTheEstimate(t *testing.T) {
+	r := reader(t, func(_ context.Context, q string, _ map[string]any, out any) error {
+		if !strings.Contains(q, " estimate ") {
+			t.Fatalf("the query does not ask for the estimate: %s", q)
+		}
+		var detail map[string]any
+		if err := json.Unmarshal(fixture(t, "detail"), &detail); err != nil {
+			t.Fatal(err)
+		}
+		detail["issue"].(map[string]any)["estimate"] = 5
+		raw, _ := json.Marshal(detail)
+		return json.Unmarshal(raw, out)
+	}, Config{Team: "ENG"})
+	item, err := r.Item(context.Background(), "ENG-1")
+	if err != nil || item.Estimate == nil || *item.Estimate != 5 {
+		t.Fatalf("estimate = %v, %v", item.Estimate, err)
+	}
+}

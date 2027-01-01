@@ -349,6 +349,32 @@ dialog.modal::backdrop { background: rgba(7, 11, 20, .5); -webkit-backdrop-filte
 .settings-form .field.setting input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
 input.narrow { width: 5.5rem; }
 .help { font-size: 12px; color: var(--muted); }
+/* The Economy panel of project Settings (proposal 0011): each setting with its default beside it. */
+.economy-field { display: flex; flex-direction: column; gap: 14px; }
+.economy-field h4 { margin: 0; font-size: 14px; }
+.economy-field input[type="number"] { max-width: 10rem; }
+.economy-default { font-size: 12px; color: var(--muted); }
+.economy-classes { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.economy-classes legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+/* The Tiers group: a table of each tier's model and effort per provider, scrolling sideways on a phone. */
+.tier-table-wrap { overflow-x: auto; }
+.tier-table { border-collapse: collapse; width: 100%; min-width: 34rem; }
+.tier-table th, .tier-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.tier-table th[scope=row] { display: table-cell; font-weight: 600; }
+.tier-table th[scope=row] .help { display: block; font-weight: 400; }
+.tier-table th, .tier-table td, .tier-table .economy-default { white-space: normal; overflow-wrap: anywhere; }
+.tier-table .economy-default { display: block; margin-top: 4px; }
+.tier-cell { display: flex; gap: 6px; }
+.tier-cell input { min-width: 0; flex: 1 1 8rem; }
+.tier-cell select { flex: 0 1 9rem; }
+@media (max-width: 720px) {
+  .tier-table { min-width: 26rem; table-layout: fixed; }
+  .tier-table thead th:first-child { width: 6.5rem; }
+  .tier-cell { flex-direction: column; }
+  .tier-cell input, .tier-cell select { flex: none; width: 100%; }
+}
+/* A coordinator's held digest on its radar card: "3 held" with Deliver now (messaging.md, "Digest"). */
+.rc-held { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .form .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .form-error { color: var(--bad-ink); font-size: 13px; margin: 8px 0 0; min-height: 1em; }
 .field .field-error { font-size: 12px; margin: 0; min-height: 0; }

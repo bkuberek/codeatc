@@ -222,7 +222,7 @@ func (b *book) directory() protocol.Directory {
 		r := receivingOf(s)
 		out.Sessions = append(out.Sessions, protocol.DirectorySession{
 			LaneID: s.LaneID, Handle: s.Handle, Name: title(s), Provider: s.Provider, Machine: b.machineName(s), Project: b.projectSlug(s),
-			Role: s.Role, Kind: s.Kind, State: s.State, StateReason: stringOf(s.StateReason), CanReceive: r.OK, Route: r.Route, Addresses: b.addresses(s),
+			Role: s.Role, Kind: s.Kind, State: s.State, StateReason: stringOf(s.StateReason), CanReceive: r.OK, Route: r.Route, Addresses: b.addresses(s), Tier: s.Tier,
 		})
 		if s.ProjectID != nil && s.State != store.StatePending {
 			live[*s.ProjectID]++
