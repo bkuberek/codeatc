@@ -300,7 +300,7 @@ The console computes freshness when it reads a window.
 | `aged` | Older than 15 minutes, and the reset time is still ahead | The percentage, its age, and "at least" |
 | `expired` | The reset time has passed | "Reset at <time>, no reading since". The percentage is unknown. |
 
-Consumers such as the coordinator ceiling must treat `expired` as unknown.
+Consumers such as the coordinator ceiling must treat `expired` as unknown. So must the [budget guard](./coordinators.md#budget-guard), whose pace of a window, `even_pct`, is where use would be now on an even pace through it: `100 × (1 − (resets_at − now) / window)`, the window's length its `window_minutes` or what its name says. A reading without a reset time or a length has no pace. While a live project's guard is on, the Usage page's window cards and a machine's Subscriptions panel draw a **pace mark** on each window's bar, a thin line at `even_pct`, and write the pace after the reading ("Pace 40%, 22 points ahead"); an expired card says "No reading: pacing cannot apply".
 
 ### Claude status line drop file
 
@@ -419,9 +419,9 @@ Panels by page:
 
 | Page | Panels |
 |---|---|
-| Usage overview | Tokens by provider over time; tokens by machine; tokens by project (top 10); API-equivalent estimate by provider, titled as an estimate; sessions by state; current windows per subscription |
+| Usage overview | Tokens by provider over time; tokens by machine; tokens by project (top 10); API-equivalent estimate by provider, titled as an estimate; sessions by state; current windows per subscription, with their pace marks while a budget guard is on |
 | Sessions | Lanes with project, machine, provider, model, tokens, estimate, and first and last activity; one lane's tokens by type over time; one lane's state timeline; one lane's events from the `events` table, without content |
-| Subscription windows | Used percentage per subscription and window over time, with reset markers; reading age; projected time to 100% at the trailing one-hour rate |
+| Subscription windows | Used percentage per subscription and window over time, with reset markers; reading age; projected time to 100% at the trailing one-hour rate; the pace mark on each card while a budget guard is on |
 | Claude Code | Estimate by model; active time; lines of code added and removed; commits and pull requests; edit decisions by result; API errors per minute by status; average request duration |
 | Codex | Turn token usage by model; average turn duration and time to first token; tool calls by tool and result; API request errors per minute |
 | History | From `usage_daily`: daily tokens and estimate by provider, model, and machine since the earliest backfilled day; the daily gap between rollup rows and ccusage rows |
@@ -664,8 +664,8 @@ For each item the ledger gives:
 |---|---|
 | `attempts`, `review_rounds` | The counts above |
 | `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is the tier a launch resolved ([coordinators.md](./coordinators.md#tiers)), empty for launches from before slice E1 |
-| `same_tier_retries` | Attempts at a tier an earlier attempt of the item already ran at. Slice E3's `escalates` will tell an escalation from a retry; until then every later attempt at the same tier is a retry, so with every tier empty it is the attempts less one |
-| `escalations` | 0 until slice E3 |
+| `same_tier_retries` | Attempts without `escalates` at a tier an earlier attempt of the item already ran at ([coordinators.md](./coordinators.md#escalation)): the console cannot tell a failure from a task split in two, so it allows them and counts them here. With every tier empty, as before slice E1, it is the attempts without `escalates` less one |
+| `escalations` | Attempts launched with `escalates` (`sessions.escalated_from_lane_id`), which the console accepted only at a tier above the failed lane's; an escalation is never a same-tier retry. Each session of the item carries `escalated_from_lane_id` when it has one |
 | `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null`. A review's report never counts, so a reviewer's later `in_progress` or `blocked` does not take a delivered item back to open or abandoned |
 | `live` | Some session of the item has not ended |
 | `outcome` | `delivered` when `report` is `done` or `in_review`: finished from the worker's side, whether the pull request merged or not, which is the tracker's and not stored. Otherwise `open` while `live`, and `abandoned` when every session ended without such a report |
@@ -723,6 +723,8 @@ Each answer is a few queries, none of which scans a large table without a bound:
 | `SubscriptionSlotSpend` | `usage_slot` of the range on `usage_slot_time`, grouped by subscription and slot: at most 2,880 rows per subscription for 30 days |
 
 `GET /v1/usage/tasks` runs all of them; `GET /v1/usage/wakes` the third; `GET /v1/usage/points` the last two.
+
+The [budget guard](./coordinators.md#budget-guard) reads the same rows for a launch's expected cost: `LedgerSessions` of one project over the last 7 days, of which the median priced estimate of the sessions counted as attempts (`MedianAttemptCostUSD`), and `WindowPeriods` and `SubscriptionSlotSpend` for one subscription's window over those days, measured as window points are (`PointsPerUSD`). Each is measured at most once every 10 minutes per project and window. Its daily cap sums `usage_slot` of one project since midnight on `usage_slot_project` (`ProjectSpendSince`).
 
 ## Backfill with ccusage
 

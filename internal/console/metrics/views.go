@@ -41,6 +41,9 @@ type WindowCard struct {
 	PlanType         *string  `json:"plan_type"`
 	Machine          string   `json:"machine"`
 	Source           string   `json:"source"`
+	// EvenPct is the window's pace: where use would be now on an even pace through it (coordinators.md, "Budget
+	// guard"). Null without a reset time or length, or past the reset.
+	EvenPct *float64 `json:"even_pct"`
 	// Readings holds the newest reading of every machine for the window, the card's own included.
 	Readings []WindowReadingView `json:"readings"`
 }
@@ -93,6 +96,10 @@ func windowCards(ctx context.Context, st *store.Store, names map[string]string, 
 		card.AgeMs = max(now-w.ObservedAt, 0)
 		card.ResetsAt, card.WindowMinutes, card.PlanType = w.ResetsAt, w.WindowMinutes, w.PlanType
 		card.Machine, card.Source = view.Machine, w.Source
+		card.EvenPct = nil
+		if freshness != store.WindowExpired {
+			card.EvenPct = w.EvenPctOf(now)
+		}
 		card.ResetsInMs = nil
 		if w.ResetsAt != nil {
 			left := max(*w.ResetsAt-now, 0)
@@ -137,7 +144,12 @@ func (m *Module) getWindows(st *store.Store) func(http.ResponseWriter, *http.Req
 		if err != nil {
 			return err
 		}
-		protocol.WriteJSON(w, http.StatusOK, map[string]any{"as_of": m.now().UnixMilli(), "windows": cards})
+		guard, err := st.BudgetGuardOn(ctx)
+		if err != nil {
+			return err
+		}
+		// pace_guard: a project's budget guard is on, so the page draws each window's pace mark.
+		protocol.WriteJSON(w, http.StatusOK, map[string]any{"as_of": m.now().UnixMilli(), "windows": cards, "pace_guard": guard})
 		return nil
 	}
 }
@@ -325,7 +337,9 @@ type OverviewResponse struct {
 		ByMachine  []TotalsView `json:"by_machine"`
 		ByProject  []TotalsView `json:"by_project"`
 	} `json:"today"`
-	Windows         []WindowCard   `json:"windows"`
+	Windows []WindowCard `json:"windows"`
+	// PaceGuard says a project's budget guard is on, so the page draws each window's pace mark.
+	PaceGuard       bool           `json:"pace_guard"`
 	SessionsByState map[string]int `json:"sessions_by_state"`
 	Machines        struct {
 		Online int `json:"online"`
@@ -360,6 +374,9 @@ func (m *Module) getOverview(st *store.Store) func(http.ResponseWriter, *http.Re
 		resp.Today.ByMachine = groupToday(rows, func(r store.TodayRow) (string, string) { return r.MachineID, nameOr(names, r.MachineID) }, 0)
 		resp.Today.ByProject = groupToday(rows, func(r store.TodayRow) (string, string) { return r.Project, r.Project }, 10)
 		if resp.Windows, err = windowCards(ctx, st, names, now.UnixMilli()); err != nil {
+			return err
+		}
+		if resp.PaceGuard, err = st.BudgetGuardOn(ctx); err != nil {
 			return err
 		}
 		resp.SessionsByState = map[string]int{}

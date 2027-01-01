@@ -70,11 +70,18 @@ type briefData struct {
 	Repositories                                                                          []briefRepository
 	Folders                                                                               []briefFolder
 	Generation, MaxWorkers, LaunchesPerHour, Ceiling                                      int
-	Tracker, Memory                                                                       briefTool
-	Supervised, Adopted                                                                   bool
+	// BudgetGuard says the project's budget guard is on, with its thresholds SoftPct and HardPct: it then takes the
+	// ceiling's place (coordinators.md, "Budget guard").
+	BudgetGuard         bool
+	SoftPct, HardPct    int
+	Tracker, Memory     briefTool
+	Supervised, Adopted bool
 	// AutoPlacement is the auto_placement setting: the work cycle launches with machine auto (coordinators.md,
 	// "Automatic placement").
 	AutoPlacement bool
+	// ReuseBelowTokens and CompactAboveTokens are the project's reuse_below_tokens and coordinator_compact_above_tokens
+	// (coordinators.md, "Rules in the coordinator brief"); 0 is off.
+	ReuseBelowTokens, CompactAboveTokens int64
 	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
 	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
 	Roles    []briefRoleEntry
@@ -82,6 +89,11 @@ type briefData struct {
 	Role     briefRole
 	// Tiers is the project's tiers and order of work (coordinators.md, "Tiers").
 	Tiers briefTiers
+	// ReviewSizing is the project's review_sizing (coordinators.md, "Review sizing"): step 6 and the reviewer's brief
+	// gain its rules.
+	ReviewSizing bool
+	// Escalation is the project's rule for a failed attempt (coordinators.md, "Escalation").
+	Escalation briefEscalation
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -89,6 +101,8 @@ type briefRoleEntry struct {
 	Slug, Name, Description, Address, Lifecycle, Provider, Model string
 	MachineChooses                                               bool
 	CoordinatorMayStart, CoordinatorChooses, Reviews             bool
+	// boundToModel is a role bound to its own model and effort, which review sizing leaves as they are.
+	boundToModel bool
 }
 
 // briefRole is the role a role brief is for: who it is, where it runs, and to whom it answers.
@@ -333,18 +347,23 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	}
 	tracker := trackerOf(p)
 	tracker.Root = trackerRoot(tracker, p.TrackerConfig, folders)
+	guard := p.EconomySettings().BudgetGuard
 	d := briefData{
 		Name: p.Name, Slug: p.Slug, Machine: place.machineName, Home: home, DefaultBranch: branch, Goal: strings.TrimSpace(p.CoordinatorBrief),
 		Repositories: repos, Folders: folders, Tracker: tracker, Memory: briefTool{Kind: p.MemoryKind, Ref: deref(p.MemoryRef)}, Autonomy: p.Autonomy,
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
+		BudgetGuard: guard.Enabled, SoftPct: guard.SoftPct, HardPct: guard.HardPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement, Tiers: briefTiersOf(p, roles),
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
+		ReviewSizing:     p.EconomySettings().ReviewSizing,
+		ReuseBelowTokens: p.EconomySettings().ReuseBelowTokens, CompactAboveTokens: p.EconomySettings().CoordinatorCompactAboveTokens,
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{
 			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: protocol.RoleAddress(r.Slug, p.Slug),
 			MachineChooses: r.MachineChoice == "choose", Lifecycle: r.Lifecycle, Provider: r.Provider, Model: r.Model, CoordinatorChooses: r.CoordinatorChooses, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			boundToModel: !r.CoordinatorChooses && r.Tier == "",
 		}
 		d.Roles = append(d.Roles, entry)
 		if r.Reviews {
@@ -405,6 +424,9 @@ func setReviewPolicy(d *briefData) {
 		d.CycleReview = reviewerStep + " It must review as the other provider, following the role's existing launch rules."
 	}
 	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work. Tell the reviewer to answer coordinator:" + d.Slug + " in the same thread with [review approve] <branch>@<sha> or [review changes] <branch>@<sha>, naming the exact reviewed head commit."
+	if d.ReviewSizing {
+		d.CycleReview += " " + reviewSizingText(reviewerTierText(d, policy))
+	}
 	if d.MergePolicy == store.MergeCoordinatorAfterReview {
 		d.MergeText = "You may merge only after an approving review from " + requirement + ", with green CI where the repository has it. Never use the session that wrote the work. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch>@<sha> answer in the thread of your message."
 		d.CycleMerge = "Once you have checked the reviewer's approval on the pull request or, without one, its [review approve] <branch>@<sha> answer in the thread of your message, and CI is green where the repository has it, verify the sender is the assigned reviewer and the head still matches the approved SHA, then merge and tell the owner. Without a pull request, fast-forward the default branch to the approved SHA; if it cannot fast-forward, request a new review."
@@ -412,6 +434,39 @@ func setReviewPolicy(d *briefData) {
 		d.MergeText = "The owner merges every reviewed target; you never merge."
 		d.CycleMerge = "Report the reviewed target to the owner, who merges it."
 	}
+}
+
+// reviewSizingText is the end of work cycle step 6 with review_sizing on (coordinators.md, "Review sizing"): CI first,
+// the reviewer's tier, and a fix round's range.
+func reviewSizingText(tier string) string {
+	text := "Ask for a review only once CI is green on the head you name, where the repository has it: a red build goes back to its author first."
+	if tier != "" {
+		text += " " + tier
+	}
+	return text + " After [review changes], once the author has pushed the fix, have the next review cover only the fix's range (old_head..new_head, from the head the last review named to the new head) and say it is a fix round, unless the fix touched files the first review did not see, or old_head is not an ancestor of new_head (the branch was rebased or force-pushed); then name the whole range again."
+}
+
+// reviewerTierText says at what tier the review step's reviewer runs with review_sizing on: a reviewer role launched
+// for_lane takes the work's tier unless it binds its own model, a reviewing worker is launched at it, and a standing
+// reviewer, asked by message, is launched by nobody.
+func reviewerTierText(d *briefData, policy string) string {
+	worker := "Launch the reviewing worker at the tier of the work it reviews."
+	if policy == store.ReviewCoordinatorChooses || d.Reviewer == "" {
+		return worker
+	}
+	for _, role := range d.Roles {
+		switch {
+		case !role.Reviews:
+			continue
+		case role.Lifecycle == "standing":
+			return ""
+		case role.boundToModel:
+			return "The reviewer role binds its own model and effort, so it reviews at them whatever the work's tier."
+		default:
+			return "It runs at the tier of the work it reviews (the for_lane worker's), unless the launch names another tier, or a model without a tier."
+		}
+	}
+	return worker
 }
 
 // roleBrief renders the brief of a session of a role that runs on the machine (roles.md, "The brief"): role_core.tmpl

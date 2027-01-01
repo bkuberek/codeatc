@@ -742,6 +742,7 @@ var laterProjectColumns = []struct{ table, name, def string }{
 	{"sessions", "tier", "TEXT NOT NULL DEFAULT ''"},                     // 0054
 	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"},              // 0058
 	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},                // 0058
+	{"sessions", "escalated_from_lane_id", "TEXT"},                       // 0059: no foreign key, so it drops on SQLite
 }
 
 type rawExecer interface {

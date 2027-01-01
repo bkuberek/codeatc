@@ -101,6 +101,11 @@ type LabLaunch struct {
 	// a worker launch that names none takes the project's default_tier. TierReason is the coordinator's one line on why.
 	Tier       string `json:"tier,omitempty"`
 	TierReason string `json:"tier_reason,omitempty"`
+	// Escalates names the lane of a failed attempt this launch escalates to a higher tier (coordinators.md,
+	// "Escalation"), and Findings what that attempt tried, what failed and the last review's points, which the console
+	// puts at the end of the opening prompt.
+	Escalates string `json:"escalates,omitempty"`
+	Findings  string `json:"findings,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -111,6 +116,9 @@ func (l LabLaunch) Options() LaunchOptions {
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
 	if err := CheckTier(l.Tier, l.TierReason); err != nil {
+		return err
+	}
+	if err := CheckEscalation(l.Escalates, l.Findings, l.Role); err != nil {
 		return err
 	}
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
@@ -644,6 +652,10 @@ type HostWindow struct {
 	Freshness   string   `json:"freshness"`
 	ResetsAt    int64    `json:"resets_at,omitempty"`
 	ObservedAt  int64    `json:"observed_at"`
+	// EvenPct is the window's pace: where use would be now on an even pace through the window, 1 − (resets_at −
+	// now) / window, as a percentage (coordinators.md, "Budget guard"). Null when the reading has no reset time or
+	// length, or is past its reset.
+	EvenPct *float64 `json:"even_pct"`
 }
 
 // ProjectSettings is the answer of PatternLabProject: a project's settings and limits as `atc_project` shows them,

@@ -8,6 +8,8 @@
 
   var PROVIDERS = { claude: 'Claude Code', codex: 'Codex' };
   var CLI = { claude: 'claude', codex: 'codex' };
+  // D is the Usage page's helpers: paceLine writes a window's pace.
+  var D = root.LabUsageData || (typeof require === 'function' ? require('../usage/data.js') : {});
   var METHODS = [['claudeai', 'Claude subscription'], ['console', 'Anthropic Console (API billing)']];
   var RUNNING = { starting: true, waiting_for_code: true, waiting_for_browser: true, submitting: true };
   var REASONS = {
@@ -63,11 +65,13 @@
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
-  // windowText is a window's line: its name, its use and when it resets.
+  // windowText is a window's line: its name, its use and when it resets, and, while a project's budget guard is on
+  // (pace_guard), its pace (coordinators.md, "Budget guard").
   function windowText(w, now, until) {
     var pct = w.used_pct === null || w.used_pct === undefined ? 'unknown' : (w.at_least ? 'at least ' : '') + Math.round(w.used_pct) + '%';
     var resets = w.resets_at ? ' · resets in ' + until(w.resets_at, now) : '';
-    return windowName(w.window_name) + ' ' + pct + resets;
+    var pace = w.pace_guard ? D.paceLine(w.used_pct, w.even_pct) : '';
+    return windowName(w.window_name) + ' ' + pct + resets + (pace ? ' · ' + pace : '');
   }
 
   // meterKind is the colour of a window's bar.
@@ -138,7 +142,7 @@
     return JSON.stringify([machine.id, machine.name, machine.reachable, machine.login_supported,
       account.provider, account.present, account.version, account.sign_in, !!account.checked_at,
       account.subscription && [account.subscription.id, subscriptionText(account)],
-      (account.windows || []).map(function (w) { return [w.window_name, w.used_pct, w.at_least, !!w.resets_at]; }),
+      (account.windows || []).map(function (w) { return [w.window_name, w.used_pct, w.at_least, !!w.resets_at, w.pace_guard && w.even_pct !== null && w.even_pct !== undefined ? Math.round(w.even_pct) : null]; }),
       (account.sessions || []).map(function (s) { return [s.lane_id, s.handle, s.state]; }),
       account.login && [account.login.id, running(account.login), stateSentence(account.login, machine.name)]]);
   }
@@ -344,9 +348,15 @@
       // The bar's width is set through the style object: the page's policy allows no style attribute.
       var fill = h('span');
       fill.style.width = pct + '%';
+      // The pace mark: where use would be now on an even pace through the window, while a budget guard is on.
+      var mark = null;
+      if (w.pace_guard && w.even_pct !== null && w.even_pct !== undefined && w.used_pct !== null && w.used_pct !== undefined) {
+        mark = h('i', { class: 'meter-pace' });
+        mark.style.left = Math.max(0, Math.min(100, w.even_pct)) + '%';
+      }
       return h('li', null,
         h('span', { class: 'account-window-text', text: windowText(w, now, U.until) }),
-        h('span', { class: 'meter meter-' + meterKind(w), 'aria-hidden': 'true' }, fill));
+        h('span', { class: 'meter meter-' + meterKind(w), 'aria-hidden': 'true' }, fill, mark));
     }));
   }
 
@@ -408,6 +418,7 @@
       } else if (warning) { warning.remove(); warning = null; }
       var keep = Object.create(null), want = [];
       view.providers.forEach(function (account) {
+        (account.windows || []).forEach(function (w) { w.pace_guard = !!view.pace_guard; });
         var sig = cardSignature(ref, account), old = cards[account.provider];
         if (!old || old.sig !== sig) {
           var focused = old && old.node.contains(document.activeElement);

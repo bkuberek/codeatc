@@ -13,6 +13,8 @@ import (
 // WorkSource exposes only names already known to an open Work hub, not a read.
 type WorkSource interface {
 	CachedLinearProjects(projectID, ref string, config json.RawMessage) map[string]string
+	// CachedItemPriority is the priority of an item in the project's open Work hub, when it knows one.
+	CachedItemPriority(projectID, itemID string) (int, bool)
 }
 
 // WithWork reuses project names in briefs without opening a tracker relay.
