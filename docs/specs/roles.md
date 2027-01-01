@@ -23,7 +23,7 @@ Roles store `effort` beside `model` (empty means the CLI's default); create, upd
 
 ## Tiers
 
-Proposal 0011, slice E1 ([coordinators.md](./coordinators.md#tiers)). Migration `0057_tier_reason.sql` adds `project_roles.tier` (text, not null, empty by default): a role may be bound to one of the project's tiers, `light`, `standard` or `deep`, instead of a model and an effort of its own; anything else is `400 invalid`. Create, update and the role's JSON carry `tier`; `atc_project` shows it, and the role dialog has a **Tier** select beside Model and Effort, hidden with them while the coordinator chooses. A role whose provider the coordinator chooses has no tier.
+Proposal 0011, slice E1 ([coordinators.md](./coordinators.md#tiers)). Migration `0058_tier_reason.sql` adds `project_roles.tier` (text, not null, empty by default): a role may be bound to one of the project's tiers, `light`, `standard` or `deep`, instead of a model and an effort of its own; anything else is `400 invalid`. Create, update and the role's JSON carry `tier`; `atc_project` shows it, and the role dialog has a **Tier** select beside Model and Effort, hidden with them while the coordinator chooses. A role whose provider the coordinator chooses has no tier.
 
 A role's **binding** for the provider a launch resolves is its own model and effort, field by field, then its tier's entry for that provider; so a tier's change in Settings reaches a role bound to it. A launch resolves:
 

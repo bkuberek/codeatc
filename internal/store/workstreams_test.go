@@ -329,7 +329,7 @@ func streamColumns(st *store.Store, add bool) []string {
 		}
 	}
 	// The session queries read sessions.stream_id, which launches write from slice W2.
-	// They read sessions.lead too, which launches write from slice W4 (migration 0059).
+	// They read sessions.lead too, which launches write from slice W4 (migration 0060).
 	if add {
 		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT", "ALTER TABLE sessions ADD COLUMN lead SMALLINT NOT NULL DEFAULT 0")
 	} else {
@@ -351,10 +351,10 @@ func laterStreamColumns(t *testing.T, st *store.Store, add bool) {
 // columnsAfterStreams are the columns that migrations after 0055 add, which the store's queries read: the
 // workstreams migration test, which stops before 0055, adds them with streamColumns and drops them before it migrates.
 var columnsAfterStreams = []struct{ table, name, def string }{
-	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},  // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
-	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"}, // 0057
-	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},   // 0057
-	{"sessions", "escalated_from_lane_id", "TEXT"},          // 0058: no foreign key, so it drops on SQLite
+	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},  // 0057: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"}, // 0058
+	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},   // 0058
+	{"sessions", "escalated_from_lane_id", "TEXT"},          // 0059: no foreign key, so it drops on SQLite
 }
 
 // laterColumnsAfterStreams adds or drops columnsAfterStreams.

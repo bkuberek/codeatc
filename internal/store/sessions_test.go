@@ -685,7 +685,7 @@ func TestSetSessionStateRejectsStaleSnapshotUnderLock(t *testing.T) {
 	}
 }
 
-// A launch stores the lane it escalates in its transaction, and a relaunch of that launch keeps it (migration 0058;
+// A launch stores the lane it escalates in its transaction, and a relaunch of that launch keeps it (migration 0059;
 // coordinators.md, "Escalation").
 func TestALaunchKeepsTheLaneItEscalates(t *testing.T) {
 	f := newFixture(t)
@@ -712,7 +712,7 @@ func TestALaunchKeepsTheLaneItEscalates(t *testing.T) {
 }
 
 // The escalation's link to the failed lane is a foreign key: a launch that names no lane is refused, and retention's
-// delete of the failed lane clears the link (ON DELETE SET NULL) and leaves the escalation (migration 0058).
+// delete of the failed lane clears the link (ON DELETE SET NULL) and leaves the escalation (migration 0059).
 func TestRetentionClearsTheLinkToADeletedFailedLane(t *testing.T) {
 	f := newFixture(t)
 	f.zone(t, "Europe/Paris")

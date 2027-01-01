@@ -142,14 +142,14 @@ type Session struct {
 	// relaunch, taken from the served lane by a role launch with for_lane and from the parent by a nested session.
 	StreamID *string `db:"stream_id"`
 	// Tier is the tier the launch ran at (migration 0054), and TierReason the coordinator's one line on why
-	// (migration 0057; coordinators.md, "Tiers"). Both are empty for a launch that named none and resolved none.
+	// (migration 0058; coordinators.md, "Tiers"). Both are empty for a launch that named none and resolved none.
 	Tier       string `db:"tier"`
 	TierReason string `db:"tier_reason"`
-	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated to a higher tier (migration 0058;
+	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated to a higher tier (migration 0059;
 	// coordinators.md, "Escalation"), or nil. A relaunch keeps it.
 	EscalatedFromLaneID *string `db:"escalated_from_lane_id"`
 	// Lead is 1 for an on-demand lead and 2 for a sub-lead, 0 for any other session (coordinators.md, "Leads"): a
-	// session with the coordinator role that counts on its machine's cap and in its project's launch rate (migration 0059).
+	// session with the coordinator role that counts on its machine's cap and in its project's launch rate (migration 0060).
 	Lead int `db:"lead"`
 }
 

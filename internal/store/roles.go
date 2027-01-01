@@ -34,7 +34,7 @@ type Role struct {
 	CoordinatorChooses  bool     `db:"coordinator_chooses"`
 	Reviews             bool     `db:"reviews"`
 	FolderIDs           []string `db:"folder_ids"`
-	// Tier binds the role to one of the project's tiers instead of a model and effort of its own (migration 0057;
+	// Tier binds the role to one of the project's tiers instead of a model and effort of its own (migration 0058;
 	// roles.md, "Tiers"); empty, the default, is no tier.
 	Tier string `db:"tier"`
 	// LaneID is a standing role's current session, and Adopted says the owner adopted it: the console writes them.

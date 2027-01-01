@@ -738,11 +738,11 @@ var laterProjectColumns = []struct{ table, name, def string }{
 	{"projects", "trust_own_worktrees", "BOOLEAN NOT NULL DEFAULT TRUE"}, // 0049
 	{"projects", "done_keep_days", "INTEGER NOT NULL DEFAULT 7"},         // 0051
 	{"projects", "done_max_items", "INTEGER NOT NULL DEFAULT 20"},        // 0051
-	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},               // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},               // 0057: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
 	{"sessions", "tier", "TEXT NOT NULL DEFAULT ''"},                     // 0054
-	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"},              // 0057
-	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},                // 0057
-	{"sessions", "escalated_from_lane_id", "TEXT"},                       // 0058: no foreign key, so it drops on SQLite
+	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"},              // 0058
+	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},                // 0058
+	{"sessions", "escalated_from_lane_id", "TEXT"},                       // 0059: no foreign key, so it drops on SQLite
 }
 
 type rawExecer interface {

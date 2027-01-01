@@ -94,7 +94,7 @@ type Project struct {
 	MaxLeads             int      `db:"max_leads"`
 	MaxLeadsPerStream    int      `db:"max_leads_per_stream"`
 	StandingLeadsAllowed bool     `db:"standing_leads_allowed"`
-	// Economy is the economy settings (migration 0056; data-model.md, "Projects"), an object whose absent keys take
+	// Economy is the economy settings (migration 0057; data-model.md, "Projects"), an object whose absent keys take
 	// their defaults; EconomySettings reads it.
 	Economy json.RawMessage `db:"economy"`
 }
