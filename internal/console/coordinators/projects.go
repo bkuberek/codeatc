@@ -586,8 +586,10 @@ func (in projectInput) check() error {
 		return protocol.Invalid("review_policy is reviewer_role, coordinator_chooses or other_provider")
 	case in.CoordinatorProvider != nil && *in.CoordinatorProvider != "" && !protocol.ValidProvider(*in.CoordinatorProvider):
 		return protocol.Invalid("coordinator_provider is claude, codex, or empty for no coordinator")
-	case in.MaxWorkers != nil && (*in.MaxWorkers < 0 || *in.MaxWorkers > 20):
-		return protocol.Invalid("max_workers is from 0 to 20")
+	case in.MaxWorkers != nil && *in.MaxWorkers < 0:
+		// The ceiling, the project_worker_cap_max setting, is the store's check: it knows the stored cap, which a lower
+		// ceiling leaves as it is (data-model.md, "Projects").
+		return protocol.Invalid("max_workers is a whole number from 0 to the %s setting", store.SettingProjectWorkerCapMax)
 	case in.StopIdleWorkersAfterMinutes != nil && (*in.StopIdleWorkersAfterMinutes < 0 || *in.StopIdleWorkersAfterMinutes > 10080):
 		return protocol.Invalid("stop_idle_workers_after_minutes is from 0 (off) to 10080")
 	case in.DoneKeepDays != nil && (*in.DoneKeepDays < 0 || *in.DoneKeepDays > 3650):
@@ -739,7 +741,12 @@ func (m *Module) writeProject(w http.ResponseWriter, r *http.Request, status int
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, status, map[string]any{"project": v})
+	// The ceiling the settings page checks a worker cap against rides along (console-api.md, "Project settings page").
+	settings, err := m.st.GetSettings(r.Context())
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, status, map[string]any{"project": v, "project_worker_cap_max": settings.ProjectWorkerCapMax})
 	return nil
 }
 
