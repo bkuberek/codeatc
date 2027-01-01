@@ -25,6 +25,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/discovery/claude"
+	"github.com/bkuberek/codeatc/internal/gobuild"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -68,14 +69,11 @@ func (h *home) reidentify(s *claudeSession, id string) {
 // buildLab builds the real `atc` binary, which the sessions of the tests run: nothing here stands in for it.
 func buildLab(t *testing.T) string {
 	t.Helper()
-	goBin, err := exec.LookPath("go")
-	if err != nil {
+	if gobuild.Tool() == "" {
 		t.Skip("the go tool is not on the path: the atc binary cannot be built")
 	}
 	out := filepath.Join(t.TempDir(), "atc")
-	cmd := exec.Command(goBin, "build", "-o", out, "./cmd/atc")
-	cmd.Dir = filepath.Join("..", "..")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd := gobuild.Command(out, "./cmd/atc", filepath.Join("..", ".."))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/atc: %v\n%s", err, output)
 	}

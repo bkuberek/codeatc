@@ -866,7 +866,11 @@
       if (!q.total) return null;
       var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
-        h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
+        h('summary', { text: 'Waiting on you (' + q.open.length + ')', onclick: function () {
+          // The toggle event fires after the click's task; a redraw in between builds a new strip from prefs, so the
+          // choice is kept at the click, from the state the click is about to flip.
+          if (q.open.length) { prefs.owner = d.open ? 'closed' : 'open'; save(); }
+        } }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
           return h('li', { 'data-item': o.item.id },
             h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(o.item); } },
@@ -876,12 +880,9 @@
               onclick: function () { answer(o.request, null); } })
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
+      // Only the summary's click stores the choice: a toggle event also follows d.open = open here, and can reach a strip
+      // a redraw has replaced.
       d.open = open;
-      d.addEventListener('toggle', function () {
-        if (!q.open.length) return;
-        var now = d.open ? 'open' : 'closed';
-        if (prefs.owner !== now) { prefs.owner = now; save(); }
-      });
       return d;
     }
 

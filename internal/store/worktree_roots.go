@@ -269,7 +269,7 @@ func overlaps(a, b string, fold bool) bool {
 
 func holdsFolded(root, dir string, fold bool) bool {
 	if fold {
-		root, dir = strings.ToLower(root), strings.ToLower(dir)
+		root, dir = protocol.FoldCase(root), protocol.FoldCase(dir)
 	}
 	return protocol.Holds(root, dir)
 }

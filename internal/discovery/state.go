@@ -63,16 +63,18 @@ type laneEntry struct {
 }
 
 type laneFile struct {
-	Version int          `json:"version"`
-	Lanes   []*laneEntry `json:"lanes"`
+	Version      int            `json:"version"`
+	Lanes        []*laneEntry   `json:"lanes"`
+	PendingUsage []pendingUsage `json:"pending_usage,omitempty"`
 }
 
 // laneStore is ~/.local/state/atcd/lanes.json, keyed by process key (and the thread, for a daemon thread
 // that runs with no client).
 type laneStore struct {
-	path    string
-	entries map[string]*laneEntry
-	dirty   bool
+	path         string
+	entries      map[string]*laneEntry
+	dirty        bool
+	pendingUsage []pendingUsage
 }
 
 func laneKey(pid int, startedAt int64, thread string) string {
@@ -103,6 +105,7 @@ func loadLanes(path string) (*laneStore, error) {
 			store.entries[laneKey(e.PID, e.StartedAt, e.Thread)] = e
 		}
 	}
+	store.pendingUsage = file.PendingUsage
 	return store, nil
 }
 
@@ -140,7 +143,7 @@ func (s *laneStore) save() error {
 	if !s.dirty {
 		return nil
 	}
-	file := laneFile{Version: 1, Lanes: make([]*laneEntry, 0, len(s.entries))}
+	file := laneFile{Version: 1, Lanes: make([]*laneEntry, 0, len(s.entries)), PendingUsage: s.pendingUsage}
 	for _, e := range s.entries {
 		file.Lanes = append(file.Lanes, e)
 	}

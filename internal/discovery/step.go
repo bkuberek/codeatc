@@ -58,6 +58,7 @@ func (e *Engine) Step(ctx context.Context) []protocol.Event {
 	e.sampleCPU(ctx, tableFresh)
 	e.scanUsage()
 	e.compose(ctx, claudes, codexes, threads, e.tableErr == nil)
+	e.emitPendingUsage()
 	e.emitWindows()
 	e.housekeeping(reconcile)
 	e.complete = e.tableErr == nil && e.tmuxSeen
