@@ -76,12 +76,11 @@ func newLimitsReader(stateDir string, opts LimitsOptions, now func() time.Time) 
 	return r
 }
 
-// due returns the readings that should be reported now, and remembers them as reported. A reading is due when
+// due returns the readings that should be reported now. The caller holds mu through journaling and acknowledgement.
+// A reading is due when
 // it differs from the last one reported and the minimum gap has passed, or when it is unchanged but newer and
 // the refresh interval has passed. A window whose reset time has passed is never refreshed: its reading is over.
 func (r *limitsReader) due(readings []Reading, now time.Time) []Reading {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	var out []Reading
 	for _, reading := range readings {
 		key := reading.Window.Provider + "/" + reading.Window.WindowName + "/" + reading.Window.SubscriptionKey
@@ -96,7 +95,6 @@ func (r *limitsReader) due(readings []Reading, now time.Time) []Reading {
 		case now.Sub(prev.reportedAt) < r.opts.MinGap:
 			continue
 		}
-		r.state[key] = &windowState{reported: reading.Window, observedAt: reading.ObservedAt, reportedAt: now}
 		out = append(out, reading)
 	}
 	return out
@@ -120,7 +118,7 @@ func (c *Collector) pollLimits(ctx context.Context) int {
 		c.log().Warn("live Claude sessions have no status line drop file: the status line writes none for atcd, so Claude's windows, cost and context are not read on this machine",
 			"sessions", sessions, "dir", c.limits.dir, "after", SilentStatusLineAfter.String())
 	}
-	return c.emitWindows(ctx, c.limits.due(c.attributeDrops(scan), c.now()))
+	return c.emitWindows(ctx, c.attributeDrops(scan))
 }
 
 // readDrops reads the drop directory into the books of costs and context readings.
@@ -147,19 +145,25 @@ func (c *Collector) firstDrops() {
 	}
 }
 
-// emitWindows journals one usage.window event per reading. The event's time is the reading's observed_at.
+// emitWindows journals each due reading, remembering only successful writes.
+// The event's time is the reading's observed_at.
 func (c *Collector) emitWindows(ctx context.Context, readings []Reading) int {
 	h := c.host.Load()
 	if h == nil {
 		return 0
 	}
+	c.limits.mu.Lock()
+	defer c.limits.mu.Unlock()
+	now := c.now()
 	emitted := 0
-	for _, reading := range readings {
+	for _, reading := range c.limits.due(readings, now) {
 		spec := daemon.EventSpec{Type: protocol.EventUsageWindow, At: time.UnixMilli(reading.ObservedAt), Data: reading.Window}
 		if _, err := (*h).Emit(ctx, spec); err != nil {
 			c.log().Error("a window reading was not journaled", "window", reading.Window.WindowName, "error", err)
 			continue
 		}
+		key := reading.Window.Provider + "/" + reading.Window.WindowName + "/" + reading.Window.SubscriptionKey
+		c.limits.state[key] = &windowState{reported: reading.Window, observedAt: reading.ObservedAt, reportedAt: now}
 		emitted++
 	}
 	return emitted

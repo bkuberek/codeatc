@@ -221,8 +221,68 @@ func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, c
 		notice := ResumeNotice(current.Generation+1, deref(current.EndReason))
 		body.Prompt, body.notice = &notice, true
 	}
+	body.guard = func(ctx context.Context, q *store.Queries) error {
+		return stillRestarts(ctx, q, coordinatorSpec{p: p}, current.LaneID)
+	}
 	_, err = m.restart(ctx, nil, p, current, body, verdict, store.SystemActor)
+	if errors.Is(err, errSuperseded) {
+		return nil
+	}
 	return err
+}
+
+// errSuperseded says the supervisor's restart of a standing session no longer applies: the owner changed what it was
+// decided on after the supervisor read it. The restart is skipped quietly; the next tick decides again.
+var errSuperseded = errors.New("the restart was superseded")
+
+// stillRestarts reads again, in the transaction that stores the console's own restart of a standing session, what
+// superviseStanding decided on from the rows superviseAll read before it: that the project is live, not paused and
+// not at manual, that hands-off is off, and that the standing session still names this lane, which the console
+// launched. The transaction took the events lock first, like every write transaction (data-model.md), and the role's
+// row and the project's are read FOR UPDATE besides, so an adoption, a release, a pause or a change of autonomy the owner commits meanwhile is
+// seen here or waits for the restart. Any change returns errSuperseded.
+func stillRestarts(ctx context.Context, q *store.Queries, spec standing, lane string) error {
+	var (
+		fresh     standing
+		projectID string
+	)
+	switch s := spec.(type) {
+	case coordinatorSpec:
+		projectID = s.p.ID
+	case roleSpec:
+		r, err := q.LockRole(ctx, s.r.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errSuperseded
+		}
+		if err != nil {
+			return err
+		}
+		if !r.Standing() {
+			return errSuperseded
+		}
+		s.r.LaneID, s.r.Adopted = r.LaneID, r.Adopted
+		fresh, projectID = s, s.p.ID
+	}
+	p, err := q.LockProject(ctx, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errSuperseded
+	}
+	if err != nil {
+		return err
+	}
+	if c, ok := spec.(coordinatorSpec); ok {
+		c.p = p
+		fresh = c
+	}
+	handsOff, err := q.HandsOff(ctx)
+	if err != nil {
+		return err
+	}
+	if p.ArchivedAt != nil || p.Paused || p.Autonomy == store.AutonomyManual || handsOff ||
+		deref(fresh.lane()) != lane || fresh.adopted() {
+		return errSuperseded
+	}
+	return nil
 }
 
 // sessionOf is the session a lane names, or nil when it names none or the session is gone.
@@ -297,7 +357,7 @@ func stoppedByOwner(s store.Session) bool {
 // as the project's coordinator in the same transaction: tx's, or one of its own when tx is nil. Its opening prompt is
 // the owner's: the text given, which may be empty to send nothing, or the coordinator brief when none is given. Its
 // launch options are the ones the request names, none otherwise.
-func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, body StartRequest, by store.Actor) (store.Session, error) {
+func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, body StartRequest, expected string, by store.Actor) (store.Session, error) {
 	var brief string
 	if body.Prompt != nil {
 		brief = *body.Prompt
@@ -326,6 +386,9 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 	prepared.ScheduleID = body.ScheduleID
 	var s store.Session
 	save := func(ctx context.Context, tx *store.Tx) error {
+		if err := stillCoordinator(ctx, tx.Queries, p, expected); err != nil {
+			return err
+		}
 		var err error
 		if s, _, err = tx.CreateLaunch(ctx, prepared); err != nil {
 			return err
@@ -373,7 +436,7 @@ func (m *Module) restart(ctx context.Context, tx *store.Tx, p store.Project, cur
 		Resume: body.Resume, Prompt: prompt, Model: body.Model, Effort: body.Effort, Repository: home.ID, Directory: directory, Name: body.Name,
 		ResumeAttempted: body.resumeAttempted,
 		ResumeSkipped:   verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
-		Safety: body.safety,
+		Safety: body.safety, Guard: body.guard,
 	}
 	if body.AddDirs != nil || body.CodexConfig != nil {
 		opts := body.options(lastOptions(current))
@@ -566,6 +629,7 @@ func (m *Module) start(ctx context.Context, tx *store.Tx, p store.Project, body 
 			notice := ResumeNotice(current.Generation+1, deref(current.EndReason))
 			body.Prompt, body.notice = &notice, true
 		}
+		body.guard = func(ctx context.Context, q *store.Queries) error { return stillCoordinator(ctx, q, p, current.LaneID) }
 		s, err = m.restart(ctx, tx, p, *current, body, resumeVerdict{}, by)
 	} else {
 		s, err = m.startFresh(ctx, tx, p, current, body, by)
@@ -596,6 +660,9 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 	if err != nil {
 		return store.Session{}, err
 	}
+	// expected is the lane the project named when the start read it, whether or not its session still exists
+	// (retention deletes old ended sessions; projects.coordinator_lane_id has no foreign key).
+	expected := deref(p.CoordinatorLaneID)
 	if current != nil && p.CoordinatorAdopted {
 		// An adopted coordinator that ended is the console's to let go, never to restart.
 		if tx != nil {
@@ -608,12 +675,39 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 		} else if p, err = m.release(ctx, p, by, ""); err != nil {
 			return store.Session{}, err
 		}
-		current = nil
+		current, expected = nil, "" // the project names no coordinator now; the tx path does not reload p
 	}
 	if current == nil || current.Kind != store.KindManaged || current.Provider != *p.CoordinatorProvider || current.MachineID != machine.ID {
-		return m.launchCoordinator(ctx, tx, p, machine, body, by)
+		return m.launchCoordinator(ctx, tx, p, machine, body, expected, by)
 	}
+	body.guard = func(ctx context.Context, q *store.Queries) error { return stillCoordinator(ctx, q, p, current.LaneID) }
 	return m.restart(ctx, tx, p, *current, body, resumeVerdict{}, by)
+}
+
+// stillCoordinator refuses a start of the project's coordinator when, in the transaction that stores it, the project
+// names another coordinator than the one the start read (expected, empty for none), or the one it names runs: of two
+// starts that overlap, the second is refused, and never launches a second coordinator beside the first
+// (coordinators.md, "How the console applies this"). The transaction took the events lock first, like every write
+// transaction (data-model.md), and the project's row is read FOR UPDATE besides.
+func stillCoordinator(ctx context.Context, q *store.Queries, p store.Project, expected string) error {
+	now, err := q.LockProject(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	lane := deref(now.CoordinatorLaneID)
+	if lane != "" {
+		s, err := q.GetSession(ctx, lane)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && s.Live() {
+			return protocol.Invalid("the coordinator of %s is running (lane:%s): release or stop it first", p.Slug, lane)
+		}
+	}
+	if lane != expected {
+		return protocol.Invalid("the coordinator of %s changed while it was being started: try again", p.Slug)
+	}
+	return nil
 }
 
 // postRelaunch is `POST /v1/sessions/{lane_id}/relaunch`: the owner starts generation n + 1 of an ended managed
@@ -703,6 +797,9 @@ type StartRequest struct {
 	// safety is the route's: checked, or over the safeties. The console's own restarts and a schedule's start check
 	// nothing.
 	safety terminal.Safety
+	// guard reads again, in the transaction that stores a restart, what the restart was decided on (terminal.RelaunchRequest
+	// Guard).
+	guard func(context.Context, *store.Queries) error
 }
 
 // options are the launch options the request names over the ones it keeps.
