@@ -176,9 +176,11 @@ func TestAQueuedCommandIsTypedUnderAnAccentedFinishedLineInRealTmux(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The setup waits for the whole frame, drawn in one write, not for the pane check under test: on a base that reads
+	// the finished line as a spinner, the test fails below, at the report that proves the cause.
 	eventually(t, "the idle screen", func() bool {
 		view, err := observer.Screen(t.Context(), "alpha:0.0")
-		return err == nil && strings.Contains(view, "Sautéed for 40s") && tmux.EmptyCommandPrompt(view)
+		return err == nil && strings.Contains(view, "Sautéed for 40s") && strings.Contains(view, "? for shortcuts")
 	})
 	e.d = delivery.New(delivery.Config{
 		Home: e.home, Logger: e.host.log, Timing: daemon.Timing{Scale: scale},
@@ -190,13 +192,13 @@ func TestAQueuedCommandIsTypedUnderAnAccentedFinishedLineInRealTmux(t *testing.T
 	e.start()
 	queued := command(session.lane, "/compact", time.Now().Add(time.Hour))
 	e.applyAll(nil, queued)
-	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
+	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 || len(e.waitingReports()) != 0 })
+	if got := e.waitingReports(); len(got) != 0 {
+		t.Fatalf("the command waited: %+v", got)
+	}
 	data, err := os.ReadFile(output)
 	if err != nil || strings.TrimSpace(string(data)) != `"/compact"` {
 		t.Fatalf("submitted %q, %v", data, err)
-	}
-	if got := e.waitingReports(); len(got) != 0 {
-		t.Fatalf("the command waited: %+v", got)
 	}
 	if strings.Contains(e.logs.String(), "could not be typed yet") {
 		t.Fatalf("the first try was refused:\n%s", e.logs.String())

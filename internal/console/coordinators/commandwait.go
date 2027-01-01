@@ -3,6 +3,7 @@ package coordinators
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console"
@@ -20,17 +21,20 @@ type commandWait struct {
 	queuedBy string
 	command  string
 	queuedAt int64
+	// generation is the worker's generation the command was queued for: a worker in another one gets no notice.
+	generation int
 	// reason is the last session.command_waiting its machine sent, zero while none came.
 	reason protocol.CommandWaiting
 	// noticed says the coordinator was told, or need not be: once per command.
 	noticed bool
 }
 
-// newCommandWait is the wait of a command read at start. One whose notice was already due then may have been sent
-// before the restart, so it is not sent again: the notice goes at most once.
+// newCommandWait is the wait of a pending command. One read at start whose notice was already due then may have been
+// sent before the restart, so it is not sent again: the notice goes at most once. A command queued now passes a bound
+// of 0.
 func newCommandWait(pc store.PendingCommand, boundMs, now int64) commandWait {
 	return commandWait{
-		queuedBy: pc.QueuedByLaneID, command: pc.Command, queuedAt: pc.QueuedAt,
+		queuedBy: pc.QueuedByLaneID, command: pc.Command, queuedAt: pc.QueuedAt, generation: pc.Generation,
 		noticed: boundMs > 0 && pc.QueuedAt+boundMs <= now,
 	}
 }
@@ -95,9 +99,22 @@ func (m *Module) noticeWaitingCommands(ctx context.Context) {
 	}
 }
 
-// noticeWaitingCommand sends one command's wait notice to its coordinator while that coordinator is live. A notice
-// that cannot be sent is logged: the command waits either way.
+// noticeWaitingCommand sends one command's wait notice to its coordinator while that coordinator is live, and while
+// the command's worker is still a live worker in the command's generation: a worker that ended, moved on (/clear) or
+// was adopted into another role had its command dropped, or will have at its expiry, so it waits for nothing. A
+// notice that cannot be sent is logged: the command waits either way.
 func (m *Module) noticeWaitingCommand(ctx context.Context, lane string, d pendingDue, now int64) {
+	worker, err := m.st.GetSession(ctx, lane)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("a pending command's worker could not be read", "lane", lane, "command_id", d.id, "error", err)
+		}
+		return
+	}
+	if !worker.Live() || worker.Generation != d.wait.generation || worker.Role != store.RoleWorker {
+		m.log.Info("a pending command's worker moved on: no wait notice", "lane", lane, "command_id", d.id)
+		return
+	}
 	coord, err := m.st.GetSession(ctx, d.wait.queuedBy)
 	if err != nil || !coord.Live() {
 		if err != nil && ctx.Err() == nil {
@@ -105,10 +122,7 @@ func (m *Module) noticeWaitingCommand(ctx context.Context, lane string, d pendin
 		}
 		return
 	}
-	ref := protocol.AddressLane + lane
-	if worker, err := m.st.GetSession(ctx, lane); err == nil {
-		ref = console.SessionRef(worker)
-	}
+	ref := console.SessionRef(worker)
 	waited := time.Duration(now-d.wait.queuedAt) * time.Millisecond
 	left := time.Duration(d.at-now) * time.Millisecond
 	m.notifyLane(ctx, coord, fmt.Sprintf("Your %s for %s has waited %s and is not typed yet: %s. It stays queued for %s more, "+
@@ -121,7 +135,7 @@ func (m *Module) noticeWaitingCommand(ctx context.Context, lane string, d pendin
 func waitingWhy(r protocol.CommandWaiting, ref string) string {
 	switch r.Reason {
 	case protocol.CommandWaitingNotAtPrompt:
-		return fmt.Sprintf("the worker is %s, not at its prompt", r.State)
+		return fmt.Sprintf("the worker is %s, not at its prompt", strings.ReplaceAll(r.State, "_", " "))
 	case protocol.CommandWaitingTurnRunning:
 		return "the worker's screen shows a running turn"
 	case protocol.CommandWaitingInputNotEmpty:

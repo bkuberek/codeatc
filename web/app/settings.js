@@ -117,8 +117,18 @@
         return patch;
       }
 
+      // A notice bound the field cannot read as a number (badInput: e, -), or an empty one, is refused beside the field
+      // rather than left out of the save without a word.
+      function commandWaitUnread() {
+        return (commandWait.validity && commandWait.validity.badInput) || commandWait.value.trim() === '';
+      }
+
       function save(patch) {
         Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
+        if (commandWaitUnread()) {
+          errors.command_wait_notice_minutes.textContent = 'The notice is a whole number of minutes from 0 to 1440; 0 never tells.';
+          return;
+        }
         if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
         API.updateSettings(patch).then(function (r) {
           // The answer is the settings now: the panel compares the next change with it until load draws it anew.
@@ -139,7 +149,7 @@
         });
       }
 
-      drafts.push(function () { return Object.keys(changes()).length > 0; });
+      drafts.push(function () { return Object.keys(changes()).length > 0 || commandWaitUnread(); });
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),

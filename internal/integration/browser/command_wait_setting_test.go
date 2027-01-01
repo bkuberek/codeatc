@@ -69,4 +69,18 @@ func TestCommandWaitNoticeSettingInBrowser(t *testing.T) {
 	}) {
 		t.Fatal("the setting was not stored")
 	}
+
+	// Text the field cannot read as a number is refused beside it, and nothing is sent.
+	if err := chromedp.Do(ctx, evaluate[chromedp.Void](field+`.value = ''`), chromedp.SendKeys(`input[data-focus-key="command-wait"]`, "-")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(field + `.validity.badInput`)
+	clickSave := `[...` + field + `.closest('.panel').querySelectorAll('button.btn.primary')].find(b => b.textContent === 'Save').click()`
+	if err := chromedp.Do(ctx, evaluate[chromedp.Void](clickSave)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(field + `.closest('.field').querySelector('.form-error').textContent.includes('a whole number of minutes from 0 to 1440')`)
+	if s, err := w.st.GetSettings(context.Background()); err != nil || s.CommandWaitNoticeMinutes != 25 {
+		t.Fatalf("the refused field changed the setting: %d, %v", s.CommandWaitNoticeMinutes, err)
+	}
 }

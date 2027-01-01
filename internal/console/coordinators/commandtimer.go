@@ -59,7 +59,7 @@ func (m *Module) loadCommands(ctx context.Context) {
 func (m *Module) scheduleCommand(pc store.PendingCommand) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt, wait: commandWait{queuedBy: pc.QueuedByLaneID, command: pc.Command, queuedAt: pc.QueuedAt}}
+	m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt, wait: newCommandWait(pc, 0, 0)}
 	m.armCommandTimerLocked()
 }
 

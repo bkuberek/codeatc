@@ -555,8 +555,10 @@ func (c CommandWaiting) Validate() error {
 		return errors.New("reason is not one atcd reports")
 	case c.Reason == CommandWaitingNotAtPrompt && c.State == "":
 		return errors.New("state names the worker's state")
-	case len(c.State) > 64:
-		return errors.New("state is too long")
+	case c.State != "" && c.Reason != CommandWaitingNotAtPrompt:
+		return errors.New("state comes only with not_at_prompt")
+	case c.State != "" && !oneOf(c.State, StateStarting, StateWorking, StateWaitingForInput, StateIdle):
+		return errors.New("state is not a live session state")
 	}
 	return nil
 }
