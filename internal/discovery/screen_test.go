@@ -319,3 +319,37 @@ func TestClaudeStartDialogNeedsAnUndecidedProvider(t *testing.T) {
 		})
 	}
 }
+
+// G43: Claude Code reports a /compact as busy, like any turn; its compaction spinner, the busy status row above the
+// input, gives the working session the reason compacting, dated after the state it replaces, and the reason goes
+// back to the provider's once the spinner is gone.
+func TestClaudeCompactionSpinnerIsCompacting(t *testing.T) {
+	screen := &screenSource{view: promptCapture(t, "claude-2.1.353-default-busy-empty.ansi")}
+	r := workingRig(t)
+	engine, err := discovery.New(discovery.Config{Home: r.home, Procs: r.procs, Tmux: screen, Clock: func() time.Time { return r.now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen.Source = r.tmux
+	r.engine = engine
+	r.step(0)
+	before := onlyRow(t, r)
+	if before.State != protocol.StateWorking || before.StateReason == protocol.StateReasonCompacting {
+		t.Fatalf("busy screen=%+v", before)
+	}
+	screen.view = promptCapture(t, "claude-2.1.353-compacting.ansi")
+	r.step(6 * time.Second)
+	during := onlyRow(t, r)
+	if during.State != protocol.StateWorking || during.StateReason != protocol.StateReasonCompacting || during.StateSource != protocol.SourceProcess {
+		t.Fatalf("compacting screen=%+v", during)
+	}
+	if during.StateAt <= before.StateAt {
+		t.Fatalf("compacting dated %d, not after %d", during.StateAt, before.StateAt)
+	}
+	screen.view = promptCapture(t, "claude-2.1.353-default-busy-empty.ansi")
+	r.step(6 * time.Second)
+	after := onlyRow(t, r)
+	if after.State != protocol.StateWorking || after.StateReason == protocol.StateReasonCompacting || after.StateAt <= during.StateAt {
+		t.Fatalf("after the compaction=%+v (compacting dated %d)", after, during.StateAt)
+	}
+}
