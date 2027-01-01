@@ -133,6 +133,9 @@ func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := checkTierChoice(p, in.Tier, in.Escalates); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine
@@ -298,7 +301,7 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		return blocks, nil
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider, guardLaunch{IssueRef: req.IssueRef}); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, notLead, target, req.Provider, req.Stream, guardLaunch{IssueRef: req.IssueRef}); err != nil {
 		if hold := asGuardHold(err); hold != nil {
 			if hold.refuse {
 				return nil, hold
@@ -683,13 +686,22 @@ func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.Queu
 	return err
 }
 
-func (m *Module) queueViews(ctx context.Context, project, machine string) (protocol.QueueReply, error) {
+// queueViews lists the queue, filtered by project and machine; a stream's ID lists only the launches into that stream
+// (coordinators.md, "Launch queue").
+func (m *Module) queueViews(ctx context.Context, project, machine, stream string) (protocol.QueueReply, error) {
 	entries, err := m.st.ListLaunchQueue(ctx, project, machine)
 	reply := protocol.QueueReply{Entries: []protocol.QueueEntry{}}
 	if err != nil {
 		return reply, err
 	}
 	for _, entry := range entries {
+		in, err := m.queuedInStream(ctx, entry, stream)
+		if err != nil {
+			return reply, err
+		}
+		if !in {
+			continue
+		}
 		var req queueRequest
 		if err := json.Unmarshal(entry.Request, &req); err != nil {
 			return reply, err
@@ -739,7 +751,7 @@ func (m *Module) listQueue(w http.ResponseWriter, r *http.Request, _ console.Own
 	if err != nil {
 		return err
 	}
-	reply, err := m.queueViews(r.Context(), project, machine)
+	reply, err := m.queueViews(r.Context(), project, machine, "")
 	if err != nil {
 		return err
 	}
@@ -748,7 +760,7 @@ func (m *Module) listQueue(w http.ResponseWriter, r *http.Request, _ console.Own
 }
 
 func (m *Module) deleteQueue(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
-	reply, err := m.cancelQueued(r.Context(), r.PathValue("queue_id"), "", store.OwnerActor(owner.Login))
+	reply, err := m.cancelQueued(r.Context(), r.PathValue("queue_id"), "", "", store.OwnerActor(owner.Login))
 	if err != nil {
 		return err
 	}
@@ -756,7 +768,9 @@ func (m *Module) deleteQueue(w http.ResponseWriter, r *http.Request, owner conso
 	return nil
 }
 
-func (m *Module) cancelQueued(ctx context.Context, id, project string, by store.Actor) (protocol.QueueReply, error) {
+// cancelQueued cancels a queued launch. A coordinator names its project, and a stream's coordinator its stream's ID:
+// it cancels only the launches into that stream (coordinators.md, "Launch queue").
+func (m *Module) cancelQueued(ctx context.Context, id, project, stream string, by store.Actor) (protocol.QueueReply, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	entry, err := m.st.GetQueuedLaunch(ctx, id)
@@ -765,6 +779,13 @@ func (m *Module) cancelQueued(ctx context.Context, id, project string, by store.
 	}
 	if project != "" && entry.ProjectID != project {
 		return protocol.QueueReply{}, protocol.NewError(protocol.CodeForbidden, "a coordinator cancels only its own project's queued launches")
+	}
+	in, err := m.queuedInStream(ctx, entry, stream)
+	if err != nil {
+		return protocol.QueueReply{}, err
+	}
+	if !in {
+		return protocol.QueueReply{}, protocol.NewError(protocol.CodeForbidden, "a stream's coordinator cancels only the queued launches into its own stream")
 	}
 	if entry.State == "queued" {
 		if err := m.endQueued(ctx, entry, "canceled", "", nil, by); err != nil {
@@ -790,13 +811,13 @@ func (m *Module) postLabQueue(w http.ResponseWriter, r *http.Request, machine st
 	if err != nil {
 		return err
 	}
-	project := req.Project
+	project, stream := req.Project, ""
 	if !c.owner {
 		p, err := m.coordinatorProject(ctx, c, project)
 		if err != nil {
 			return err
 		}
-		project = p.ID
+		project, stream = p.ID, c.session.CoordinatedStream(p)
 	}
 	project, target, err := m.queueFilters(ctx, project, req.Machine)
 	if err != nil {
@@ -804,9 +825,9 @@ func (m *Module) postLabQueue(w http.ResponseWriter, r *http.Request, machine st
 	}
 	var reply protocol.QueueReply
 	if req.ID != "" {
-		reply, err = m.cancelQueued(ctx, req.ID, project, c.actor(m.owner))
+		reply, err = m.cancelQueued(ctx, req.ID, project, stream, c.actor(m.owner))
 	} else {
-		reply, err = m.queueViews(ctx, project, target)
+		reply, err = m.queueViews(ctx, project, target, stream)
 	}
 	if err != nil {
 		return err
@@ -875,4 +896,27 @@ func checkQueuedReasons(ctx context.Context, q *store.Queries, entry store.Queue
 		return nil
 	}
 	return q.CheckQueuedLaunch(ctx, entry.ID, blocks)
+}
+
+// queuedInStream says whether a queued launch goes into the stream, an ID: its stored request names that stream, by
+// ID or slug. No stream admits every entry; a request without a stream, or with a stream since deleted, is in none.
+func (m *Module) queuedInStream(ctx context.Context, entry store.QueuedLaunch, stream string) (bool, error) {
+	if stream == "" {
+		return true, nil
+	}
+	var req queueRequest
+	if err := json.Unmarshal(entry.Request, &req); err != nil {
+		return false, err
+	}
+	if req.Launch.Stream == "" {
+		return false, nil
+	}
+	s, err := m.st.FindStream(ctx, entry.ProjectID, req.Launch.Stream)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.ID == stream, nil
 }

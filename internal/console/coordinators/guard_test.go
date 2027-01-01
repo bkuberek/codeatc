@@ -142,6 +142,28 @@ func TestTheBudgetGuardRefusesAHoldBeyondTheQueuesLimit(t *testing.T) {
 	}
 }
 
+// A launch placed automatically skips the machines the guard holds; when it holds every one, the launch is refused,
+// not queued, whether it asked to queue or not, as any placement that finds no machine is (coordinators.md, "Budget
+// guard"). The same launch on the named machine is queued.
+func TestTheBudgetGuardRefusesAnAutoPlacementWhenItHoldsEveryMachine(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := guardProject(t, r, map[string]any{"budget_guard": true})
+	r.reading(alpha.id, "claude", 95, 2*time.Hour)
+	for _, in := range []protocol.LabLaunch{worker(""), queueInput()} {
+		in.Machine = "auto"
+		reply, err := alpha.launch(coord.LaneID, in)
+		if codeOf(err) != protocol.CodeLimitReached || !strings.Contains(err.Error(), "no machine can take the worker now") || reply.Queued {
+			t.Fatalf("auto launch with every machine held = %+v, %v", reply, err)
+		}
+	}
+	if entries, _ := r.st.ListLaunchQueue(t.Context(), p.ID, ""); len(entries) != 0 {
+		t.Fatalf("an automatic placement queued %d", len(entries))
+	}
+	if held, err := alpha.launch(coord.LaneID, worker("")); err != nil || !held.Queued {
+		t.Fatalf("the launch on the named machine = %+v, %v; want it queued", held, err)
+	}
+}
+
 // Past soft, and ahead of pace with pace on, the guard holds only deferrable launches: an item of priority 2 to 4.
 // Priorities 0 and 1, an item of no known priority and a launch for no item go ahead.
 func TestTheBudgetGuardHoldsDeferrableWorkPastSoftAndAheadOfPace(t *testing.T) {

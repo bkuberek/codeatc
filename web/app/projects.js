@@ -991,7 +991,7 @@
     sel.value = v;
   }
 
-  // economyField is the Economy group of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
+  // economyField is the Models and tiers panel of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
   // automatic economy behaviour with its default beside it. The defaults keep the behaviour from before economy mode.
   function economyField(p) {
     var e = p.economy || {}, d = p.economy_defaults || { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: DIGEST_CLASSES.map(function (c) { return c[0]; }), coordinator_compact_above_tokens: 0, reuse_below_tokens: 0 };
@@ -1040,7 +1040,7 @@
     };
   }
 
-  // tiersField is the Tiers group of the Economy section (coordinators.md, "Tiers" and "The order of work"): the
+  // tiersField is the Tiers group of the Models and tiers panel (coordinators.md, "Tiers" and "The order of work"): the
   // tiers as a table, how a launch's tier is chosen, the risk labels and the order of work, each with its default.
   function tiersField(p) {
     var e = p.economy || {}, d = p.economy_defaults || {};
@@ -1135,7 +1135,7 @@
     };
   }
 
-  // escalationField is the Escalation group of the Economy section (coordinators.md, "Escalation"): who picks the
+  // escalationField is the Escalation group of the Models and tiers panel (coordinators.md, "Escalation"): who picks the
   // higher tier of a failed attempt, and the review rounds that fail one, each with its default.
   function escalationField(p) {
     var e = p.economy || {}, d = p.economy_defaults || { escalation: 'coordinator', escalate_after_review_rounds: 2 };
@@ -1163,7 +1163,7 @@
     };
   }
 
-  // reviewsField is the Reviews group of the Economy section (coordinators.md, "Review sizing"): review_sizing with its
+  // reviewsField is the Reviews group of the Models and tiers panel (coordinators.md, "Review sizing"): review_sizing with its
   // default, off.
   function reviewsField(p) {
     var e = p.economy || {};
@@ -1184,7 +1184,7 @@
     };
   }
 
-  // budgetGuardField is the Budget guard group of the Economy panel (coordinators.md, "Budget guard"): its switch, off
+  // budgetGuardField is the Budget guard group of the Models and tiers panel (coordinators.md, "Budget guard"): its switch, off
   // by default, and behind it the thresholds, pace, the provider choice and the daily cap, each with its default. Its
   // keys go into the same economy patch as the Quiet coordinator group's.
   function budgetGuardField(p) {
@@ -1318,6 +1318,19 @@
     return [presetsField(p, presets, function () { return members; }, idleOf)].concat(members);
   }
 
+  // leadsAllowedField is whether the project's coordinator may start on-demand leads (coordinators.md, "Leads").
+  function leadsAllowedField(p) {
+    var allowed = p.leads_allowed !== false;
+    var box = h('input', { type: 'checkbox', id: 'leads-allowed', checked: allowed });
+    return {
+      name: 'leads_allowed', label: '', type: 'custom',
+      node: h('div', { class: 'field check' }, box, h('label', { for: 'leads-allowed', text: 'Allow on-demand leads' }),
+        h('span', { class: 'help', text: 'The project’s coordinator may start a lead for a stream whose lead is On demand: a session with its rights over that stream alone, which launches the stream’s workers. Off: it handles every stream itself.' })),
+      get: function () { return box.checked; },
+      update: function (patch) { if (box.checked !== allowed) patch.leads_allowed = box.checked; },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -1396,6 +1409,13 @@
       { name: 'streams_from_tracker', label: 'Linear projects without a stream', type: 'select', value: p.streams_from_tracker || 'propose',
         options: [['propose', 'Propose them: the Work page shows Make a stream'], ['create', 'Make a stream for each automatically']],
         help: 'What happens to a Linear project among the Work page’s items that no stream claims. The tracker is never changed.' },
+      leadsAllowedField(p),
+      { name: 'lead_depth', label: 'Lead depth', type: 'number', min: 2, max: 3, value: p.lead_depth === undefined ? 2 : p.lead_depth,
+        help: 'Levels of sessions below the project’s coordinator. 2: a lead launches workers. 3: a lead may also launch one sub-lead into its stream.' },
+      { name: 'max_leads', label: 'Leads at once', type: 'number', min: 1, max: 12, value: p.max_leads === undefined ? 3 : p.max_leads,
+        help: 'Live leads in the project, sub-leads included. A lead counts on its machine’s cap and in the launches per hour, not against the workers.' },
+      { name: 'max_leads_per_stream', label: 'Leads in one stream', type: 'number', min: 1, max: 4, value: p.max_leads_per_stream === undefined ? 1 : p.max_leads_per_stream,
+        help: 'Live leads in one stream at once, sub-leads included.' },
       colorField(p),
     ]);
     return fields;
@@ -1431,7 +1451,7 @@
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
-      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker']],
+      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker', 'leads_allowed', 'lead_depth', 'max_leads', 'max_leads_per_stream']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];

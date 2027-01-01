@@ -40,6 +40,8 @@ const (
 "folders":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Folders of the project, by slug, to give the worker beside its directory. Codex may write only a writable one; the opening prompt says which."},
 "role":{"type":"string","description":"An on-demand role of the project, by slug (atc_project lists them): launch a session of that role instead of a worker, in the role's home and, unless you name them, on its machine and with its provider. Provider and model overrides require the role's coordinator_chooses setting; otherwise the role binds them. Random resolves at launch. Name no repository, directory, branch or issue with it."},
 "for_lane":{"type":"string","description":"With role: the session (handle or lane ID) whose work the role's session serves, such as the worker whose review target a reviewer reviews. A role whose provider is other takes the provider that session is not."},
+"stream":{"type":"string","description":"One of the project's streams, by slug (atc_project lists them): the item's stream. The worker reports to the stream's address, and its opening prompt says so, with the stream's paths and notes file. Omit it for work no stream claims; with for_lane the session takes the served session's stream."},
+"lead":{"type":"boolean","description":"With stream: launch the stream's on-demand lead instead of a worker, a session with your coordinator rights over that stream alone, which launches the stream's workers and reports to you. Only the project's coordinator launches one, into a stream whose lead is on_demand, while the project allows leads and is under max_leads and max_leads_per_stream (atc_project shows them). A lead at lead_depth 3 may launch one sub-lead into its own stream. No role, for_lane or queue with it."},
 "codex_config":{"type":"object","description":"Allowlisted Codex settings, Codex only: project_root_markers, a list of 1 to 16 file names that end the walk up to the project root, such as [\".git\",\"go.mod\"]. Every other key is refused.","properties":{"project_root_markers":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}},
 "required":["prompt"]}`
 	stopSchema = `{"type":"object","properties":{
@@ -146,7 +148,7 @@ func addCoordinatorTools(server *mcpserver.Server, client *localapi.Client) {
 func labLaunch(ctx context.Context, client *localapi.Client, args json.RawMessage) mcpserver.Result {
 	var in protocol.LabLaunch
 	if err := decodeArgs(args, &in); err != nil {
-		return failure("the arguments are machine, provider, repository, issue_ref, beads_issue, branch, name, prompt, model, mode and directory, all strings, add_dirs, a list of paths, codex_config, an object, folder, a slug, folders, a list of slugs, role, a slug, and for_lane, a session")
+		return failure("the arguments are machine, provider, repository, issue_ref, beads_issue, branch, name, prompt, model, mode and directory, all strings, add_dirs, a list of paths, codex_config, an object, folder, a slug, folders, a list of slugs, role, a slug, for_lane, a session, and stream, a slug")
 	}
 	in.LaunchID, in.Project = protocol.NewULID(), ""
 	if err := in.Validate(); err != nil {

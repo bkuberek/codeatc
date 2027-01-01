@@ -170,7 +170,7 @@ func typeClass(t string) string {
 	switch strings.ToLower(t) {
 	case "text", "jsonb", "array", "date":
 		return "text"
-	case "bigint", "integer":
+	case "bigint", "integer", "smallint":
 		return "integer"
 	case "boolean":
 		return "boolean"

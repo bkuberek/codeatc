@@ -152,6 +152,32 @@ test('the start dialog says when a review is sized to the work, and which tier i
   assert.equal(R.reviewTier(on, { ...deep, reviews: false }, lane).sized, '');
 });
 
+test('a standing stream coordinator card offers start, adopt, release and message as its state allows', () => {
+  const streams = [{ slug: 'billing', lead: 'standing' }, { slug: 'web', lead: 'none' }, { slug: 'search', lead: 'standing' }];
+  assert.deepEqual(R.standingStreams({ streams }).map((s) => s.slug), ['billing', 'search']);
+  assert.deepEqual(R.standingStreams({}), []);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: null, state: '' }, true), ['start', 'adopt']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'idle' }, true), ['release', 'message']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'pending' }, true), ['release', 'message']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'ended' }, true), ['restart', 'adopt', 'release']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', coordinator_adopted: true, state: 'ended' }, true), ['start', 'adopt', 'release']);
+  // With standing_leads_allowed off the stream keeps the one it has and gets no new one.
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: null, state: '' }, false), []);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'working' }, false), ['release', 'message']);
+});
+
+test('a stream adopts a live worker or session of the owner, of the stream or of none', () => {
+  const sessions = [
+    { lane_id: 'a', state: 'idle', role: 'worker' },
+    { lane_id: 'b', state: 'idle', role: 'driven', stream: { slug: 'billing' } },
+    { lane_id: 'c', state: 'idle', role: 'worker', stream: { slug: 'web' } },
+    { lane_id: 'd', state: 'idle', role: 'coordinator' },
+    { lane_id: 'e', state: 'pending', role: 'worker' },
+    { lane_id: 'f', state: 'ended', role: 'worker' },
+  ];
+  assert.deepEqual(R.streamCandidates({ slug: 'billing' }, sessions).map((s) => s.lane_id), ['a', 'b']);
+});
+
 // Go's strings.TrimSpace strips U+0085 (next line); the form trims the same, so the store sees what the form checked.
 test('roleBody trims U+0085 as the store does', () => {
   const b = R.roleBody(Object.assign({ slug: 'planner', lifecycle: 'standing', home: 'lyra', mode: 'checkout', provider: 'claude', max_sessions: '1' }, { name: '\u0085Lead\u0085' }), null, project);

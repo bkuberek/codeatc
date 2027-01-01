@@ -34,6 +34,17 @@ type Stream struct {
 	UpdatedAt          int64   `db:"updated_at"`
 }
 
+// CoordinatedStream is the stream a coordinator session is scoped to (coordinators.md, "Streams"): its stream when
+// it holds the role coordinator of the project p and is not the session p names as its coordinator, else "". A
+// session with no stream, and the project's coordinator whatever stream it carries, coordinate the whole project.
+func (s Session) CoordinatedStream(p Project) string {
+	if s.Role != RoleCoordinator || s.StreamID == nil || s.ProjectID == nil || *s.ProjectID != p.ID ||
+		p.CoordinatorLaneID != nil && *p.CoordinatorLaneID == s.LaneID {
+		return ""
+	}
+	return *s.StreamID
+}
+
 const streamCols = `id, project_id, slug, name, position, scope_kind, scope_ref, paths, notes_root, notes_path, max_workers, lead,
   coordinator_lane_id, coordinator_adopted, created_at, updated_at`
 
@@ -76,14 +87,15 @@ type TrackerProject struct {
 }
 
 // checkStreamShape refuses a stream that data-model.md, "Workstreams" does not take, against its project's tracker.
-// W1 takes the lead none only.
+// It takes the lead none, standing (W3b; checkStandingLead checks the project's setting for a new standing lead) or
+// on_demand (W4a).
 func checkStreamShape(p Project, s Stream) error {
 	name := s.Name
 	switch {
 	case name == "" || len(name) > protocol.MaxStreamName || strings.ContainsFunc(name, unicode.IsControl):
 		return protocol.Invalid("a stream's name is 1 to %d bytes on one line", protocol.MaxStreamName)
-	case s.Lead != protocol.StreamLeadNone:
-		return protocol.Invalid("a stream's lead is none: per-stream coordinators and leads come with later slices")
+	case s.Lead != protocol.StreamLeadNone && s.Lead != protocol.StreamLeadStanding && s.Lead != protocol.StreamLeadOnDemand:
+		return protocol.Invalid("a stream's lead is none, standing or on_demand")
 	case s.MaxWorkers != nil && (*s.MaxWorkers < 0 || *s.MaxWorkers > 20):
 		return protocol.Invalid("a stream's max_workers is from 0 to 20, or empty for the project's cap alone")
 	case len(s.Paths) > protocol.MaxStreamPaths:
@@ -349,6 +361,9 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 		if err := checkStreamShape(p, s); err != nil {
 			return err
 		}
+		if err := checkStandingLead(p, s.Lead); err != nil {
+			return err
+		}
 		taken, err := q.streamSlugs(ctx, projectID)
 		if err != nil {
 			return err
@@ -448,6 +463,12 @@ func (q *Queries) CreateTrackerStreams(ctx context.Context, projectID string, pr
 	return made, err
 }
 
+// LockStream reads a stream FOR UPDATE in the caller's transaction: a change of its coordinator waits until the
+// transaction ends. Take it before the stream's project.
+func (q *Queries) LockStream(ctx context.Context, id string) (Stream, error) {
+	return q.lockStream(ctx, id)
+}
+
 // lockStream reads a stream FOR UPDATE.
 func (q *Queries) lockStream(ctx context.Context, id string) (Stream, error) {
 	s, err := queryOne[Stream](ctx, q.db, "SELECT "+streamCols+" FROM workstreams WHERE id = $1 FOR UPDATE", id)
@@ -469,8 +490,76 @@ func (q *Queries) liveStreamSession(ctx context.Context, s Stream) (Session, boo
 	return out, err == nil, err
 }
 
+// checkStandingLead refuses a stream's new lead standing while the project's standing_leads_allowed is off
+// (coordinators.md, "Streams").
+func checkStandingLead(p Project, lead string) error {
+	if lead == protocol.StreamLeadStanding && !p.StandingLeadsAllowed {
+		return protocol.Invalid("the project %s has standing_leads_allowed off: a stream's lead cannot be standing", p.Slug)
+	}
+	return nil
+}
+
+// checkNoStreamCoordinator refuses a change while the stream names a coordinator, live or ended, with stream_in_use:
+// the owner releases it first, so an ended stream coordinator never loses its stream (coordinators.md, "Streams").
+func (q *Queries) checkNoStreamCoordinator(ctx context.Context, s Stream, doing string) error {
+	if s.CoordinatorLaneID == nil {
+		return nil
+	}
+	name := "lane:" + *s.CoordinatorLaneID
+	if c, err := q.GetSession(ctx, *s.CoordinatorLaneID); err == nil {
+		name = c.Handle
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return protocol.NewError(protocol.CodeStreamInUse, "the stream %s names a coordinator, %s: release it before %s", s.Slug, name, doing)
+}
+
+// SetStreamCoordinator names a standing stream's coordinator session and whether the owner adopted it, and writes
+// stream.updated with both; an empty lane clears them. Naming what the stream names already writes nothing. The
+// requests that waited on the coordinator it named go to the owner (coordinator_changed).
+func (q *Queries) SetStreamCoordinator(ctx context.Context, streamID, laneID string, adopted bool, by Actor) error {
+	adopted = adopted && laneID != ""
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
+		cur, err := q.lockStream(ctx, streamID)
+		if err != nil {
+			return err
+		}
+		if deref(cur.CoordinatorLaneID) == laneID && cur.CoordinatorAdopted == adopted {
+			return nil
+		}
+		if _, err := q.db.Exec(ctx, "UPDATE workstreams SET coordinator_lane_id = $2, coordinator_adopted = $3, updated_at = $4 WHERE id = $1",
+			streamID, nullString(laneID), adopted, q.nowMs()); err != nil {
+			return fmt.Errorf("store: set stream coordinator: %w", mapErr(err))
+		}
+		if old := deref(cur.CoordinatorLaneID); old != "" && old != laneID {
+			if err := q.escalateCoordinatorRequests(ctx, protocol.EscalatedCoordinatorGone, "coordinator_lane_id = $3::text", old); err != nil {
+				return err
+			}
+		}
+		if err := q.touchProject(ctx, cur.ProjectID); err != nil {
+			return err
+		}
+		return q.emit(ctx, by, protocol.EventStreamUpdated, Subject{SubjectProject, cur.ProjectID}, map[string]any{
+			"stream_id": streamID, "slug": cur.Slug, "fields": []string{"coordinator_lane_id", "coordinator_adopted"},
+			"coordinator_lane_id": nullString(laneID), "coordinator_adopted": adopted,
+		})
+	})
+}
+
+// ListCoordinatedStreams reads the streams of every project that name a coordinator, in one query: what the
+// supervisor looks after beside the projects' coordinators and standing roles.
+func (q *Queries) ListCoordinatedStreams(ctx context.Context) ([]Stream, error) {
+	return queryAll[Stream](ctx, q.db,
+		"SELECT "+streamCols+" FROM workstreams WHERE coordinator_lane_id IS NOT NULL ORDER BY project_id, position, slug")
+}
+
+// GetStream returns one stream by its ID.
+func (q *Queries) GetStream(ctx context.Context, id string) (Stream, error) {
+	return queryOne[Stream](ctx, q.db, "SELECT "+streamCols+" FROM workstreams WHERE id = $1", id)
+}
+
 // UpdateStream applies the fields that differ from the stored ones and writes stream.updated with their names. A
-// patch that changes nothing writes nothing. A lead change while the stream has a live coordinator is stream_in_use. A
+// patch that changes nothing writes nothing. A lead change while the stream names a coordinator is stream_in_use. A
 // scope moved off a tracker project adds it to stream_skip, as a delete does (stream_skip_full when the list is full),
 // and a scope moved onto one takes it off.
 func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, by string) (Stream, error) {
@@ -546,10 +635,11 @@ func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, b
 				return err
 			}
 			if next.Lead != cur.Lead {
-				if s, live, err := q.liveStreamSession(ctx, cur); err != nil {
+				if err := q.checkNoStreamCoordinator(ctx, cur, "changing its lead"); err != nil {
 					return err
-				} else if live && cur.CoordinatorLaneID != nil && s.LaneID == *cur.CoordinatorLaneID {
-					return protocol.NewError(protocol.CodeStreamInUse, "the stream %s has a live coordinator, %s: stop or release it before changing its lead", cur.Slug, s.Handle)
+				}
+				if err := checkStandingLead(p, next.Lead); err != nil {
+					return err
 				}
 			}
 		}
@@ -633,6 +723,9 @@ func (q *Queries) DeleteStream(ctx context.Context, id, by string) error {
 		} else if ok {
 			return protocol.NewError(protocol.CodeStreamInUse, "the stream %s has a live session, %s: stop or release it first", s.Slug, live.Handle)
 		}
+		if err := q.checkNoStreamCoordinator(ctx, s, "removing it"); err != nil {
+			return err
+		}
 		if _, err := q.db.Exec(ctx, "DELETE FROM workstreams WHERE id = $1", id); err != nil {
 			return fmt.Errorf("store: delete stream: %w", mapErr(err))
 		}
@@ -685,4 +778,37 @@ func (q *Queries) touchProject(ctx context.Context, projectID string) error {
 		return fmt.Errorf("store: touch project: %w", mapErr(err))
 	}
 	return nil
+}
+
+// checkSessionStream refuses a launch into a stream that is not one of the launch's project's, checked in the launch's
+// transaction so that a stream deleted since the request was read is not_found. An empty stream is none.
+func (q *Queries) checkSessionStream(ctx context.Context, streamID, projectID string) error {
+	if streamID == "" {
+		return nil
+	}
+	// The row lock orders the launch with a delete of the stream: a delete that locked first leaves no row, and one
+	// that comes after sees this launch's live session and is stream_in_use.
+	_, err := queryOne[Stream](ctx, q.db, "SELECT "+streamCols+" FROM workstreams WHERE id = $1 AND project_id = $2 FOR UPDATE", streamID, projectID)
+	if errors.Is(err, ErrNotFound) {
+		return protocol.NewError(protocol.CodeNotFound, "the project has no such stream")
+	}
+	return err
+}
+
+// StreamsByID reads the streams of the given IDs, for the views that name a session's stream. Unknown IDs are left
+// out.
+func (q *Queries) StreamsByID(ctx context.Context, ids []string) (map[string]Stream, error) {
+	out := make(map[string]Stream, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := queryAll[Stream](ctx, q.db, `SELECT `+streamCols+` FROM workstreams WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range rows {
+		normalizeStream(&s)
+		out[s.ID] = s
+	}
+	return out, nil
 }

@@ -69,7 +69,7 @@ func (c coordinatorSpec) atManual(ctx context.Context, m *Module, current store.
 }
 
 func (c coordinatorSpec) restart(ctx context.Context, m *Module, current store.Session) error {
-	return m.restartEndedCoordinator(ctx, c.p, current)
+	return m.restartEndedCoordinator(ctx, c.p, c, current)
 }
 
 // roleSpec is a standing role of the project.

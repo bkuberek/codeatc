@@ -62,9 +62,9 @@ WHERE provider = $1 AND provider_session_id = $2 AND state <> 'ended' ORDER BY c
 }
 
 // CountWorkerLaunchesSince counts the generations of a project's managed workers and role sessions (roles.md,
-// "Limits": every managed session that is neither a coordinator nor driven) that a launch or a relaunch started
-// since a time (start reasons initial, resume and relaunch; a /clear does not count), on the partial index
-// session_generations_started: the launches_per_hour limit (coordinators.md, "Limits").
+// "Limits": every managed session that is neither a coordinator nor driven) and on-demand leads (coordinators.md,
+// "Leads") that a launch or a relaunch started since a time (start reasons initial, resume and relaunch; a /clear
+// does not count), on the partial index session_generations_started: the launches_per_hour limit (coordinators.md, "Limits").
 func (q *Queries) CountWorkerLaunchesSince(ctx context.Context, projectID string, since int64) (int, error) {
 	var n int
 	err := q.db.QueryRow(ctx, countWorkerLaunchesSQL, projectID, since).Scan(&n)
@@ -76,7 +76,7 @@ func (q *Queries) CountWorkerLaunchesSince(ctx context.Context, projectID string
 
 const countWorkerLaunchesSQL = `SELECT count(*) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id
 WHERE g.started_at >= $2 AND g.start_reason IN ('initial', 'resume', 'relaunch')
-  AND s.project_id = $1 AND s.role NOT IN ('coordinator', 'driven') AND s.kind = 'managed' AND s.parent_lane_id IS NULL`
+  AND s.project_id = $1 AND (s.role NOT IN ('coordinator', 'driven') OR s.lead > 0) AND s.kind = 'managed' AND s.parent_lane_id IS NULL`
 
 // GetGeneration is one generation of a lane.
 func (q *Queries) GetGeneration(ctx context.Context, laneID string, generation int) (GenerationRow, error) {

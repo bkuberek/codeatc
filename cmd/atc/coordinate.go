@@ -25,7 +25,7 @@ const coordinateUsage = `usage:
   atc launch [--machine <m>|auto] --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
              [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
-             [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
+             [--role <slug> [--for-lane <session>]] [--stream <slug> [--lead]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
                                                               project's home repository, by default) on the machine
                                                               named, or with --machine auto or none on the allowed
@@ -39,6 +39,8 @@ const coordinateUsage = `usage:
                                                               the role's home, on its machine and provider unless named,
                                                               Coordinator chooses roles select an eligible machine when omitted;
                                                               --for-lane naming the session whose work it serves;
+                                                              --stream launches into one of the project's streams;
+                                                              --lead starts the stream's on-demand lead instead;
                                                               --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
                                                               relaunch an ended worker you launched (atc relaunch -h)
@@ -228,6 +230,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.Var(&folders, "folders", "a folder of the project to give the session, by slug (repeatable)")
 	flags.StringVar(&req.Role, "role", "", "an on-demand role of the project, by slug: launch a session of it instead of a worker")
 	flags.StringVar(&req.ForLane, "for-lane", "", "with --role: the session (handle or lane ID) whose work it serves")
+	flags.StringVar(&req.Stream, "stream", "", "a stream of the project, by slug: the session works for it and reports to its address")
+	flags.BoolVar(&req.Lead, "lead", false, "with --stream: launch the stream's on-demand lead instead of a worker")
 	options := launchOptionFlags(flags)
 	asJSON := flags.Bool("json", false, "print the answer as JSON")
 	words, err := parseInterspersed(flags, args)
@@ -485,6 +489,26 @@ func projectText(p protocol.ProjectSettings) string {
 			choice += ", tier " + r.Tier
 		}
 		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s, effort %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), orDash(r.Effort), sessions)
+	}
+	for _, s := range p.Streams {
+		scope := "paths only"
+		switch s.ScopeKind {
+		case protocol.StreamScopeTrackerProject:
+			scope = "Linear project " + s.ScopeRef
+		case protocol.StreamScopeLabel:
+			scope = "label " + s.ScopeRef
+		}
+		extra := ""
+		if len(s.Paths) > 0 {
+			extra += ", paths " + strings.Join(s.Paths, " ")
+		}
+		if s.NotesPath != "" {
+			extra += ", notes " + s.NotesPath + " in " + s.NotesRoot
+		}
+		if s.MaxWorkers != nil {
+			extra += fmt.Sprintf(", at most %d workers", *s.MaxWorkers)
+		}
+		fmt.Fprintf(&b, "stream       %s: %s, %s%s, lead %s (%s)\n", s.Address, s.Name, scope, extra, s.Lead, s.Broadcast)
 	}
 	if p.TrackerKind != "" {
 		fmt.Fprintf(&b, "tracker      %s %s\nmemory       %s %s\nmerging      %s\n", p.TrackerKind, orDash(p.TrackerRef), p.MemoryKind, orDash(p.MemoryRef), p.MergePolicy)

@@ -14,7 +14,7 @@ import (
 // Prepare both requests before either transaction: preflight checks cannot protect
 // the last slot. This contract runs on SQLite and Postgres through storetest.
 func TestPreparedLaunchesSerializeLimits(t *testing.T) {
-	for _, limit := range []string{"project", "machine", "hourly", "role", "owner_role", "browser"} {
+	for _, limit := range []string{"project", "stream", "machine", "hourly", "role", "owner_role", "browser"} {
 		t.Run(limit, func(t *testing.T) {
 			r := newRig(t)
 			alpha := r.machine("alpha", protocol.FeatureRoles)
@@ -28,6 +28,11 @@ func TestPreparedLaunchesSerializeLimits(t *testing.T) {
 			}
 			p := roleProject(r, "lyra", "autonomous", settings)
 			coord := r.coordinator(alpha, p.ID)
+			stream := ""
+			if limit == "stream" {
+				// The stream's cap is the only one with one slot: the project's has five.
+				stream = r.stream("lyra", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}, "max_workers": 1}).ID
+			}
 			// All cases have one slot in the relevant bucket only.
 			if limit != "machine" && limit != "browser" {
 				target = alpha
@@ -46,7 +51,7 @@ func TestPreparedLaunchesSerializeLimits(t *testing.T) {
 			for i := range requests {
 				req, err := r.term.Prepare(t.Context(), terminal.LaunchRequest{
 					LaunchID: protocol.NewULID(), Machine: target.id, Project: p.ID, Provider: "claude", Role: role,
-					CoordinatorLaneID: coord.LaneID, CoordinatorScope: scope, Safety: safety,
+					CoordinatorLaneID: coord.LaneID, CoordinatorScope: scope, Safety: safety, Stream: stream,
 				}, store.OwnerActor(ownerLogin))
 				if err != nil {
 					t.Fatal(err)
@@ -202,7 +207,7 @@ func TestLiveLaunchRacesRelaunchAndSchedule(t *testing.T) {
 					return
 				}
 				results <- r.st.InTx(t.Context(), func(ctx context.Context, tx *store.Tx) error {
-					if err := r.coord.ProjectLimits(ctx, tx, project, machine, "claude"); err != nil {
+					if err := r.coord.ProjectLimits(ctx, tx, project, machine, "claude", ""); err != nil {
 						return err
 					}
 					_, _, err := tx.CreateLaunch(ctx, scheduled)

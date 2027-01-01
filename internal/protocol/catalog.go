@@ -177,7 +177,7 @@ var catalog = []EventInfo{
 	entry[RoleChanges](EventRoleUpdated, WriterConsole, SubjectProject, ActorOwner, ActorSystem),
 	entry[RoleChanges](EventRoleDeleted, WriterConsole, SubjectProject, ActorOwner),
 	entry[StreamChanges](EventStreamCreated, WriterConsole, SubjectProject, ActorOwner, ActorSystem),
-	entry[StreamChanges](EventStreamUpdated, WriterConsole, SubjectProject, ActorOwner),
+	entry[StreamChanges](EventStreamUpdated, WriterConsole, SubjectProject, ActorOwner, ActorSystem),
 	entry[StreamChanges](EventStreamDeleted, WriterConsole, SubjectProject, ActorOwner),
 	entry[NoData](EventProjectPaused, WriterConsole, SubjectProject, ActorOwner),
 	entry[NoData](EventProjectResumed, WriterConsole, SubjectProject, ActorOwner),
