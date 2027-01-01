@@ -29,7 +29,28 @@ test('a stream refuses what the console would refuse, before anything is sent', 
   assert.throws(() => S.streamBody({ name: 'x', scope_kind: 'tracker_project', scope_ref: 'billing' }, null), /UUID/);
   assert.throws(() => S.streamBody({ name: 'x', scope_kind: 'label', scope_ref: '' }, null), /label/);
   assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', max_workers: '21' }, null), /cap/);
+  assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', max_workers: '-1' }, null, 50), /whole number from 0/);
+  assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', max_workers: '2.5' }, null, 50), /whole number from 0/);
   assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', slug: 'Billing' }, null), /slug/);
+});
+
+// X166: the ceiling of a stream's cap is the project_worker_cap_max setting, not a fixed 20 (data-model.md,
+// "Workstreams"); a cap the stream has above a lowered ceiling stays, and only a new value must fit.
+test('a stream cap fits the project_worker_cap_max setting, and one above a lowered setting stays', () => {
+  assert.throws(() => S.streamBody({ name: 'x', paths: 'a/', max_workers: '50' }, null, 20), /at most 20, the project_worker_cap_max setting/);
+  assert.equal(S.streamBody({ name: 'x', paths: 'a/', max_workers: '50' }, null, 60).max_workers, 50, 'a raised setting lets 50 through');
+  assert.equal(S.streamBody({ name: 'x', paths: 'a/', max_workers: '20' }, null).max_workers, 20, 'the default ceiling is 20');
+  const s = { name: 'Web', scope: { kind: 'none' }, paths: ['a/'], notes: null, max_workers: 50, lead: 'none' };
+  assert.deepEqual(S.streamBody({ name: 'Web 2', scope_kind: 'none', paths: 'a/', max_workers: '50' }, s, 20), { name: 'Web 2' },
+    'an unchanged cap above the ceiling saves the other fields');
+  assert.throws(() => S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'a/', max_workers: '40' }, s, 20), /project_worker_cap_max/,
+    'a different cap above the ceiling is refused');
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'a/', max_workers: '10' }, s, 20), { max_workers: 10 });
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'a/', max_workers: '' }, s, 20), { max_workers: null });
+  assert.equal(S.capAbove(s, 20), true);
+  assert.equal(S.capAbove(s, 50), false);
+  assert.match(S.capHelp(s, 20), /up to 20 .*50 is above that ceiling/);
+  assert.doesNotMatch(S.capHelp(s, 60), /above/);
 });
 
 test('Make a stream posts the tracker project as the scope, named by it', () => {

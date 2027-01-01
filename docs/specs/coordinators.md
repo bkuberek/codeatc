@@ -86,7 +86,7 @@ The console checks every `atc_launch` against the project's limits and refuses w
 
 | Limit | Default |
 |---|---|
-| Concurrent workers in the project | 3 |
+| Concurrent workers in the project | 3. The owner sets `max_workers` to a whole number from 0 to the `project_worker_cap_max` setting (20 by default; the owner sets it from 1 to 1000), and the limit applies whatever the value, 50 as well as 3 |
 | Machines the project may use | The machines the owner had marked for workers when the project was created; the owner changes the list |
 | Machines not marked for workers | None, until the owner marks them (a laptop, say, only while it is available). A new machine starts marked only when the `new_machines_run_workers` setting is on |
 | Subscription ceiling | No new launches when either provider's five-hour or weekly window is above 80% on the target machine's login |
@@ -97,6 +97,8 @@ The console checks every `atc_launch` against the project's limits and refuses w
 Every launch path (live launch, relaunch, approval, schedule, and queue runner) checks its applicable limits in the same serialized write transaction that creates the pending session or next generation. The transaction takes the events lock before reading counts, and reads machine, project, and role settings again there. A coordinator's launch, relaunch or approved request also checks there its project's autonomy level and the kill switches (paused, hands-off), as the queue does. Pending sessions count as live. A successful retry of an existing launch ID returns that session before checking capacity again. A refusal creates no session, generation, launch event, desired revision, or approval decision. The existing owner exemptions, explicit owner overrides, and schedule gates still apply; serialization does not add limits to paths exempt from them.
 
 Each refusal goes back to the coordinator as an error it can act on, for example by waiting or choosing another machine.
+
+**The ceiling of a worker cap.** `project_worker_cap_max` bounds only what the owner may set, never a launch: the limits read the stored `max_workers` as it is. Lowering the setting changes no project or stream, so a cap set above it while it was higher stays and binds as set, until the owner changes it; only a new value must fit ([data-model.md](./data-model.md#projects)). The machine caps (`worker_cap`, else `default_worker_cap`, 0 to 100 each) are a separate limit that the setting does not touch: a project may allow 50 workers and still get no more than its allowed machines take.
 
 ## Automatic placement
 
