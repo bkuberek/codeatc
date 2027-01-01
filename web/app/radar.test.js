@@ -290,6 +290,16 @@ test('radar quick actions follow live pane, idle, reachability and clear capabil
   assert.deepStrictEqual(R.sessionActions({...idle,state:'ended'},true),{message:false,terminal:false,clear:false});
 });
 
+test('stream sectors list each project\'s streams in order, then its sessions without a stream, then no project', () => {
+  const projects = [{id:'p1',slug:'shop',streams:[{id:'s1',slug:'billing'},{id:'s2',slug:'search'}]}, {id:'p0',slug:'docs'}];
+  const sessions = [{project_id:'p1',stream:{id:'s2',slug:'search'}}, {project_id:'p1'}, {project_id:'p1',stream:{id:'s1',slug:'billing'}},
+    {project_id:'p1',stream:{id:'s1',slug:'billing'}}, {project_id:'p0'}, {project_id:null}];
+  assert.deepStrictEqual(R.streamSectors(projects, sessions).map(g=>[g.key,g.name,g.count]), [
+    ['p0','docs',1], ['p1/s1','shop · billing',2], ['p1/s2','shop · search',1], ['p1','shop',1], ['no-project','No project',1],
+  ]);
+  assert.deepStrictEqual(R.streamSectors(projects, [{project_id:null,stream:{id:'s1',slug:'billing'}}]).map(g=>g.key), ['no-project'], 'a stream needs its project');
+});
+
 test('project sectors count filtered sessions in name order and include unassigned sessions', () => {
   const projects = [{id:'p2',slug:'beta'}, {id:'p1',slug:'alpha'}, {id:'empty',slug:'empty'}];
   const sessions = [{project_id:'p2'}, {project_id:'p1'}, {project_id:'p2'}, {project_id:null}];

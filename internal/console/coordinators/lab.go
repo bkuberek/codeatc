@@ -135,8 +135,9 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 		reply, err = queued, qerr
 	} else {
 		reply, err = m.coordinatorLaunch(ctx, c, req.LabLaunch)
-		if hold := asGuardHold(err); hold != nil && !hold.refuse {
-			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard").
+		if hold := asGuardHold(err); hold != nil && !hold.refuse && !req.Lead {
+			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard"). A
+			// lead is launched now or not at all, so one the guard holds is refused with the hold's facts, as a relaunch is.
 			queued := req.LabLaunch
 			queued.Queue, queued.TTL = true, queueTTLFor(hold, m.nowMs()).String()
 			reply, err = m.queueLabLaunch(ctx, c, queued, true)
@@ -161,6 +162,9 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
 	if in.Project == "" {
 		return protocol.LabLaunchReply{}, protocol.Invalid("the owner's launch names the project")
+	}
+	if in.Lead {
+		return protocol.LabLaunchReply{}, protocol.Invalid("a lead is launched by the project's coordinator, not by the owner")
 	}
 	if in.Role != "" {
 		return m.ownerRoleLaunch(ctx, in)
@@ -187,7 +191,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
 		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
-		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders, Tier: in.Tier, TierReason: in.TierReason,
+		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders, Stream: in.Stream, Tier: in.Tier, TierReason: in.TierReason,
 		Escalates: in.Escalates, Findings: in.Findings,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
@@ -214,6 +218,18 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if err := checkTierChoice(p, in.Tier, in.Escalates); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	lead := notLead
+	switch {
+	case in.Lead:
+		if lead, err = leadLaunchLevel(c.session, p, in.Stream); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+	case c.session.Lead == subLeadLevel && in.Role != "":
+		return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeForbidden, "a sub-lead launches workers only, not a session of the role %s", in.Role)
+	}
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
@@ -225,13 +241,13 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		if err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		return m.coordinatorLaunchOn(ctx, c, p, target, in)
+		return m.coordinatorLaunchOn(ctx, c, p, target, in, lead)
 	}
 	var reply protocol.LabLaunchReply
 	placement, err := m.placeAndLaunch(ctx, p, in, c.session.LaneID, func(target store.Machine) error {
 		in.Machine = target.ID
 		var err error
-		reply, err = m.coordinatorLaunchOn(ctx, c, p, target, in)
+		reply, err = m.coordinatorLaunchOn(ctx, c, p, target, in, lead)
 		return err
 	})
 	if err != nil {
@@ -241,9 +257,9 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	return reply, nil
 }
 
-// coordinatorLaunchOn is the rest of a coordinator's launch once its machine is known: the checks, then the limits,
-// then a launch (autonomous) or an approval request (supervised).
-func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Project, target store.Machine, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+// coordinatorLaunchOn is the rest of a coordinator's launch of a worker, or of a lead (lead above 0), once its machine
+// is known: the checks, then the limits, then a launch (autonomous) or an approval request (supervised).
+func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Project, target store.Machine, in protocol.LabLaunch, lead int) (protocol.LabLaunchReply, error) {
 	if in.Repository != "" {
 		if _, err := m.repository(ctx, p, in.Repository); err != nil {
 			return protocol.LabLaunchReply{}, err
@@ -251,7 +267,7 @@ func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Proj
 	}
 	// The permission mode and the options are checked before the limits and before an approval is made
 	// (coordinators.md, "Launch options").
-	permission, err := m.term.CheckPermission(ctx, workerRequest(p, target, c.session.LaneID, in), target, p)
+	permission, err := m.term.CheckPermission(ctx, launchRequest(p, target, c.session.LaneID, in, lead), target, p)
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
@@ -265,12 +281,12 @@ func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Proj
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, target, in.Provider, guardLaunch{IssueRef: in.IssueRef}); err != nil {
+		if err := m.checkLimitsWith(ctx, m.st.Queries, p, nil, lead, target, in.Provider, in.Stream, guardLaunch{IssueRef: in.IssueRef}); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
-	launched, err := m.term.Launch(ctx, workerRequest(p, target, c.session.LaneID, in), c.actor(m.owner))
+	launched, err := m.term.Launch(ctx, launchRequest(p, target, c.session.LaneID, in, lead), c.actor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
@@ -283,9 +299,19 @@ func workerRequest(p store.Project, target store.Machine, coordinatorLane string
 		LaunchID: in.LaunchID, Machine: target.ID, Project: p.ID, Repository: in.Repository, Provider: in.Provider,
 		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
-		Folder: in.Folder, Folders: in.Folders, Tier: in.Tier, TierReason: in.TierReason,
+		Folder: in.Folder, Folders: in.Folders, Stream: in.Stream, Tier: in.Tier, TierReason: in.TierReason,
 		Escalates: in.Escalates, Findings: in.Findings,
 	}
+}
+
+// launchRequest is the terminal's launch of a coordinator's worker, or of a lead (level above 0), which holds the
+// coordinator role in the stream the launch names (coordinators.md, "Leads").
+func launchRequest(p store.Project, target store.Machine, coordinatorLane string, in protocol.LabLaunch, lead int) terminal.LaunchRequest {
+	req := workerRequest(p, target, coordinatorLane, in)
+	if lead > notLead {
+		req.Role, req.Lead = protocol.RoleCoordinator, lead
+	}
+	return req
 }
 
 // repeatedLaunch answers a launch ID the console has seen: the session it made, or the approval it waits on. A
@@ -384,9 +410,12 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 			return err
 		}
 		if deref(target.ProjectID) != p.ID || deref(launch.ProjectID) != p.ID || launch.Kind != store.KindManaged ||
-			launch.Role != store.RoleWorker && !launchedRole {
+			launch.Role != store.RoleWorker && !launchedRole && !stopsLead(c.session, p, launch) {
 			return protocol.NewError(protocol.CodeForbidden,
-				"a coordinator stops only the workers the console launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
+				"a coordinator stops only the workers the console launched for its project, %s, the on-demand role sessions it launched, and the leads it may stop", p.Slug)
+		}
+		if err := inReach(c.session, p, launch, "stops"); err != nil {
+			return err
 		}
 		// The launch is the coordinator's to stop, and so is the observed session its process became when the
 		// console ended the lane while the process ran: its lineage stands for the owner's confirmation.

@@ -222,6 +222,10 @@ func (m *Module) itemFolders(ctx context.Context, req *LaunchRequest, machine st
 			}
 		}
 	}
-	req.Prompt = WorkerPrompt(project, req.Role, prompt)
+	if req.Lead > 0 {
+		req.Prompt = joinBlock(req.leadBlock, prompt)
+		return folders, nil
+	}
+	req.Prompt = workerPrompt(project, req.Role, req.stream, prompt)
 	return folders, nil
 }

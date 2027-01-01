@@ -219,6 +219,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		Limits: protocol.ProjectLimits{
 			MaxWorkers: p.MaxWorkers, Machines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 			LaunchesPerHour: p.LaunchesPerHour, StopIdleWorkersAfterMinutes: p.StopIdleWorkersAfterMinutes, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
+			LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth, MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream,
 		},
 	}
 	if p.CoordinatorMachineID != nil {
@@ -295,6 +296,18 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		}
 		out.Roles = append(out.Roles, pr)
 	}
+	streams, err := m.st.ListStreams(ctx, p.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Streams = []protocol.ProjectStream{}
+	for _, s := range streams {
+		out.Streams = append(out.Streams, protocol.ProjectStream{
+			Slug: s.Slug, Name: s.Name, ScopeKind: s.ScopeKind, ScopeRef: deref(s.ScopeRef), Paths: nonNilStrings(s.Paths),
+			NotesRoot: deref(s.NotesRoot), NotesPath: deref(s.NotesPath), MaxWorkers: s.MaxWorkers, Lead: s.Lead,
+			Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Broadcast: protocol.StreamProjectAddress(p.Slug, s.Slug),
+		})
+	}
 	all, err := m.st.ListMachines(ctx, true)
 	if err != nil {
 		return out, err
@@ -314,6 +327,9 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		return out, err
 	}
 	if out.LaunchesLastHour, err = m.launchesLastHour(ctx, p.ID); err != nil {
+		return out, err
+	}
+	if out.LiveLeads, err = m.st.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, Leads: true, Kind: store.KindManaged, Live: true}); err != nil {
 		return out, err
 	}
 	pending, err := m.st.ListApprovals(ctx, store.ApprovalFilter{ProjectID: p.ID, State: store.ApprovalPending, Limit: 1000})

@@ -100,7 +100,7 @@ func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
 // read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
 // owner commits in between reaches the step only through what the step reads again itself.
 func SuperviseRead(ctx context.Context, m *Module, p store.Project, roles []store.Role, handsOff bool) error {
-	return m.supervise(ctx, p, handsOff, roles)
+	return m.supervise(ctx, p, handsOff, roles, nil)
 }
 
 // SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
@@ -111,7 +111,7 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 			err = fmt.Errorf("the supervisor panicked: %v", v)
 		}
 	}()
-	return m.supervise(ctx, p, handsOff, nil)
+	return m.supervise(ctx, p, handsOff, nil, nil)
 }
 
 // NoticeGuardWindows runs the budget guard's notification pass once.

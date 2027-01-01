@@ -138,6 +138,9 @@ type Session struct {
 	// WorkDone and WorkTotal are the steps of atc_progress, both set or both null (migration 0021; work.md).
 	WorkDone  *int `db:"work_done"`
 	WorkTotal *int `db:"work_total"`
+	// StreamID is the workstream the session works for (data-model.md, "Workstreams"): set by its launch, kept by a
+	// relaunch, taken from the served lane by a role launch with for_lane and from the parent by a nested session.
+	StreamID *string `db:"stream_id"`
 	// Tier is the tier the launch ran at (migration 0054), and TierReason the coordinator's one line on why
 	// (migration 0058; coordinators.md, "Tiers"). Both are empty for a launch that named none and resolved none.
 	Tier       string `db:"tier"`
@@ -145,6 +148,9 @@ type Session struct {
 	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated to a higher tier (migration 0059;
 	// coordinators.md, "Escalation"), or nil. A relaunch keeps it.
 	EscalatedFromLaneID *string `db:"escalated_from_lane_id"`
+	// Lead is 1 for an on-demand lead and 2 for a sub-lead, 0 for any other session (coordinators.md, "Leads"): a
+	// session with the coordinator role that counts on its machine's cap and in its project's launch rate (migration 0060).
+	Lead int `db:"lead"`
 }
 
 const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
@@ -153,7 +159,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, tier, tier_reason, escalated_from_lane_id`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, stream_id, tier, tier_reason, escalated_from_lane_id, lead`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -261,11 +267,15 @@ func (q *Queries) ListGenerations(ctx context.Context, laneID string) ([]Generat
 type SessionFilter struct {
 	MachineID string
 	ProjectID string
+	StreamID  string
 	Provider  string
 	Role      string
 	// CapCounted keeps the sessions a machine's worker cap counts: every one that is neither a coordinator nor
-	// driven, workers and role sessions alike (roles.md, "Limits").
-	CapCounted   bool
+	// driven, workers and role sessions alike (roles.md, "Limits"), and on-demand leads, which hold the coordinator role
+	// (coordinators.md, "Leads").
+	CapCounted bool
+	// Leads keeps on-demand leads and sub-leads.
+	Leads        bool
 	Kind         string
 	States       []string
 	Live         bool  // state <> 'ended'
@@ -286,6 +296,9 @@ func (f SessionFilter) where() (string, []any) {
 	if f.ProjectID != "" {
 		add("project_id = ?", f.ProjectID)
 	}
+	if f.StreamID != "" {
+		add("stream_id = ?", f.StreamID)
+	}
 	if f.Provider != "" {
 		add("provider = ?", f.Provider)
 	}
@@ -293,7 +306,10 @@ func (f SessionFilter) where() (string, []any) {
 		add("role = ?", f.Role)
 	}
 	if f.CapCounted {
-		conds = append(conds, "role NOT IN ('coordinator', 'driven')", "parent_lane_id IS NULL")
+		conds = append(conds, "(role NOT IN ('coordinator', 'driven') OR lead > 0)", "parent_lane_id IS NULL")
+	}
+	if f.Leads {
+		conds = append(conds, "lead > 0")
 	}
 	if f.Kind != "" {
 		add("kind = ?", f.Kind)
@@ -341,6 +357,8 @@ type Discovered struct {
 	// CoordinatorLaneID is the coordinator that launched the managed lane whose process the console adopts: the
 	// adopted session keeps the launch's ownership (worker-protocol.md, "Heartbeat").
 	CoordinatorLaneID string
+	// StreamID is the parent's stream of a nested session, or the stream of the launch an adopted process descends from.
+	StreamID          string
 	State             string // not pending, not ended
 	StateReason       string
 	StateSource       string
@@ -426,9 +444,9 @@ INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, sta
   state_at, provider_session_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid,
   process_started_at, client_pid, cwd, branch, title, model, effort, cli_version, entrypoint, subagents,
   messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id,
-  coordinator_lane_id, subagent_list)
+  coordinator_lane_id, subagent_list, stream_id)
 VALUES ($1, $2, $3, $4, 'observed', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34, $35)
+  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34, $35, $36)
 ON CONFLICT (machine_id, pid, process_started_at) WHERE state <> 'ended' AND pid IS NOT NULL DO NOTHING
 RETURNING `+sessionCols,
 			laneID, d.MachineID, nullString(d.ProjectID), d.Provider, role, d.State, nullString(d.StateReason),
@@ -437,7 +455,7 @@ RETURNING `+sessionCols,
 			d.ProcessStartedAt, d.ClientPID, nullString(d.CWD), nullString(d.Branch), nullString(d.Title),
 			nullString(d.Model), nullString(d.Effort), nullString(d.CLIVersion), nullString(d.Entrypoint),
 			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID),
-			nullString(d.CoordinatorLaneID), jsonArg(d.SubagentList, "[]"))
+			nullString(d.CoordinatorLaneID), jsonArg(d.SubagentList, "[]"), nullString(d.StreamID))
 		if err != nil {
 			return fmt.Errorf("store: discover session: %w", mapErr(err))
 		}
@@ -488,7 +506,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.StreamID, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID, &s.Lead); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -520,12 +538,16 @@ type LaunchRequest struct {
 	ExpiresAt         int64           // epoch ms; defaults to now + DefaultLaunchTTL
 	CoordinatorLaneID string
 	ApprovalID        string
-	IssueRef          string
-	Branch            string
-	Mode              string // checkout or worktree, for the event
-	PromptBytes       int
-	Model             string
-	Effort            string
+	// StreamID is the workstream of the project the session works for, "" for none (data-model.md, "Workstreams").
+	StreamID string
+	// Lead marks the launch of an on-demand lead (1) or a sub-lead (2) (coordinators.md, "Leads").
+	Lead        int
+	IssueRef    string
+	Branch      string
+	Mode        string // checkout or worktree, for the event
+	PromptBytes int
+	Model       string
+	Effort      string
 	// Tier is the tier the launch resolved its model and effort from, and TierReason the coordinator's reason for it
 	// (coordinators.md, "Tiers"); both empty when the launch has none.
 	Tier       string
@@ -613,6 +635,9 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		if err := q.checkSessionRole(ctx, r.Role, r.ProjectID); err != nil {
 			return err
 		}
+		if err := q.checkSessionStream(ctx, r.StreamID, r.ProjectID); err != nil {
+			return err
+		}
 		if r.Check != nil {
 			if err := r.Check(ctx, q, &r); err != nil {
 				return err
@@ -633,13 +658,13 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		rows, err := q.db.Query(ctx, `
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_source, state_at,
   launch_id, launch_spec, launch_expires_at, approval_id, coordinator_lane_id, issue_ref, branch, title,
-  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id, tier, tier_reason, escalated_from_lane_id)
-VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16, $17, $18, $19)
+  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id, stream_id, tier, tier_reason, escalated_from_lane_id, lead)
+VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16, $17, $18, $19, $20, $21)
 ON CONFLICT (launch_id) DO NOTHING
 RETURNING `+sessionCols,
 			laneID, r.MachineID, nullString(r.ProjectID), r.Provider, r.Role, now, r.LaunchID,
 			nullJSON(r.Spec), expires, nullString(r.ApprovalID), nullString(r.CoordinatorLaneID),
-			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID), r.Tier, r.TierReason, nullString(r.EscalatedFromLaneID))
+			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID), nullString(r.StreamID), r.Tier, r.TierReason, nullString(r.EscalatedFromLaneID), r.Lead)
 		if err != nil {
 			return fmt.Errorf("store: create launch: %w", mapErr(err))
 		}
@@ -704,6 +729,12 @@ func launchRequestedData(r LaunchRequest, handle string) map[string]any {
 	data["generation"], data["start_reason"] = 1, r.StartReason
 	if r.ResumedFromLaneID != "" {
 		data["resumed_from_lane_id"] = r.ResumedFromLaneID
+	}
+	if r.StreamID != "" {
+		data["stream_id"] = r.StreamID
+	}
+	if r.Lead > 0 {
+		data["lead"] = r.Lead
 	}
 	addOverride(data, r.Override, r.Overridden)
 	return data
@@ -1044,7 +1075,10 @@ func validStateMove(from, to string) bool {
 // SessionUpdate patches the observed fields of a session. A nil field is left
 // as it is.
 type SessionUpdate struct {
-	ParentLaneID     *string
+	ParentLaneID *string
+	// StreamID is set from a nested session's parent, with its project. A ProjectID that moves the session to another
+	// project clears the stream it had, unless StreamID names the new one's (data-model.md, "Workstreams").
+	StreamID         *string
 	PID              *int
 	ProcessStartedAt *int64
 	ProjectID        *string
@@ -1099,12 +1133,13 @@ UPDATE sessions SET
   messaging = coalesce($20::jsonb, messaging), warnings = coalesce($21::text[], warnings),
   last_activity_at = coalesce($22, last_activity_at), coordinator_lane_id = coalesce($23, coordinator_lane_id),
   updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at), parent_lane_id = coalesce($27, parent_lane_id),
-  subagent_list = coalesce($28::jsonb, subagent_list)
+  subagent_list = coalesce($28::jsonb, subagent_list),
+  stream_id = coalesce($29, CASE WHEN $2 IS NOT NULL AND (project_id IS NULL OR $2 <> project_id) THEN NULL ELSE stream_id END)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			laneID, u.ProjectID, u.IssueRef, u.TerminalKind, u.TTY, u.TmuxSocket, u.TmuxConsole, u.TmuxTarget,
 			u.ClientPID, u.CWD, u.WorktreePath, u.WorktreeState, u.Branch, u.Title, u.Model, u.Effort, u.CLIVersion,
 			u.Entrypoint, u.Subagents, nullJSON(u.Messaging), warningsArg(u.Warnings, warnings), u.LastActivityAt,
-			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt, u.ParentLaneID, nullJSON(u.SubagentList))
+			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt, u.ParentLaneID, nullJSON(u.SubagentList), u.StreamID)
 		if err != nil {
 			return fmt.Errorf("store: update session: %w", err)
 		}
