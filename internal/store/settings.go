@@ -29,6 +29,12 @@ const (
 	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
 	// (coordinators.md, "Automatic placement").
 	SettingAutoPlacement = "auto_placement"
+	// SettingDialogOwnerGraceMinutes is how long a dialog a worker waits on before its first prompt stays with the
+	// coordinator that launched it before the owner is told (terminal.md, "First-run dialogs"); 0 tells the owner at once.
+	SettingDialogOwnerGraceMinutes = "dialog_owner_grace_minutes"
+	// SettingAnswerFirstRunDialogs has atcd answer Claude Code's first-run dialogs to match the console's permission mode
+	// for the launch: the auto mode offer and the Bypass Permissions warning (terminal.md, "First-run dialogs").
+	SettingAnswerFirstRunDialogs = "answer_first_run_dialogs"
 	// SettingCommandWaitNoticeMinutes is how long a coordinator's pending command waits before the console tells the
 	// coordinator why (coordinators.md, "Commands when idle"); 0 turns the notice off.
 	SettingCommandWaitNoticeMinutes = "command_wait_notice_minutes"
@@ -37,7 +43,8 @@ const (
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingCommandWaitNoticeMinutes,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
+	SettingCommandWaitNoticeMinutes,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -50,6 +57,10 @@ const (
 	DefaultMemoryFloorBytes int64 = 4 << 30
 	// MaxMemoryFloorBytes is the largest memory floor: 1 TiB.
 	MaxMemoryFloorBytes int64 = 1 << 40
+	// DefaultDialogOwnerGraceMinutes is how long a dialog stays with the coordinator before the owner is told.
+	DefaultDialogOwnerGraceMinutes = 5
+	// MaxDialogOwnerGraceMinutes is the longest grace period: a day.
+	MaxDialogOwnerGraceMinutes = 1440
 	// DefaultCommandWaitNoticeMinutes is how long a pending command waits before its coordinator is told why.
 	DefaultCommandWaitNoticeMinutes = 10
 	// MaxCommandWaitNoticeMinutes is the longest such wait: a day, the longest a pending command lives.
@@ -83,6 +94,11 @@ type Settings struct {
 	UnreadBadge bool
 	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
 	AutoPlacement bool
+	// DialogOwnerGraceMinutes is how many minutes a dialog a worker waits on stays with its coordinator before the owner
+	// is told; 0 tells the owner at once.
+	DialogOwnerGraceMinutes int
+	// AnswerFirstRunDialogs has atcd answer Claude Code's first-run dialogs to match the console's permission mode.
+	AnswerFirstRunDialogs bool
 	// CommandWaitNoticeMinutes is how long a pending command waits before the console tells the coordinator that
 	// queued it why it waits; 0 is never.
 	CommandWaitNoticeMinutes int
@@ -91,7 +107,8 @@ type Settings struct {
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
+		DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -593,9 +610,14 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxCommandWaitNoticeMinutes {
 			return invalid("%s is an integer from 0 to %d", key, MaxCommandWaitNoticeMinutes)
 		}
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
+		}
+	case SettingDialogOwnerGraceMinutes:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxDialogOwnerGraceMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxDialogOwnerGraceMinutes)
 		}
 	case SettingDefaultCoordinatorMachine:
 		id, ok := v.(string)
@@ -617,7 +639,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingCommandWaitNoticeMinutes:
+	case SettingDefaultWorkerCap, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -625,7 +647,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -673,6 +695,16 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.AutoPlacement = def.AutoPlacement
 		if v != nil {
 			s.AutoPlacement = v.(bool)
+		}
+	case SettingDialogOwnerGraceMinutes:
+		s.DialogOwnerGraceMinutes = def.DialogOwnerGraceMinutes
+		if v != nil {
+			s.DialogOwnerGraceMinutes = v.(int)
+		}
+	case SettingAnswerFirstRunDialogs:
+		s.AnswerFirstRunDialogs = def.AnswerFirstRunDialogs
+		if v != nil {
+			s.AnswerFirstRunDialogs = v.(bool)
 		}
 	case SettingCommandWaitNoticeMinutes:
 		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes
