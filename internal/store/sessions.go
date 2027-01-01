@@ -138,6 +138,10 @@ type Session struct {
 	// WorkDone and WorkTotal are the steps of atc_progress, both set or both null (migration 0021; work.md).
 	WorkDone  *int `db:"work_done"`
 	WorkTotal *int `db:"work_total"`
+	// Tier is the tier the launch ran at (migration 0054), and TierReason the coordinator's one line on why
+	// (migration 0058; coordinators.md, "Tiers"). Both are empty for a launch that named none and resolved none.
+	Tier       string `db:"tier"`
+	TierReason string `db:"tier_reason"`
 }
 
 const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
@@ -146,7 +150,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, tier, tier_reason`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -481,7 +485,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.Tier, &s.TierReason); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -519,6 +523,14 @@ type LaunchRequest struct {
 	PromptBytes       int
 	Model             string
 	Effort            string
+	// Tier is the tier the launch resolved its model and effort from, and TierReason the coordinator's reason for it
+	// (coordinators.md, "Tiers"); both empty when the launch has none.
+	Tier       string
+	TierReason string
+	// TierOverride names the fields (model, effort) the launch set over its tier's entry, for session.launch_requested.
+	TierOverride []string
+	// TierEffortDropped says the tier's effort was dropped on a machine whose atcd cannot apply one.
+	TierEffortDropped bool
 	// Title is the session's name until discovery reports the one the CLI shows: the launch's name, or its handle
 	// when the launch gave none.
 	Title       string
@@ -615,13 +627,13 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		rows, err := q.db.Query(ctx, `
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_source, state_at,
   launch_id, launch_spec, launch_expires_at, approval_id, coordinator_lane_id, issue_ref, branch, title,
-  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id)
-VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16)
+  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id, tier, tier_reason)
+VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16, $17, $18)
 ON CONFLICT (launch_id) DO NOTHING
 RETURNING `+sessionCols,
 			laneID, r.MachineID, nullString(r.ProjectID), r.Provider, r.Role, now, r.LaunchID,
 			nullJSON(r.Spec), expires, nullString(r.ApprovalID), nullString(r.CoordinatorLaneID),
-			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID))
+			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID), r.Tier, r.TierReason)
 		if err != nil {
 			return fmt.Errorf("store: create launch: %w", mapErr(err))
 		}
@@ -659,6 +671,18 @@ func launchRequestedData(r LaunchRequest, handle string) map[string]any {
 		"issue_ref": nullString(r.IssueRef), "model": r.Model, "effort": r.Effort, "prompt_bytes": r.PromptBytes, "approval_id": nullString(r.ApprovalID),
 	}
 	addLaunchOptions(data, r.AddDirs, r.CodexConfig)
+	if r.Tier != "" {
+		data["tier"] = r.Tier
+	}
+	if r.TierReason != "" {
+		data["tier_reason"] = r.TierReason
+	}
+	if len(r.TierOverride) > 0 {
+		data["tier_override"] = r.TierOverride
+	}
+	if r.TierEffortDropped {
+		data["tier_effort_dropped"] = true
+	}
 	if r.Folder != "" {
 		data["folder"] = r.Folder
 	}
@@ -712,6 +736,9 @@ type Relaunch struct {
 	ContextPct    *float64
 	// ScheduleID names the schedule whose run relaunches the lane (release A3).
 	ScheduleID string
+	// TierOverride names the fields (model, effort) a relaunch replaced with a value that differs from the last
+	// generation's, for a lane that has a tier (coordinators.md, "Tiers").
+	TierOverride []string
 	// Override and Overridden are those of LaunchRequest.
 	Override   bool
 	Overridden []protocol.LaunchBlock
@@ -1166,6 +1193,10 @@ UPDATE sessions SET generation = $2, provider_session_id = $3, updated_at = $4 W
 		// A coordinator's new conversation does not know the requests that waited on it (owner-requests.md,
 		// "Escalation"); this runs before the messages are settled, so the reason is the generation's end.
 		if err := q.escalateForCoordinator(ctx, laneID); err != nil {
+			return err
+		}
+		// What the console holds for the coordinator waits for the new generation instead (messaging.md, "Digest").
+		if err := q.readdressHeld(ctx, laneID, gen); err != nil {
 			return err
 		}
 		if err := q.settleMessages(ctx, laneID, &gen); err != nil {

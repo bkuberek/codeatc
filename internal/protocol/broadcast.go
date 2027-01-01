@@ -258,3 +258,8 @@ type BroadcastSent struct {
 	Redacted  bool  `json:"redacted,omitempty"`
 	ExpiresAt int64 `json:"expires_at"`
 }
+
+// PathSessionDigest is the owner's Deliver now (messaging.md, "Digest"): POST flushes the messages the console holds
+// for a coordinator's digest, and answers {"digest_id", "held"}: the digest's ID, null when nothing was held, and
+// what is still held, 0.
+const PathSessionDigest = "/v1/sessions/{lane_id}/digest"

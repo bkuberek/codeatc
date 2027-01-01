@@ -650,13 +650,15 @@ A work `refresh` frame may carry `branches`, at most 2,000 `{item_id, branch, re
   "sessions": [{
     "lane_id": "01JF2...", "name": "ropeshift coordinator", "provider": "codex", "machine": "alpha", "project": "ropeshift",
     "role": "coordinator", "kind": "managed", "state": "idle", "context_pct": 42.5, "can_receive": true, "route": "codex_queue",
-    "handle": "ropeshift-coordinator-1",
+    "handle": "ropeshift-coordinator-1", "tier": "coordinator",
     "addresses": ["coordinator:ropeshift", "handle:ropeshift-coordinator-1", "name:ropeshift coordinator", "lane:01JF2..."], "self": true
   }],
   "projects": [{"slug": "ropeshift", "broadcast": "project:ropeshift", "coordinator": "coordinator:ropeshift", "live": 3, "paused": true}],
   "owner": "owner"
 }
 ```
+
+`tier` is the tier the session was launched at, absent when it has none ([coordinators.md](./coordinators.md#tiers)); `atc sessions` shows it in a `TIER` column.
 
 It lists the live sessions of every machine. `state_reason` is why the session is in its state, when discovery says (`awaiting_input` or `awaiting_permission` for `waiting_for_input`), so a coordinator tells a question from a permission prompt before it answers with `atc_answer`, and is left out when none. `context_pct` is how full a session's context window is, from its newest usage snapshot ([metrics.md](./metrics.md)), and is left out when none says. `self` is the daemon's: `atcd` marks the session that asked, and the console never does. `atcd` also reports every step of a message it delivers as a `message.report` event ([Event upload](#event-upload)): `at_worker` when it has the message, `handed_off` with `delivered_via`, `admitted` with it again, and `refused` with a `reason` (`attachment_unavailable` when it could not fetch the message's files).
 

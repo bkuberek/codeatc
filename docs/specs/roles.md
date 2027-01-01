@@ -21,6 +21,17 @@ A project's **roles** are named kinds of session with a job beyond coordinator a
 Roles store `effort` beside `model` (empty means the CLI's default); create, update and start expose it. Effort follows the chosen provider's values in terminal.md. A role with `other` or `random` stores only values accepted by both providers; a provider selected at launch validates again. Like model, coordinator effort overrides require `coordinator_chooses`; absent overrides use the role's effort. The role dialog places effort beside model and hides both when the coordinator chooses.
 
 
+## Tiers
+
+Proposal 0011, slice E1 ([coordinators.md](./coordinators.md#tiers)). Migration `0058_tier_reason.sql` adds `project_roles.tier` (text, not null, empty by default): a role may be bound to one of the project's tiers, `light`, `standard` or `deep`, instead of a model and an effort of its own; anything else is `400 invalid`. Create, update and the role's JSON carry `tier`; `atc_project` shows it, and the role dialog has a **Tier** select beside Model and Effort, hidden with them while the coordinator chooses. A role whose provider the coordinator chooses has no tier.
+
+A role's **binding** for the provider a launch resolves is its own model and effort, field by field, then its tier's entry for that provider; so a tier's change in Settings reaches a role bound to it. A launch resolves:
+
+- **A bound role** (`coordinator_chooses` false) keeps its binding. A coordinator's launch that names a tier other than the role's, whose entry differs from the binding in model or effort, is refused `400 invalid`, naming the role's binding and the tier's; a tier that matches it is accepted, so a coordinator that always names a tier is not refused for it. A model or effort that differs from the binding is refused as before.
+- **A `coordinator_chooses` role**, and every owner's launch, resolves the launch's explicit `model` and `effort` first, then the tier it names, then the role's binding. A model or effort it names that differs from the named tier's entry, or, with no tier named, from the binding of a role bound to a tier, is recorded as `tier_override`. With `tier_choice` `fixed`, a coordinator's launch of such a role that names a model or effort other than the default tier's entry is refused `400 invalid` ([coordinators.md](./coordinators.md#tiers)).
+
+The session records the tier the launch named, else the role's (empty for neither), and the coordinator's `tier_reason`. A tier's effort is a default: on a machine whose `atcd` cannot apply an effort, the role's launch runs at the CLI's default effort and `session.launch_requested` records `tier_effort_dropped` (the role's own effort is refused there as before).
+
 ## Data
 
 ```sql
@@ -116,8 +127,9 @@ A role session is a managed launch through the terminal module, with:
 | `role` | The role's slug |
 | `machine` | The launch’s explicit machine; otherwise `machine_choice=choose` selects as below, or the role’s `machine_id`, else the coordinator’s machine |
 | `provider` | The launch's, else the role's (`other` and `random` resolved as above), subject to `coordinator_chooses` for coordinator launches |
-| `effort` | The launch's, else the role's, else the CLI's default; provider values from terminal.md |
-| `model` | The launch's, else the role's, else the CLI's default, subject to `coordinator_chooses` for coordinator launches |
+| `effort` | The launch's, else the tier the launch names, else the role's binding (its own, else its tier's: [Tiers](#tiers)), else the CLI's default; provider values from terminal.md |
+| `model` | The launch's, else the tier the launch names, else the role's binding ([Tiers](#tiers)), else the CLI's default, subject to `coordinator_chooses` for coordinator launches |
+| `tier`, `tier_reason` | The tier the launch names, else the role's; the coordinator's reason ([Tiers](#tiers)) |
 | `repository`, `mode` | The role's home: its repository with its mode, or `folder` (its folder, a directory launch) |
 | `folders` | The role's `folder_ids` by slug, with the project's `attach: always` folders |
 | `prompt` | The [role brief](#the-brief), then a coordinator's `prompt` under "Your task", then, with `for_lane`, the line that names the session it serves. The owner's start may send its own prompt in place of the brief. The project's `worker_prompt` is not put before it, and no folders note is added (the brief lists the folders) |

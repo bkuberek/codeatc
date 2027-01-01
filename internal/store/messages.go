@@ -118,6 +118,10 @@ type Message struct {
 	// goes (messaging.md, "Replies to notices of the console"); nil for a notice about no session and any other message.
 	AboutLaneID *string `db:"about_lane_id"`
 	NoticeKind  string  `db:"notice_kind"`
+	// DigestClass is the Digest class of a message the console held for a coordinator (messaging.md, "Digest"), nil
+	// for every other; DigestID the message whose delivery carried it, nil while it is held.
+	DigestClass *string `db:"digest_class"`
+	DigestID    *string `db:"digest_id"`
 }
 
 // Notice kinds are written only by console code, not by senders.
@@ -128,7 +132,7 @@ const (
 
 const messageCols = `id, envelope, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, reason,
-  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind`
+  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind, digest_class, digest_id`
 
 // NewMessage is a message to store for one recipient.
 type NewMessage struct {
@@ -153,6 +157,9 @@ type NewMessage struct {
 	ScheduleID   string // the schedule that sends the owner's message; empty for none
 	NoticeKind   string // explicit console notice behavior; empty for ordinary notices
 	AboutLaneID  string // the session a notice of the console to the owner is about; empty for none
+	// Class is the console's class of the message for a coordinator's digest (messaging.md, "Digest"): ClassWake, one
+	// of the Digest classes, or empty to derive it from the sender and kind (DigestClassOf).
+	Class string
 }
 
 // CreateMessage stores a message for one recipient and writes message.changed.
@@ -223,16 +230,20 @@ func (q *Queries) createMessage(ctx context.Context, m NewMessage) (Message, boo
 	if m.ToLaneID == "" {
 		state = MsgAdmitted
 	}
+	digestClass, economy, err := q.digestHold(ctx, m, now, expires)
+	if err != nil {
+		return Message{}, false, err
+	}
 	rows, err := q.db.Query(ctx, `
 INSERT INTO messages (id, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, updated_at, request_id,
-  schedule_id, about_lane_id, notice_kind)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22)
+  schedule_id, about_lane_id, notice_kind, digest_class)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22, $23)
 ON CONFLICT DO NOTHING
 RETURNING `+messageCols,
 		id, m.Address, nullString(m.BroadcastID), nullString(m.ToLaneID), m.ToGeneration, thread, m.FromKind,
 		m.FromID, m.SenderSeq, nullString(m.ReplyTo), m.Kind, m.Body, now, stale, expires, m.ReplyBy,
-		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind)
+		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind, nullString(digestClass))
 	if err != nil {
 		return Message{}, false, fmt.Errorf("store: create message: %w", mapErr(err))
 	}
@@ -256,6 +267,18 @@ WHERE id = (SELECT machine_id FROM sessions WHERE lane_id = $1)`, m.ToLaneID, no
 		}
 	}
 	if err := q.emit(ctx, messageActor(m), "message.changed", Subject{SubjectMessage, out.ID}, messageEventData(out)); err != nil {
+		return Message{}, false, err
+	}
+	if digestClass != "" {
+		// The last item the digest holds flushes it at once.
+		if held, err := q.heldDigests(ctx, m.ToLaneID); err != nil {
+			return Message{}, false, err
+		} else if len(held) > 0 && held[0].Held >= economy.DigestMaxItems {
+			if _, _, err := q.flushDigest(ctx, m.ToLaneID); err != nil {
+				return Message{}, false, err
+			}
+		}
+	} else if _, err := q.attachRiders(ctx, out); err != nil {
 		return Message{}, false, err
 	}
 	if m.ReplyTo != "" {
@@ -326,6 +349,7 @@ func messageEventData(m Message) map[string]any {
 		"kind": m.Kind, "created_at": m.CreatedAt, "stale_at": m.StaleAt, "expires_at": m.ExpiresAt,
 		"reply_by": m.ReplyBy, "state": m.State, "reason": m.Reason, "delivered_via": m.DeliveredVia,
 		"updated_at": m.UpdatedAt, "request_id": m.RequestID, "schedule_id": m.ScheduleID, "about_lane_id": m.AboutLaneID, "notice_kind": m.NoticeKind,
+		"digest_class": m.DigestClass, "digest_id": m.DigestID,
 	}
 }
 
@@ -423,6 +447,9 @@ WHERE id = $1 RETURNING `+messageCols,
 	if err := q.emit(ctx, actor, "message.changed", Subject{SubjectMessage, m.ID}, messageEventData(out)); err != nil {
 		return m, false, err
 	}
+	if err := q.moveRiders(ctx, out, to, t); err != nil {
+		return m, false, err
+	}
 	if to == MsgRefused && out.RequestID != nil && out.ToLaneID != nil {
 		// A request's message its coordinator never had: the console passes the request to the owner.
 		if err := q.escalateUndelivered(ctx, *out.RequestID, *out.ToLaneID); err != nil {
@@ -435,14 +462,17 @@ WHERE id = $1 RETURNING `+messageCols,
 // ExpireMessages moves every queued, at_worker or handed_off message to a lane
 // whose expires_at has passed to expired with reason timed_out, and returns how
 // many it moved. The console runs it every few seconds. Owner inbox messages
-// never expire.
+// never expire. A message that rides a carrier (messaging.md, "Digest") moves
+// with it instead, unless its carrier is settled and it is still open.
 func (q *Queries) ExpireMessages(ctx context.Context) (int, error) {
 	var n int
 	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		ids, err := queryAll[idRef](ctx, q.db, `
-SELECT id FROM messages
-WHERE state IN ('queued', 'at_worker', 'handed_off') AND to_lane_id IS NOT NULL AND expires_at <= $1
-ORDER BY expires_at LIMIT 500`, q.nowMs())
+SELECT m.id FROM messages m
+WHERE m.state IN ('queued', 'at_worker', 'handed_off') AND m.to_lane_id IS NOT NULL AND m.expires_at <= $1
+  AND (m.digest_id IS NULL OR NOT EXISTS (SELECT 1 FROM messages c WHERE c.id = m.digest_id
+                                            AND c.state IN ('queued', 'at_worker', 'handed_off')))
+ORDER BY m.expires_at LIMIT 500`, q.nowMs())
 		if err != nil {
 			return fmt.Errorf("store: expire messages: %w", err)
 		}
@@ -555,13 +585,9 @@ WITH cut AS MATERIALIZED (
 )
 SELECT `+prefixed("m", messageCols)+` FROM messages m JOIN sessions s ON s.lane_id = m.to_lane_id
   LEFT JOIN cut c ON c.project_id = s.project_id
-WHERE s.machine_id = $1 AND s.state <> 'ended'
+WHERE s.machine_id = $1 AND s.state <> 'ended' AND m.digest_class IS NULL
   AND (m.state = 'at_worker' OR (m.state = 'queued'
-    AND NOT EXISTS (SELECT 1 FROM sessions f LEFT JOIN projects fp ON fp.id = f.project_id
-                    WHERE m.from_kind = 'session' AND f.lane_id = m.from_id AND f.role <> 'driven'
-                      AND (coalesce(fp.paused, false) OR ($3::boolean AND (f.role = 'coordinator'
-                        OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = f.project_id AND r.slug = f.role
-                                     AND r.lifecycle = 'standing')))))
+    AND NOT `+heldBySwitch("m", "$3")+`
     AND (m.from_kind = 'system' OR c.cut_at IS NULL OR (m.created_at, m.id) < (c.cut_at, c.cut_id))))
 ORDER BY m.created_at, m.id LIMIT $2`,
 		machineID, DesiredMessageLimit, handsOff, now-ProjectMessageWindow.Milliseconds(), ProjectMessageLimit)

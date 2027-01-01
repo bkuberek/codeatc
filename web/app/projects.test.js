@@ -105,6 +105,51 @@ test('reads of a project do not overlap', async () => {
   release({ id: 'P1' }); await first;
 });
 
+test('the Economy group patches only the economy settings that changed', () => {
+  const all = ['peer_notice', 'launch_started', 'approval_granted', 'cancellation', 'confirmation', 'console_notice'];
+  const current = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all };
+  assert.equal(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: all.slice().reverse() }), null);
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '30', digest_max_items: '10', digest_classes: all }), { digest_hold_minutes: 30 });
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '5', digest_classes: ['console_notice', 'peer_notice'] }),
+    { digest_max_items: 5, digest_classes: ['peer_notice', 'console_notice'] });
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
+});
+
+test('a blank Economy field saves its default, never 0', () => {
+  const all = ['peer_notice', 'launch_started', 'approval_granted', 'cancellation', 'confirmation', 'console_notice'];
+  const defaults = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all };
+  const current = { digest_hold_minutes: 30, digest_max_items: 5, digest_classes: all };
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '', digest_max_items: ' ', digest_classes: all }, defaults),
+    { digest_hold_minutes: null, digest_max_items: null });
+  // A blank field whose setting is at its default already changes nothing.
+  assert.equal(P.economyPatch(defaults, { digest_hold_minutes: '', digest_max_items: '', digest_classes: all }, defaults), null);
+});
+
+test('the Tiers group patches only the tier settings that changed, the tiers as their non-default cells', () => {
+  const tiers = { light: { claude: { model: '', effort: '' }, codex: { model: '', effort: '' } }, coordinator: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: '', effort: 'low' } } };
+  const current = { tiers, tier_choice: 'coordinator', default_tier: 'standard', risk_labels: { security: 'deep', ui: 'standard' }, bugs_first: true, bug_labels: ['bug', 'regression'] };
+  const same = JSON.parse(JSON.stringify(current));
+  assert.equal(P.tiersPatch(current, same, tiers), null);
+  const edited = JSON.parse(JSON.stringify(current));
+  edited.tiers.light.claude = { model: 'haiku', effort: 'low' };
+  // Only the cell the owner changed is stored: the coordinator tier left at its default is not pinned.
+  assert.deepEqual(P.tiersPatch(current, edited, tiers), { tiers: { light: { claude: { model: 'haiku', effort: 'low' } } } });
+  // A stored cell that differs stays in the patch, which replaces the key; one put back to its default leaves it.
+  const pinned = JSON.parse(JSON.stringify(edited));
+  pinned.tiers.coordinator.codex = { model: '', effort: 'high' };
+  assert.deepEqual(P.tiersPatch(edited, pinned, tiers), { tiers: { light: { claude: { model: 'haiku', effort: 'low' } }, coordinator: { codex: { model: '', effort: 'high' } } } });
+  // Every cell back at its default resets the stored tiers.
+  assert.deepEqual(P.tiersPatch(edited, same, tiers), { tiers: null });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { tier_choice: 'fixed', bugs_first: false })), { tier_choice: 'fixed', bugs_first: false });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { risk_labels: P.riskLabels('security, db', 'ui') })), { risk_labels: { security: 'deep', db: 'deep', ui: 'standard' } });
+  assert.deepEqual(P.tiersPatch(current, Object.assign({}, same, { bug_labels: P.labelList(' defect, bug, defect ,') })), { bug_labels: ['defect', 'bug'] });
+});
+
+test('a label in both risk lists is deep', () => {
+  assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
+  assert.deepEqual(P.labelList(''), []);
+});
+
 // X166: Concurrent workers fits the project_worker_cap_max setting, not a fixed 20 (data-model.md, "Projects"); the
 // cap the project has above a lowered setting stays, and only a new value must fit.
 test('Concurrent workers fits the project_worker_cap_max setting, and a cap above a lowered setting stays', () => {

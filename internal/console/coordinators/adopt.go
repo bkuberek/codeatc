@@ -300,7 +300,7 @@ func (m *Module) release(ctx context.Context, p store.Project, by store.Actor, t
 	if released != nil {
 		m.log.Info("coordinator released", "project", p.Slug, "lane", released.LaneID)
 		if text != "" && released.Live() && released.State != store.StatePending {
-			m.notifyLane(ctx, *released, text)
+			m.notifyLaneAs(ctx, *released, store.DigestConfirmation, text)
 		}
 	}
 	return m.st.GetProject(ctx, p.ID)

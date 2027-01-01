@@ -51,7 +51,7 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 func directoryText(d protocol.Directory) string {
 	var b strings.Builder
 	table := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "HANDLE\tADDRESS\tPROVIDER\tMACHINE\tPROJECT\tROLE\tSTATE\tRECEIVES")
+	_, _ = fmt.Fprintln(table, "HANDLE\tADDRESS\tPROVIDER\tMACHINE\tPROJECT\tROLE\tTIER\tSTATE\tRECEIVES")
 	for _, s := range d.Sessions {
 		address := s.LaneID
 		if len(s.Addresses) > 0 {
@@ -68,7 +68,7 @@ func directoryText(d protocol.Directory) string {
 		if s.CanReceive {
 			receives = "yes"
 		}
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, state, receives)
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, dash(s.Tier), state, receives)
 	}
 	_ = table.Flush()
 	if len(d.Projects) > 0 {
