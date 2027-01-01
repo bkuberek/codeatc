@@ -869,7 +869,27 @@ func purgeData(host *setup.Host, values map[string]string, report *setup.Report)
 		}
 	}
 	if len(files) > 0 {
-		report.RemoveTree(filepath.Join(filepath.Dir(files[0]), "backups"), 1)
+		dir := filepath.Join(filepath.Dir(files[0]), "backups")
+		// Never traverse a linked backup directory or remove another source's history.
+		info, err := os.Lstat(dir)
+		switch {
+		case os.IsNotExist(err):
+		case !report.Check(err):
+		case info.Mode()&os.ModeSymlink != 0:
+			report.Did("kept %s, which is a symlink", dir)
+		default:
+			entries, err := os.ReadDir(dir)
+			if report.Check(err) {
+				for _, entry := range entries {
+					if !entry.IsDir() && store.SQLiteBackupNameMatches(files[0], entry.Name()) {
+						report.Remove(filepath.Join(dir, entry.Name()))
+					} else {
+						report.Did("kept %s, which is outside this database backup namespace", filepath.Join(dir, entry.Name()))
+					}
+				}
+				report.RemoveDir(dir)
+			}
+		}
 	} else {
 		report.Did("kept the Postgres database: teardown never drops one")
 	}

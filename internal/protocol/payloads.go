@@ -525,6 +525,44 @@ func (c CommandTyped) Validate() error {
 	return nil
 }
 
+// Why a pending command waits while its worker's machine could type it (session.command_waiting). The screen's
+// reasons are tmux's CommandPromptCode values.
+const (
+	CommandWaitingNotAtPrompt   = "not_at_prompt"
+	CommandWaitingTurnRunning   = "turn_running"
+	CommandWaitingInputNotEmpty = "input_not_empty"
+	CommandWaitingHistorySearch = "history_search"
+	CommandWaitingUnrecognized  = "prompt_unrecognized"
+	CommandWaitingNoPane        = "no_pane"
+)
+
+// CommandWaiting is the data of session.command_waiting: atcd says why a pending command it holds is not typed yet,
+// each time the reason changes (coordinators.md, "Commands when idle"). State is the worker's discovered state with
+// not_at_prompt, empty otherwise. It holds no text of the command.
+type CommandWaiting struct {
+	CommandID string `json:"command_id"`
+	Reason    string `json:"reason"`
+	State     string `json:"state,omitempty"`
+}
+
+// Validate requires the command's ID and a reason of the list.
+func (c CommandWaiting) Validate() error {
+	switch {
+	case !ValidULID(c.CommandID):
+		return errors.New("command_id is the pending command's ULID")
+	case !oneOf(c.Reason, CommandWaitingNotAtPrompt, CommandWaitingTurnRunning, CommandWaitingInputNotEmpty,
+		CommandWaitingHistorySearch, CommandWaitingUnrecognized, CommandWaitingNoPane):
+		return errors.New("reason is not one atcd reports")
+	case c.Reason == CommandWaitingNotAtPrompt && c.State == "":
+		return errors.New("state names the worker's state")
+	case c.State != "" && c.Reason != CommandWaitingNotAtPrompt:
+		return errors.New("state comes only with not_at_prompt")
+	case c.State != "" && !oneOf(c.State, StateStarting, StateWorking, StateWaitingForInput, StateIdle):
+		return errors.New("state is not a live session state")
+	}
+	return nil
+}
+
 // Why a pending command expired (session.command_expired).
 const (
 	CommandExpiredTimeout           = "timeout"
@@ -659,6 +697,12 @@ const (
 	DialogTheme  = "theme"
 	DialogLogin  = "login"
 	DialogAPIKey = "api_key"
+	// DialogAutoMode is Claude Code's "Make auto mode your default permission mode?", which atcd declines with Escape,
+	// keeping the launch's own mode, when the console's answer_first_run_dialogs setting is on.
+	DialogAutoMode = "auto_mode"
+	// DialogBypass is Claude Code's Bypass Permissions mode warning, which atcd accepts for a launch the console
+	// runs in bypassPermissions, and declines for any other, when answer_first_run_dialogs is on.
+	DialogBypass = "bypass"
 	// DialogUnknown is a dialog atcd does not read: Claude Code's prompt never showed by the end of the watch.
 	DialogUnknown = "unknown"
 
@@ -667,8 +711,14 @@ const (
 	DialogTrustOff = "trust_off"
 	// DialogOutsideProject: the dialog names a directory other than the launch's own worktree or checkout.
 	DialogOutsideProject = "outside_project"
-	// DialogUnanswered: atcd answered the trust dialog and it stayed.
+	// DialogUnanswered: atcd answered the dialog (trust, auto mode, bypass) and it stayed.
 	DialogUnanswered = "unanswered"
+	// DialogAnswersOff: the console's "atcd answers Claude's first-run dialogs to match the console's permission mode"
+	// is off, or the console that sent the launch does not know it.
+	DialogAnswersOff = "answers_off"
+	// DialogModeChanged: atcd declined the auto mode offer, and the prompt then showed auto mode, not the mode the console
+	// gave the launch.
+	DialogModeChanged = "mode_changed"
 	// DialogNotAnswered: atcd never answers this dialog (theme, login, API key).
 	DialogNotAnswered = "not_answered"
 	// DialogNotRecognized: atcd does not know the dialog, and never answers it.
@@ -691,14 +741,27 @@ func (p DialogWaiting) Validate() error {
 		return errors.New("launch_id is a ULID")
 	case p.Generation < 1:
 		return errors.New("generation is at least 1")
-	case !oneOf(p.Dialog, DialogTrust, DialogTheme, DialogLogin, DialogAPIKey, DialogUnknown):
-		return errors.New("dialog is trust, theme, login, api_key or unknown")
-	case !oneOf(p.Cause, DialogTrustOff, DialogOutsideProject, DialogUnanswered, DialogNotAnswered, DialogNotRecognized):
-		return errors.New("cause is trust_off, outside_project, unanswered, not_answered or not_recognized")
-	case (p.Dialog == DialogUnknown) != (p.Cause == DialogNotRecognized):
-		return errors.New("not_recognized is the cause of an unknown dialog, and only of one")
-	case p.Dialog != DialogUnknown && (p.Dialog == DialogTrust) == (p.Cause == DialogNotAnswered):
-		return errors.New("not_answered is the cause of a dialog other than trust, and only of one")
+	case !oneOf(p.Dialog, DialogTrust, DialogTheme, DialogLogin, DialogAPIKey, DialogAutoMode, DialogBypass, DialogUnknown):
+		return errors.New("dialog is trust, theme, login, api_key, auto_mode, bypass or unknown")
+	case !oneOf(p.Cause, dialogCauses(p.Dialog)...):
+		return fmt.Errorf("%s is not a cause of the %s dialog", p.Cause, p.Dialog)
 	}
 	return nil
+}
+
+// dialogCauses are the causes a dialog can be left for: the trust dialog's three, an
+// unknown dialog not_recognized, and every other one not_answered. The auto mode and bypass dialogs take
+// answers_off and unanswered, and the auto mode offer also mode_changed.
+func dialogCauses(dialog string) []string {
+	switch dialog {
+	case DialogTrust:
+		return []string{DialogTrustOff, DialogOutsideProject, DialogUnanswered}
+	case DialogAutoMode:
+		return []string{DialogAnswersOff, DialogUnanswered, DialogModeChanged}
+	case DialogBypass:
+		return []string{DialogAnswersOff, DialogUnanswered}
+	case DialogUnknown:
+		return []string{DialogNotRecognized}
+	}
+	return []string{DialogNotAnswered}
 }

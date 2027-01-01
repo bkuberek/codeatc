@@ -24,9 +24,18 @@ type DesiredContributor interface {
 }
 
 // CommandListener is a module that keeps the coordinators' pending commands in memory: the console tells it, after
-// the transaction commits, of each one a machine reported typed, whose row the console then deleted.
+// the transaction commits, of each one a machine reported typed, whose row the console then deleted, and of
+// each reason a machine gave for one that waits.
 type CommandListener interface {
 	CommandTyped(laneID, commandID string)
+	// CommandWaiting tells it why a pending command waits, as its machine last said (session.command_waiting).
+	CommandWaiting(report CommandWaitingReport)
+}
+
+// CommandWaitingReport is a session.command_waiting the console stored: the worker's lane and what atcd said.
+type CommandWaitingReport struct {
+	LaneID string
+	protocol.CommandWaiting
 }
 
 // RevokeListener is a module that must let go of a machine the owner revoked, such as the relays of its sockets.

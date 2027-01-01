@@ -822,7 +822,7 @@
   // and the tower's radius in pixels), group (a group's disc radius)}. Each blip keeps its own place when it is free.
   // Otherwise it takes the nearest free angle at its own distance in its sector, then the nearest free angle on a row in
   // or out, rows a third of its spacing apart and at most BAND of the radius or one spacing away. Inside the inner ring
-  // the rows fan out from the tower to the inner ring, in its sector and then all round the tower. Blips are placed by
+  // the rows fan out from the tower to the inner ring, in its sector only (a full fan groups its blips). Blips are placed by
   // tier, then by ID, so the answer is the same for the same items in any order. A blip with no free place within its
   // bounds joins its sector's group, which takes the free place nearest it in its sector, else anywhere on the scope;
   // where none is free, the blips placed last join the group (its sector's first) until it fits. It answers {places:
@@ -943,7 +943,7 @@
       var f = it.size, d0 = T + Math.max(0, Math.min(1, it.r)) * span, centre = d0 < inner;
       var sector = it.sector !== undefined ? String(it.sector) : it.lo + ':' + it.hi;
       var place = centre
-        ? fan(f, d0, it.a, it.lo, it.hi - it.lo) || fan(f, d0, it.a, -Math.PI, TAU)
+        ? fan(f, d0, it.a, it.lo, it.hi - it.lo)
         : rows(f, d0, it.a, it.lo, it.hi - it.lo, Math.max(T, d0 - Math.max(band, 2 * f + GAP)), Math.min(geo.R, d0 + Math.max(band, 2 * f + GAP)));
       if (!place) {
         var group = bySector[sector] || (bySector[sector] = groupFor(it, sector));

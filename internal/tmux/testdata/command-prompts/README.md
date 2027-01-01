@@ -23,6 +23,8 @@ The two cursor fixtures are **derived from real captures, cursor bytes as quoted
 - `claude-2.1.353-default-idle-cursor.ansi`: `❯` plus a nonbreaking-space separator, then SGR 7, one space, and SGR 0; no hint.
 - `claude-2.1.353-default-typed-cursor.ansi`: `❯` plus a nonbreaking-space separator, `/compact test`, SGR 7, one space, and SGR 0.
 
+`claude-2.1.353-derived-idle-sauteed.ansi` is **derived** from `claude-2.1.353-real-idle-after-turn.ansi`: its one blank row two rows above the upper rule holds a finished line, `✻ Sautéed for 40s · done 8:45 PM`, styled as the real finished lines of `claude-2.1.353-real-dialog-bash.ansi` (SGR `38;5;248`). Claude Code 2.1.353 picks its finished verb at random from a list its binary holds (Baked, Brewed, Churned, Cogitated, Cooked, Crunched and Sautéed among them), and an ASCII-only verb read `Sautéed` as a spinner (X165). The tests derive a combining-accent form, another accented verb and an accented running spinner from it.
+
 Additional mutations in tests are synthetic, including a cursor in the middle of input, overlay cleanup retaining a draft, and a running turn racing the post-typing check. The tests do not infer vim NORMAL from the absence of an INSERT indicator: they reject the resulting history-search layout before Enter.
 
 ## Round-three live captures

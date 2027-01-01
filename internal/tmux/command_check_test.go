@@ -168,3 +168,26 @@ func TestEnterCommandSendsOneEnterOnlyOnASettledExactCommand(t *testing.T) {
 		})
 	}
 }
+
+// Claude Code ends a turn with a finished line whose verb is chosen at random, and 2.1.353 can draw one with an
+// accented letter ("✻ Sautéed for 40s"). Such a line is a finished turn, not a spinner: an idle pane under it takes
+// a command at once (X165).
+func TestCommandPromptStateFinishedLineWithAnyLetters(t *testing.T) {
+	sauteed := commandPromptFixture(t, "claude-2.1.353-derived-idle-sauteed.ansi")
+	for _, tc := range []struct {
+		name, view, state string
+	}{
+		{"Sautéed", sauteed, "the prompt is empty"},
+		{"Sautéed with a combining accent", strings.Replace(sauteed, "Sautéed", "Saute\u0301ed", 1), "the prompt is empty"},
+		{"Flambéed", strings.Replace(sauteed, "Sautéed", "Flambéed", 1), "the prompt is empty"},
+		{"Baked", strings.Replace(sauteed, "Sautéed", "Baked", 1), "the prompt is empty"},
+		{"in minutes and seconds", strings.Replace(sauteed, "40s", "1m 40s", 1), "the prompt is empty"},
+		{"an accented spinner still runs", strings.Replace(sauteed, "Sautéed for 40s · done 8:45 PM", "Sautéing… (3s · ↓ 1 tokens)", 1), "a turn is running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tmux.CommandPromptState(tc.view); got != tc.state {
+				t.Fatalf("CommandPromptState = %q, want %q", got, tc.state)
+			}
+		})
+	}
+}

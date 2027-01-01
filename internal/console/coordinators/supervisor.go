@@ -66,6 +66,7 @@ const (
 	stageLaunchQueue     = "launch queue"
 	stageSelfCommands    = "self commands"
 	stageLoadCommands    = "load commands"
+	stageCommandWaits    = "command wait notices"
 	stageExpireApprovals = "expire approvals"
 	stageSettleNotices   = "settle notices"
 	stageSupervise       = "supervise"
@@ -116,6 +117,7 @@ func (m *Module) superviseAll(ctx context.Context) {
 	m.stage(ctx, stageLaunchQueue, m.runLaunchQueue)
 	m.stage(ctx, stageSelfCommands, m.typeSelfCommands)
 	m.stage(ctx, stageLoadCommands, m.loadCommands)
+	m.stage(ctx, stageCommandWaits, m.noticeWaitingCommands)
 	m.stage(ctx, stageExpireApprovals, func(ctx context.Context) {
 		if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {
 			m.log.Warn("pending approvals could not be expired", "error", err)
