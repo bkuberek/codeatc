@@ -38,6 +38,9 @@ const (
 	// SettingCommandWaitNoticeMinutes is how long a coordinator's pending command waits before the console tells the
 	// coordinator why (coordinators.md, "Commands when idle"); 0 turns the notice off.
 	SettingCommandWaitNoticeMinutes = "command_wait_notice_minutes"
+	// SettingProjectWorkerCapMax is the most workers a project may allow: the ceiling of a new max_workers of a project
+	// or a stream (data-model.md, "Projects"). It bounds nothing a launch reads.
+	SettingProjectWorkerCapMax = "project_worker_cap_max"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
@@ -45,6 +48,7 @@ var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
 	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
 	SettingCommandWaitNoticeMinutes,
+	SettingProjectWorkerCapMax,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -65,6 +69,10 @@ const (
 	DefaultCommandWaitNoticeMinutes = 10
 	// MaxCommandWaitNoticeMinutes is the longest such wait: a day, the longest a pending command lives.
 	MaxCommandWaitNoticeMinutes = 1440
+	// DefaultProjectWorkerCapMax is the ceiling of a project's max_workers when no row is stored, the bound the schema
+	// held before migration 0056; MaxProjectWorkerCapMax is the largest ceiling the setting takes.
+	DefaultProjectWorkerCapMax = 20
+	MaxProjectWorkerCapMax     = 1000
 )
 
 // timeZoneLockKey serializes first-start zone settlement.
@@ -102,13 +110,16 @@ type Settings struct {
 	// CommandWaitNoticeMinutes is how long a pending command waits before the console tells the coordinator that
 	// queued it why it waits; 0 is never.
 	CommandWaitNoticeMinutes int
+	// ProjectWorkerCapMax is the most workers a project, or a stream of one, may allow: a new max_workers above it is
+	// refused, and a stored one above it stays.
+	ProjectWorkerCapMax int
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
+		DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -610,6 +621,11 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxCommandWaitNoticeMinutes {
 			return invalid("%s is an integer from 0 to %d", key, MaxCommandWaitNoticeMinutes)
 		}
+	case SettingProjectWorkerCapMax:
+		n, ok := v.(int)
+		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
+			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
+		}
 	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
@@ -639,7 +655,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes:
+	case SettingDefaultWorkerCap, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -710,6 +726,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes
 		if v != nil {
 			s.CommandWaitNoticeMinutes = v.(int)
+		}
+	case SettingProjectWorkerCapMax:
+		s.ProjectWorkerCapMax = def.ProjectWorkerCapMax
+		if v != nil {
+			s.ProjectWorkerCapMax = v.(int)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""

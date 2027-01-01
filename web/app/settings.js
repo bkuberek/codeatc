@@ -84,6 +84,8 @@
       worktreeRoot.value = s.default_worktree_root || defaults.default_worktree_root || '';
       var cap = h('input', { type: 'number', min: '0', max: '100', step: '1', 'data-focus-key': 'cap' });
       cap.value = s.default_worker_cap;
+      var projectCapMax = h('input', { type: 'number', min: '1', max: '1000', step: '1', name: 'project_worker_cap_max', 'aria-label': 'Most workers a project may allow', 'data-focus-key': 'project-cap-max' });
+      projectCapMax.value = s.project_worker_cap_max;
       var floor = h('input', { type: 'number', min: '0', step: '0.1', 'data-focus-key': 'floor' });
       floor.value = gib(s.memory_floor_bytes);
       var floorNote = h('p', { class: 'note', text: 'A floor below 4 GiB does not lower atcd\'s own threshold: atcd still reports low memory below 4 GiB.' });
@@ -120,6 +122,8 @@
         else if (rootValue !== s.default_worktree_root) patch.default_worktree_root = rootValue;
         if (zone.value.trim() && zone.value.trim() !== s.time_zone) patch.time_zone = zone.value.trim();
         if (cap.value !== '' && Number(cap.value) !== s.default_worker_cap) patch.default_worker_cap = Number(cap.value);
+        // Sent as typed, so the console's refusal of 0, 1001 or a fraction shows beside the field.
+        if (projectCapMax.value !== '' && Number(projectCapMax.value) !== s.project_worker_cap_max) patch.project_worker_cap_max = Number(projectCapMax.value);
         if (floor.value !== '') {
           var bytes = Math.round(Number(floor.value) * 10) * GiB / 10;
           if (Math.abs(bytes - s.memory_floor_bytes) >= GiB / 20) patch.memory_floor_bytes = Math.round(bytes);
@@ -172,6 +176,7 @@
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
         row('default_worktree_root', 'Default worktree root', worktreeRoot, h('p', { class: 'note', text: 'New worktrees go here unless the machine has its own root. Use ~/ or an absolute path.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
+        row('project_worker_cap_max', 'Most workers a project may allow', projectCapMax, h('p', { class: 'note', text: 'The highest Concurrent workers, and stream worker cap, a project may set: 1 to 1000. Lowering it changes no project: a cap above it stays until you edit it. It is not a machine\'s cap. The default is ' + defaults.project_worker_cap_max + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
         row('auto_placement', 'Place launches without a machine automatically', autoPlacement, h('p', { class: 'note', text: 'A worker launch that names no machine, or auto, goes to the allowed machine with the fewest workers against its cap, then the most free memory. Off: such a launch is refused. A launch that names a machine always goes there.' })),

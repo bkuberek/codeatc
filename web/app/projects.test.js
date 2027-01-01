@@ -149,3 +149,20 @@ test('a label in both risk lists is deep', () => {
   assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
   assert.deepEqual(P.labelList(''), []);
 });
+
+// X166: Concurrent workers fits the project_worker_cap_max setting, not a fixed 20 (data-model.md, "Projects"); the
+// cap the project has above a lowered setting stays, and only a new value must fit.
+test('Concurrent workers fits the project_worker_cap_max setting, and a cap above a lowered setting stays', () => {
+  assert.equal(P.workerCapProblem(20, 3), '', 'the default ceiling is 20');
+  assert.match(P.workerCapProblem(21, 3), /at most 20, the project_worker_cap_max setting/);
+  assert.match(P.workerCapProblem(50, 3, 20), /project_worker_cap_max/);
+  assert.equal(P.workerCapProblem(50, 3, 60), '', 'a raised setting lets 50 through');
+  assert.equal(P.workerCapProblem(50, 50, 20), '', 'an unchanged cap above a lowered ceiling saves');
+  assert.match(P.workerCapProblem(40, 50, 20), /at most 20/, 'a different cap above the ceiling is refused');
+  assert.equal(P.workerCapProblem(10, 50, 20), '');
+  assert.equal(P.workerCapProblem(0, 3, 20), '');
+  for (const bad of [-1, 2.5, '', 'x']) assert.match(P.workerCapProblem(bad, 3, 60), /whole number from 0 to 60/, String(bad));
+  assert.match(P.workerCapHelp(3, 20), /at most 20 \(Settings: Most workers a project may allow\)\.$/);
+  assert.match(P.workerCapHelp(50, 20), /50 is above that ceiling: it stays until you change it/);
+  assert.doesNotMatch(P.workerCapHelp(50, 60), /above/);
+});
