@@ -53,8 +53,8 @@ type Line struct {
 	// Blocks holds the type of each content block of the message.
 	Blocks []string
 	// Local says a user line starts no turn: what a local command such as /compact writes (rowSource local or
-	// harness), and a compaction's summary (isCompactSummary). Claude Code 2.1.353 writes them after the turn has
-	// ended, and for an auto-compaction within a running turn.
+	// harness), what a hook writes (rowSource hook, isMeta), and a compaction's summary (isCompactSummary).
+	// Claude Code 2.1.353 writes them after the turn has ended, and for an auto-compaction within a running turn.
 	Local bool
 }
 
@@ -122,7 +122,7 @@ func ParseLine(data []byte) (Line, error) {
 		line.Blocks = blockTypes(raw.Message.Content)
 	}
 	if kind == KindUser {
-		line.Local = raw.Compact || raw.RowSource == "local" || raw.RowSource == "harness"
+		line.Local = raw.Compact || raw.RowSource == "local" || raw.RowSource == "harness" || raw.RowSource == "hook"
 		return line, nil
 	}
 	m := raw.Message
