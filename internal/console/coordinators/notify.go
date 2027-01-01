@@ -14,15 +14,17 @@ func (m *Module) notifyOwner(ctx context.Context, about, text string) {
 	m.notice(ctx, store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: about}, text)
 }
 
-// notifyLane sends a notice of the console to a live session. Its machine delivers it as any message; a kill switch
-// never holds the console's own messages back.
-func (m *Module) notifyLane(ctx context.Context, s store.Session, text string) {
+// notifyLaneAs sends a notice of the console to a live session. Its machine delivers it as any message; a kill switch
+// never holds the console's own messages back. The class is the notice's for a coordinator's digest (messaging.md, "Digest"):
+// store.ClassWake for one that needs a decision, a Digest class, or "" for any other notice.
+func (m *Module) notifyLaneAs(ctx context.Context, s store.Session, class, text string) {
 	generation := s.Generation
-	m.notice(ctx, store.NewMessage{Address: protocol.AddressLane + s.LaneID, ToLaneID: s.LaneID, ToGeneration: &generation}, text)
+	m.notice(ctx, store.NewMessage{Address: protocol.AddressLane + s.LaneID, ToLaneID: s.LaneID, ToGeneration: &generation, Class: class}, text)
 	m.hub.Poke()
 }
 
-// notifyProject sends a notice to every live session of a project in one of the roles.
+// notifyProject sends a notice to every live session of a project in one of the roles. They are the switches' notices,
+// the owner's action: they wake a coordinator.
 func (m *Module) notifyProject(ctx context.Context, projectID string, roles []string, text string) {
 	for _, role := range roles {
 		sessions, err := m.st.ListSessions(ctx, store.SessionFilter{ProjectID: projectID, Role: role, Live: true, Limit: 1000})
@@ -32,7 +34,7 @@ func (m *Module) notifyProject(ctx context.Context, projectID string, roles []st
 		}
 		for _, s := range sessions {
 			if s.State != store.StatePending {
-				m.notifyLane(ctx, s, text)
+				m.notifyLaneAs(ctx, s, store.ClassWake, text)
 			}
 		}
 	}
@@ -76,7 +78,7 @@ func (m *Module) notifyCoordinators(ctx context.Context, text string) {
 	}
 	for _, s := range sessions {
 		if s.State != store.StatePending {
-			m.notifyLane(ctx, s, text)
+			m.notifyLaneAs(ctx, s, store.ClassWake, text)
 		}
 	}
 }

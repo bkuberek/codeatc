@@ -152,6 +152,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
 		ServedLaneID: spec.ForLane, openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
 		repeat: &launchFolders{folder: last.Folder, folders: last.Folders},
+		Tier:   s.Tier, keepTier: true,
 	}
 	if s.Role == store.RoleDriven {
 		// A lane resumed here stays driven, the owner's own.
@@ -168,6 +169,16 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		next.Prompt = *req.Prompt
 	case req.Resume:
 		next.Prompt = ""
+	}
+	var tierOverride []string
+	if s.Tier != "" {
+		// A replaced model or effort that differs from the last generation's is recorded over the lane's tier.
+		if req.Model != nil && *req.Model != last.Model {
+			tierOverride = append(tierOverride, "model")
+		}
+		if req.Effort != nil && *req.Effort != last.Effort {
+			tierOverride = append(tierOverride, "effort")
+		}
 	}
 	if req.Model != nil {
 		next.Model = *req.Model
@@ -233,7 +244,8 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		LaneID: s.LaneID, LaunchID: next.LaunchID, ProjectID: last.Project.ID, Reason: reason, Spec: stored.Spec, ExpiresAt: stored.ExpiresAt, RequestedBy: by,
 		PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, AddDirs: addDirs, CodexConfig: codexConfig,
 		ResumeSkipped: req.ResumeSkipped, ContextPct: req.ContextPct, ScheduleID: req.ScheduleID,
-		Override: stored.Override, Overridden: stored.Overridden,
+		TierOverride: tierOverride,
+		Override:     stored.Override, Overridden: stored.Overridden,
 	}
 	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
 		if req.Guard != nil {

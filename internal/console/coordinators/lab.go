@@ -179,7 +179,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
 		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
-		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders,
+		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders, Tier: in.Tier, TierReason: in.TierReason,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -202,8 +202,14 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if err := m.gate(ctx, p); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	if err := checkTierChoice(p, in.Tier); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
+	}
+	if err := checkFixedOptions(p, in.Provider, in.Model, in.Effort); err != nil {
+		return protocol.LabLaunchReply{}, err
 	}
 	if !protocol.AutoMachine(in.Machine) {
 		target, err := m.machine(ctx, in.Machine)
@@ -268,7 +274,7 @@ func workerRequest(p store.Project, target store.Machine, coordinatorLane string
 		LaunchID: in.LaunchID, Machine: target.ID, Project: p.ID, Repository: in.Repository, Provider: in.Provider,
 		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
-		Folder: in.Folder, Folders: in.Folders,
+		Folder: in.Folder, Folders: in.Folders, Tier: in.Tier, TierReason: in.TierReason,
 	}
 }
 

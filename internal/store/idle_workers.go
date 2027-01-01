@@ -173,14 +173,14 @@ func (q *Queries) idleWorkerNotice(ctx context.Context, lane, body string, ackno
 		return Message{}, err
 	}
 	id := q.newID()
-	noticeKind := ""
+	noticeKind, class := "", DigestConfirmation
 	if acknowledge {
-		noticeKind = NoticeAcknowledgement
+		noticeKind, class = NoticeAcknowledgement, ClassWake
 		body += fmt.Sprintf(" To keep it: atc send --reply %s \"<reason>\" (or atc_send with reply_to). The reply goes to the console, which records it in this thread.", id)
 	}
 	msg, _, err := q.CreateMessage(ctx, NewMessage{ID: id, Address: protocol.AddressLane + lane,
 		ToLaneID: lane, ToGeneration: &s.Generation, FromKind: FromSystem, FromID: SystemActor.ID,
-		SenderSeq: seq, Kind: MsgNotice, Body: body, NoticeKind: noticeKind})
+		SenderSeq: seq, Kind: MsgNotice, Body: body, NoticeKind: noticeKind, Class: class})
 	return msg, err
 }
 

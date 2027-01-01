@@ -206,3 +206,24 @@ func itoa(i int) string {
 	}
 	return s
 }
+
+// A task file's front matter gives the item's estimate when it is a number from 0 to 10000 (work.md, "One file per
+// item"); anything else gives none.
+func TestFrontMatterGivesTheEstimate(t *testing.T) {
+	for text, want := range map[string]float64{
+		"---\nstatus: todo\nestimate: 3\n---\n# Title\n":   3,
+		"---\nstatus: todo\nestimate: 0.5\n---\n# Title\n": 0.5,
+		"+++\nstatus = \"todo\"\nestimate = 8\n+++\n":      8,
+	} {
+		r := parseRecord("x.md", []byte(text), fileStates)
+		if r.item.Estimate == nil || *r.item.Estimate != want {
+			t.Errorf("%q: estimate %v, want %v", text, r.item.Estimate, want)
+		}
+	}
+	for _, text := range []string{"---\nstatus: todo\nestimate: large\n---\n", "---\nstatus: todo\nestimate: -1\n---\n",
+		"---\nstatus: todo\nestimate: 20000\n---\n", "---\nstatus: todo\n---\n"} {
+		if r := parseRecord("x.md", []byte(text), fileStates); r.item.Estimate != nil {
+			t.Errorf("%q: estimate %v, want none", text, *r.item.Estimate)
+		}
+	}
+}

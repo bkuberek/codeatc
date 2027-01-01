@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -110,17 +111,41 @@ func TestAdoptAnObservedSessionAsCoordinator(t *testing.T) {
 	}
 	var out adopted
 	got.json(t, &out)
-	if deref(out.Project.CoordinatorLaneID) != lane || !out.Project.CoordinatorAdopted || len(out.MessageIDs) != 1 {
+	if deref(out.Project.CoordinatorLaneID) != lane || !out.Project.CoordinatorAdopted || len(out.MessageIDs) == 0 {
 		t.Fatalf("adopted = %+v", out)
 	}
 	s, _ := r.st.GetSession(t.Context(), lane)
 	if s.Role != store.RoleCoordinator {
 		t.Errorf("role = %s", s.Role)
 	}
-	msg, err := r.st.GetMessage(t.Context(), out.MessageIDs[0])
-	if err != nil || msg.FromKind != store.FromOwner || msg.Kind != store.MsgInstruction || deref(msg.ToLaneID) != lane ||
-		msg.Body != edited {
-		t.Errorf("brief message = %+v, %v", msg, err)
+	// A brief longer than one message goes in parts, in order (sendBrief); together they are what the owner gave.
+	var bodies []string
+	for _, id := range out.MessageIDs {
+		msg, err := r.st.GetMessage(t.Context(), id)
+		if err != nil || msg.FromKind != store.FromOwner || msg.Kind != store.MsgInstruction || deref(msg.ToLaneID) != lane {
+			t.Errorf("brief message = %+v, %v", msg, err)
+		}
+		bodies = append(bodies, msg.Body)
+	}
+	// Without their part headers, the parts rejoined are the edited brief, up to the newlines splitBrief trims at each
+	// cut: nothing dropped, repeated or reordered.
+	rest := edited
+	for i, body := range bodies {
+		if len(bodies) > 1 {
+			header := fmt.Sprintf("(Coordinator brief, part %d of %d.)\n\n", i+1, len(bodies))
+			if !strings.HasPrefix(body, header) {
+				t.Fatalf("part %d has no header %q: %q", i+1, header, body)
+			}
+			body = strings.TrimPrefix(body, header)
+		}
+		rest = strings.TrimLeft(rest, "\n")
+		if body == "" || !strings.HasPrefix(rest, body) {
+			t.Fatalf("part %d is not the next piece of the brief:\npart: %q\nrest: %q", i+1, body, rest)
+		}
+		rest = rest[len(body):]
+	}
+	if strings.TrimLeft(rest, "\n") != "" {
+		t.Errorf("the parts leave out the end of the brief: %q", rest)
 	}
 
 	// atcd keeps reporting the session as it sees it, here in another project's directory: the role and the
