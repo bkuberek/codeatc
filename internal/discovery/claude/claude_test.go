@@ -189,6 +189,9 @@ const (
 	compactStdout  = `{"type":"user","timestamp":"2025-11-08T16:46:00Z","rowSource":"local","message":{"content":"x"}}`
 )
 
+// A session-start hook's record in Claude Code 2.1.353's structure (text replaced).
+const hookRecord = `{"type":"user","timestamp":"2025-11-08T16:45:50Z","rowSource":"hook","isMeta":true,"message":{"content":"x"}}`
+
 func TestTailStateDerivation(t *testing.T) {
 	user := `{"type":"user","timestamp":"2025-11-08T16:45:40Z","cwd":"/c2","message":{"content":"x"}}`
 	toolUse := `{"type":"assistant","timestamp":"2025-11-08T16:45:41Z","message":{"id":"m2","model":"<synthetic>","stop_reason":null,"content":[{"type":"tool_use"}],"usage":{"input_tokens":1,"output_tokens":1}}}`
@@ -213,6 +216,11 @@ func TestTailStateDerivation(t *testing.T) {
 		{"a compaction after the turn keeps it finished", []string{assistantLine, compactSummary, compactCaveat, compactCommand, compactStdout}, claude.StateIdle},
 		{"a prompt after a compaction starts a turn", []string{assistantLine, compactSummary, compactCommand, compactStdout, user}, claude.StateWorking},
 		{"an auto-compaction mid-turn keeps the turn running", []string{toolUse, compactSummary}, claude.StateWorking},
+		// A hook's isMeta record (rowSource hook) is written by Claude Code, not typed: after the turn's end_turn it
+		// starts no turn, and with no assistant record yet it decides nothing (X158).
+		{"a hook record after the turn keeps it finished", []string{assistantLine, hookRecord}, claude.StateIdle},
+		{"a hook record alone decides nothing", []string{hookRecord}, claude.StateUnknown},
+		{"a prompt after a hook record starts a turn", []string{assistantLine, hookRecord, user}, claude.StateWorking},
 		{"a compaction summary without a row source", []string{assistantLine, strings.Replace(compactSummary, `"rowSource":"local",`, "", 1)}, claude.StateIdle},
 	}
 	for _, tc := range tests {
