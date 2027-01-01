@@ -380,7 +380,8 @@ func (m *Module) sameLaunch(existing store.Session, machine store.Machine, item 
 		l.IssueRef = l.Issue()
 		l.BeadsIssue = l.IssueRef
 		l.RequestedAt, l.ExpiresAt, l.Generation, l.LaneID, l.LaunchID, l.OwnerOverride = 0, 0, 0, "", "", false
-		l.TrustOwnDirs = false // the project's setting, which desired state reads anew
+		l.TrustOwnDirs = false          // the project's setting, which desired state reads anew
+		l.AnswerFirstRunDialogs = false // the console's setting, likewise
 
 		out, _ := json.Marshal(l)
 		return out

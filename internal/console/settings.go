@@ -164,6 +164,8 @@ type SettingsValues struct {
 	// NewProjectStopIdleMinutes its idle stop (console-api.md, "Settings").
 	NewProjectEconomy         store.Economy `json:"new_project_economy"`
 	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
+	DialogOwnerGraceMinutes   int           `json:"dialog_owner_grace_minutes"`
+	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 }
 
@@ -183,6 +185,8 @@ type SettingDefaults struct {
 	AutoPlacement             bool          `json:"auto_placement"`
 	NewProjectEconomy         store.Economy `json:"new_project_economy"`
 	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
+	DialogOwnerGraceMinutes   int           `json:"dialog_owner_grace_minutes"`
+	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 }
 
@@ -228,6 +232,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)), NewProjectStopIdleMinutes: s.NewProjectStopIdleMinutes,
+			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 		},
 		Set: set,
@@ -236,6 +241,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(nil), NewProjectStopIdleMinutes: def.NewProjectStopIdleMinutes,
+			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 		},
 		EconomyPresets: presets,
@@ -339,6 +345,12 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxWorkerCap)
 		}
 		return int(n), nil
+	case store.SettingDialogOwnerGraceMinutes:
+		n, ok := jsonInt(raw, store.MaxDialogOwnerGraceMinutes)
+		if !ok {
+			return nil, protocol.Invalid("%s is a number of minutes from 0 to %d", key, store.MaxDialogOwnerGraceMinutes)
+		}
+		return int(n), nil
 	case store.SettingCommandWaitNoticeMinutes:
 		n, ok := jsonInt(raw, store.MaxCommandWaitNoticeMinutes)
 		if !ok {
@@ -351,7 +363,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

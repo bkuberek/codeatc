@@ -108,8 +108,8 @@
   }
 
   // timingLine is the timing in words, with the expression or the date under it.
-  function timingLine(s, zone) {
-    var detail = s.cron ? s.cron : (s.at !== null && s.at !== undefined ? formatWhen(s.at, s.time_zone || zone) : '');
+  function timingLine(s, zone, now) {
+    var detail = s.cron ? s.cron : (s.at !== null && s.at !== undefined ? formatWhen(s.at, s.time_zone || zone, { now: now || Date.now() }) : '');
     var text = s.timing_text || (s.cron ? s.cron : (detail ? 'Once, ' + detail : ''));
     return { text: text, detail: text === detail ? '' : detail };
   }
