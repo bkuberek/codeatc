@@ -19,9 +19,10 @@ const moonProbe = `window.__moonsOf = (id) => { const p = __blipAt(id), b = __bl
 window.__allMoons = () => __frame.fills.filter((f) => Math.abs(f.r - LabRadar.MOON_SIZE) < 0.01).length; ''`
 
 // Subagents on the radar (console-api.md, "Display controls", "A blip", "The card"; session-discovery.md, "Subagents"):
-// off by default, the scope draws no moon and the card lists no subagent; with Subagents on, which the page remembers,
-// each active subagent is a moon round its session, the discs still keep apart (a nested session's satellite orbits
-// outside the moons), and the pinned session's card lists its subagents, active first; off again, they go.
+// on by default (G43): each active subagent is a moon round its session; off, which the page remembers, the scope
+// draws no moon and the card lists no subagent; on again, the discs still keep apart (a nested session's satellite
+// orbits outside the moons), and the pinned session's card lists its subagents, active first; the owner's choice, on or
+// off, outlives a reload.
 func TestRadarSubagents(t *testing.T) {
 	path := chromium(t)
 	w := newBlipWorld(t)
@@ -52,12 +53,10 @@ func TestRadarSubagents(t *testing.T) {
 			p.prefix = "radar-subagents-" + c.size + "-" + c.scheme
 			p.read(moonProbe)
 			button := `document.querySelector('[data-display="subagents"]')`
-			p.waitFor(button + ` && ` + button + `.getAttribute('aria-pressed') === 'false' && ` + button + `.textContent === 'Subagents'`)
-			// Off: no moon, and the pinned worker's card lists no subagent.
-			p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerA"))))
-			p.waitFor(`document.querySelector('.radar-card:not(.hidden) .rc-name')`)
-			p.waitFor(`__allMoons() === 0 && !document.querySelector('.radar-card .rc-subagents')`)
-			p.shoot("off")
+			// On by default, with nothing stored: the moons are drawn.
+			p.waitFor(button + ` && ` + button + `.getAttribute('aria-pressed') === 'true' && ` + button + `.textContent === 'Subagents'`)
+			p.waitFor(fmt.Sprintf(`__moonsOf(%s) === 2 && __allMoons() === 3`, js(lane("workerA"))))
+			p.shoot("default")
 
 			toggle := func(on bool) {
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
@@ -67,6 +66,12 @@ func TestRadarSubagents(t *testing.T) {
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
 			}
+			// Off: no moon, and the pinned worker's card lists no subagent.
+			toggle(false)
+			p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerA"))))
+			p.waitFor(`document.querySelector('.radar-card:not(.hidden) .rc-name')`)
+			p.waitFor(`__allMoons() === 0 && !document.querySelector('.radar-card .rc-subagents')`)
+			p.shoot("off")
 			toggle(true)
 			// On: a moon per active subagent, round its own session; the done one draws none.
 			p.waitFor(fmt.Sprintf(`__moonsOf(%s) === 2 && __allMoons() === 3`, js(lane("workerA"))))
@@ -93,6 +98,17 @@ func TestRadarSubagents(t *testing.T) {
 			p.read(blipProbe)
 			p.read(moonProbe)
 			toggle(false)
+			p.waitFor(`window.__frame && window.__frame.fills.length > 0 && __allMoons() === 0`)
+			// Off is the owner's choice, and outlives a reload though the default is on.
+			p.read(`window.__beforeReload = true, setTimeout(() => location.reload(), 0), ''`)
+			p.waitFor(`!window.__beforeReload && typeof LabRadar !== 'undefined' && ` + button + ` && ` + button + `.getAttribute('aria-pressed') === 'false'`)
+			p.waitFor(`document.querySelector('.radar-scope')`)
+			p.read(blipProbe)
+			p.read(moonProbe)
+			// With reduced motion the scope draws once, maybe before the probe; pinning the worker draws a frame.
+			p.waitFor(fmt.Sprintf(`document.querySelector('.radar-item[data-blip=%s]')`, js(lane("workerA"))))
+			p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerA"))))
+			p.waitFor(`document.querySelector('.radar-card:not(.hidden) .rc-name') && !document.querySelector('.radar-card .rc-subagents')`)
 			p.waitFor(`window.__frame && window.__frame.fills.length > 0 && __allMoons() === 0`)
 		})
 	}

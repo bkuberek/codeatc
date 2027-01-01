@@ -539,6 +539,11 @@ func (e *Engine) updateState(r *record, s merge.Session) {
 		if r.reason == "no_transcript" {
 			r.stateAt = e.now
 		}
+		if (r.reason == protocol.StateReasonCompacting) != (d.Reason == protocol.StateReasonCompacting) {
+			// Compaction starting or ending is news the console keeps as a state change (worker-protocol.md, Row
+			// rules), dated after the state it replaces.
+			r.stateAt = laterThan(e.now, r.stateAt)
+		}
 		r.reason, r.source = d.Reason, d.Source
 		return
 	}
