@@ -20,11 +20,21 @@ The CI stress gate plans the changed tests of a pull request against its base in
 
 ## Migrations
 
-Main ends at 0055. Its next number, 0056, belongs to another change, so this stack starts at 0057, in both dialect directories.
+Main ends at 0056 (`0056_worker_cap_ceiling`, X166), so this stack starts at 0057, in both dialect directories.
 
 | Number | Migration | Slice |
 | --- | --- | --- |
 | 0057 | `0057_quiet_coordinator` | E2 |
 | 0058 | `0058_tier_reason` | E1 |
 
-The runner refuses a gap: until 0056 is on main, the store's tests on this branch need a local 0056.
+## Main since the split
+
+Main gained X166 (the worker cap ceiling, migration 0056) after the split and merged in. Its conflicts keep both sides: data-model.md's projects table has E2's `economy` beside X166's relaxed `max_workers`, and `projects.js` and its tests keep E2's and E1's patches beside X166's worker cap checks. X166's `TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows` stops the schema at 0056 while the store reads columns that later migrations add, so it adds `columnsAfterStreams` after opening and drops them before it migrates, as the workstreams migration test does.
+
+## Tests
+
+Go 1.26.12 on macOS under a temporary HOME; Postgres 16 with its data directory in tmpfs.
+
+- `go build ./...`, `go vet`, `node --test web/app/*.test.js` (576 tests) and `make hygiene` pass.
+- `go test -race -count=1 -timeout 45m` on `internal/store/...`, `internal/console/...`, `internal/daemon/work/...`, `internal/integration` and `internal/protocol`, on Postgres: every package passes except `internal/console/terminal`, `internal/integration` and `internal/daemon/work/files`, which fail the same way on main on this machine (real tmux and process tests, and a path longer than macOS allows). On SQLite, run beside the Postgres suite, the same packages also hit timeouts and timing limits of this loaded machine; `TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows` and the workstreams migration test pass on both backends after the fix above.
+- No test changed here waits on processes, tmux, a browser, timers or concurrency, so the stress gate does not apply to them.

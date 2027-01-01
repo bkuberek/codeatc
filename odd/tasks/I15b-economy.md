@@ -15,3 +15,11 @@ Its changed tests fit the stress gate in 6 chunks per backend against `feat/i15a
 | 0059 | `0059_escalated_from` | E3a |
 
 E4, E3b, E5 and E6 add no migration.
+
+## Main since the split
+
+X166 (the worker cap ceiling) reached this branch through `feat/i15a-economy`. Its conflicts with E6 keep both sides: the console settings and their defaults carry `project_worker_cap_max` beside E6's defaults for new projects; a project's answer carries both `economy_presets` and `project_worker_cap_max`; and the project Settings form takes the presets and the ceiling.
+
+## Tests
+
+As on [I15a](./I15a-economy.md#tests), on this branch: `go build ./...`, `go vet`, `node --test web/app/*.test.js` (589 tests) and `make hygiene` pass. On Postgres every package passes except the three that fail the same way on main on this machine, and two timing checks that ran while a second race suite loaded the machine: `TestUsageSlotReadsAggregateWithBoundedPlansAndLatency` (a read took 289 ms against a 238 ms budget) and `TestConcurrentSendsAreCountedByTheGuardAndGetDistinctSequences` (a send timed out); both pass when run alone.
