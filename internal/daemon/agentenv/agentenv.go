@@ -139,6 +139,24 @@ func (p Policy) Environment(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	own := p.Own()
+	vars := p.base(own)
+	if sock := SSHAuthSock(ctx, own, p.GOOS, nil); sock != "" {
+		vars.set("SSH_AUTH_SOCK", sock)
+	}
+	for _, pair := range pairs {
+		if pair[0] == "SSH_AUTH_SOCK" && own[PassSSHAgent] != "1" {
+			continue
+		}
+		vars.set(pair[0], pair[1])
+	}
+	return vars.list(), nil
+}
+
+// Base is steps 1 and 3 of terminal.md, "Environment": the base variables, LANG and the PATH of a launched session,
+// with no SSH agent and no env file, which may hold secrets. It is the environment of a `<cli> --version`.
+func (p Policy) Base() []string { return p.base(p.Own()).list() }
+
+func (p Policy) base(own map[string]string) *variables {
 	vars := newVariables()
 	for _, name := range BaseVariables {
 		if value := own[name]; value != "" {
@@ -154,16 +172,7 @@ func (p Policy) Environment(ctx context.Context) ([]string, error) {
 	}
 	vars.set("LANG", lang)
 	vars.set("PATH", PathList(p.Home, p.GOOS))
-	if sock := SSHAuthSock(ctx, own, p.GOOS, nil); sock != "" {
-		vars.set("SSH_AUTH_SOCK", sock)
-	}
-	for _, pair := range pairs {
-		if pair[0] == "SSH_AUTH_SOCK" && own[PassSSHAgent] != "1" {
-			continue
-		}
-		vars.set(pair[0], pair[1])
-	}
-	return vars.list(), nil
+	return vars
 }
 
 // Lookup returns the value of a variable of an environment, "" when it has none.

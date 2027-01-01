@@ -128,6 +128,7 @@ func (c *check) read(conn *websocket.Conn) {
 			continue
 		}
 		if r, ok := frame.(protocol.ProvidersResult); ok {
+			protocol.CleanProviderVersions(r.Providers)
 			c.finish(r.Providers, nil)
 			return
 		}

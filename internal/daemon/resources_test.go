@@ -90,9 +90,10 @@ func TestParseProcStatAndTheCPUShare(t *testing.T) {
 
 func TestParsePressureReadsSomeNotFull(t *testing.T) {
 	for name, want := range map[string]pressureSome{
-		"linux/pressure-cpu.txt":    {Avg10: 2.1, Avg60: 1.8},
-		"linux/pressure-memory.txt": {Avg10: 0, Avg60: 0.1},
-		"linux/pressure-io.txt":     {Avg10: 0.4, Avg60: 0.6},
+		"linux/pressure-cpu.txt":       {Avg10: 2.1, Avg60: 1.8, Avg300: 1, HasAvg300: true},
+		"linux/pressure-memory.txt":    {Avg10: 0, Avg60: 0.1, Avg300: 0.05, HasAvg300: true},
+		"linux/pressure-io.txt":        {Avg10: 0.4, Avg60: 0.6, Avg300: 0.5, HasAvg300: true},
+		"linux/pressure-no-avg300.txt": {Avg10: 3, Avg60: 2},
 	} {
 		if got, err := parsePressure(fixture(t, name)); err != nil || got != want {
 			t.Errorf("parsePressure(%s) = %+v %v, want %+v: the line that counts is some, not full", name, got, err, want)

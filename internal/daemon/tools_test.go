@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -175,5 +176,111 @@ func TestProberFindsAToolUnderTheNameItStandsFor(t *testing.T) {
 	}
 	if _, ok := p.Lookup(protocol.ProviderCodex); ok {
 		t.Fatal("a tool with no name of its own and no executable was found")
+	}
+}
+
+func TestParseVersionRefusesAVersionTooLongToShow(t *testing.T) {
+	if got := parseVersion([]byte("claude 2.1.353-" + strings.Repeat("a", 200) + "\n")); got != "" {
+		t.Fatalf("parseVersion = %q: a version longer than protocol.MaxCLIVersionLen is unknown", got)
+	}
+}
+
+// versionScript writes a fake claude that prints version (nothing when it is "") and appends a line to the returned
+// log on each `--version` run.
+func versionScript(t *testing.T, dir, version string) string {
+	t.Helper()
+	log := filepath.Join(dir, "runs")
+	script(t, dir, "claude", `case "$1" in --version) echo run >> "`+log+`"; [ -n "`+version+`" ] && echo "`+version+` (Claude Code)";; auth) exit 0;; esac`)
+	return log
+}
+
+func versionRuns(t *testing.T, log string) int {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "run\n")
+}
+
+func TestProberKeepsAVersionUntilTheBinaryChangesOrItIsOld(t *testing.T) {
+	dir := t.TempDir()
+	log := versionScript(t, dir, "2.1.353")
+	now := time.Unix(1_800_000_000, 0)
+	p := &Prober{Dirs: []string{dir}, Timeout: 5 * time.Second, VersionMaxAge: time.Hour, Now: func() time.Time { return now }}
+	ctx := context.Background()
+
+	for range 3 {
+		if info := p.Provider(ctx, protocol.ProviderClaude); info.Version != "2.1.353" || info.SignIn != protocol.SignedIn {
+			t.Fatalf("claude = %+v", info)
+		}
+	}
+	if runs := versionRuns(t, log); runs != 1 {
+		t.Fatalf("--version ran %d times for one binary within the hour, want 1", runs)
+	}
+
+	versionScript(t, dir, "2.1.400") // an upgrade replaces the binary: another size
+	if info := p.Provider(ctx, protocol.ProviderClaude); info.Version != "2.1.400" {
+		t.Fatalf("claude = %+v: a new binary is asked again", info)
+	}
+	if runs := versionRuns(t, log); runs != 2 {
+		t.Fatalf("--version ran %d times, want 2", runs)
+	}
+
+	now = now.Add(time.Hour)
+	if info := p.Provider(ctx, protocol.ProviderClaude); info.Version != "2.1.400" {
+		t.Fatalf("claude = %+v", info)
+	}
+	if runs := versionRuns(t, log); runs != 3 {
+		t.Fatalf("--version ran %d times, want 3: a reading an hour old is read again", runs)
+	}
+}
+
+func TestProberReportsAnUnreadableVersionAsUnknownAndAsksAgain(t *testing.T) {
+	dir := t.TempDir()
+	log := versionScript(t, dir, "")
+	p := &Prober{Dirs: []string{dir}, Timeout: 5 * time.Second}
+	ctx := context.Background()
+	for range 2 {
+		info := p.Provider(ctx, protocol.ProviderClaude)
+		if !info.Present || info.Version != "" || info.SignIn != protocol.SignedIn {
+			t.Fatalf("claude = %+v: an unreadable version is unknown, and the CLI is still there and signed in", info)
+		}
+		if err := info.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runs := versionRuns(t, log); runs != 2 {
+		t.Fatalf("--version ran %d times, want 2: an unknown version is not kept", runs)
+	}
+}
+
+func TestProberReadsAVersionWithNoSecretInItsEnvironment(t *testing.T) {
+	t.Setenv("ATC_TEST_OWN_TOKEN", "placeholder")
+	dir := t.TempDir()
+	names := filepath.Join(dir, "names")
+	script(t, dir, "claude", `case "$1" in --version) env | cut -d= -f1 > "`+names+`"; echo "2.1.353 (Claude Code)";; auth) exit 0;; esac`)
+	p := &Prober{Dirs: []string{dir, "/usr/bin", "/bin"}, Timeout: 5 * time.Second,
+		Env: func(context.Context) ([]string, error) {
+			return []string{"HOME=/home/user", "ATC_TEST_ENV_FILE_TOKEN=placeholder"}, nil
+		}}
+	if info := p.Provider(context.Background(), protocol.ProviderClaude); info.Version != "2.1.353" {
+		t.Fatalf("claude = %+v", info)
+	}
+	data, err := os.ReadFile(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{"PATH": true, "LANG": true, "PWD": true, "SHLVL": true, "_": true}
+	for _, name := range agentenv.BaseVariables {
+		allowed[name] = true
+	}
+	for _, name := range strings.Fields(string(data)) {
+		if !allowed[name] {
+			t.Errorf("the version check ran with %s: only the base variables, LANG and PATH may reach it", name)
+		}
 	}
 }

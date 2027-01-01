@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
@@ -21,6 +23,9 @@ const (
 	toolTimeout = 10 * time.Second
 	// toolOutputLimit bounds what atcd reads of a tool's output, which it only parses and never logs.
 	toolOutputLimit = 16 << 10
+	// versionMaxAge is how long atcd keeps a provider CLI's version while the binary stays the same
+	// (worker-protocol.md, "Heartbeat").
+	versionMaxAge = time.Hour
 )
 
 // ToolDirs returns the directories where atcd looks for tmux, git and the provider CLIs: its own PATH first, then
@@ -54,10 +59,49 @@ type Prober struct {
 	Names map[string]string
 	// Env is the environment of a sign-in check, before PATH is set to Dirs: the agents' policy (agentenv), so the
 	// check reads the credential root the agents use. An error (a refused env file) runs nothing, and the sign-in is
-	// unknown. Nil is atcd's own environment (tests). Version and tmux checks always run in atcd's own.
+	// unknown. Nil is atcd's own environment (tests).
 	Env func(context.Context) ([]string, error)
+	// BaseEnv is the environment of a version or tmux check, before PATH is set to Dirs: the base variables and LANG
+	// only (agentenv.Policy.Base), never the env file or the rest of atcd's own environment, which may hold secrets.
+	// Nil is the base of atcd's own environment.
+	BaseEnv func() []string
+	// VersionMaxAge is how long a provider CLI's version is kept while its binary stays the same. The default is an
+	// hour.
+	VersionMaxAge time.Duration
+	// Now is the clock of the version cache. The default is time.Now.
+	Now func() time.Time
 
-	found toolpath.Cache
+	found    toolpath.Cache
+	mu       sync.Mutex
+	versions map[string]versionReading
+}
+
+// versionReading is a provider CLI's version as `<path> --version` printed it, and the binary that printed it.
+type versionReading struct {
+	binary  binaryID
+	version string
+	at      time.Time
+}
+
+// binaryID tells one binary from another: its path after symbolic links, its size and its modification time. An
+// upgrade that replaces the binary or moves a link changes it.
+type binaryID struct {
+	path    string
+	size    int64
+	modNano int64
+}
+
+// binaryOf returns the binary a tool path runs, false when it cannot be read.
+func binaryOf(path string) (binaryID, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return binaryID{}, false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return binaryID{}, false
+	}
+	return binaryID{path: resolved, size: info.Size(), modNano: info.ModTime().UnixNano()}, true
 }
 
 // EnvRefused says the agents' environment cannot be built: atcd refuses the env file. A prober with no Env of its
@@ -72,7 +116,8 @@ func (p *Prober) EnvRefused(ctx context.Context) bool {
 
 // NewProber returns a prober of this machine's tools, which runs them in the agents' environment.
 func NewProber(home string) *Prober {
-	return &Prober{Dirs: ToolDirs(home), Timeout: toolTimeout, Env: agentenv.New(home).Environment}
+	policy := agentenv.New(home)
+	return &Prober{Dirs: ToolDirs(home), Timeout: toolTimeout, Env: policy.Environment, BaseEnv: policy.Base}
 }
 
 func (p *Prober) run(ctx context.Context, path string, args ...string) (RunResult, error) {
@@ -80,7 +125,7 @@ func (p *Prober) run(ctx context.Context, path string, args ...string) (RunResul
 }
 
 // runIn runs a tool, in the agents' environment when agent is set: the sign-in check, which must read the
-// credential root the agents use. A version or tmux check runs in atcd's own.
+// credential root the agents use. A version or tmux check runs in the base environment, which holds no secret.
 func (p *Prober) runIn(ctx context.Context, agent bool, path string, args ...string) (RunResult, error) {
 	timeout := p.Timeout
 	if timeout == 0 {
@@ -91,12 +136,19 @@ func (p *Prober) runIn(ctx context.Context, agent bool, path string, args ...str
 	if p.Run != nil {
 		return p.Run(ctx, path, args...)
 	}
-	env := os.Environ()
-	if agent && p.Env != nil {
+	var env []string
+	switch {
+	case agent && p.Env != nil:
 		var err error
 		if env, err = p.Env(ctx); err != nil {
 			return RunResult{}, err
 		}
+	case agent:
+		env = os.Environ()
+	case p.BaseEnv != nil:
+		env = p.BaseEnv()
+	default:
+		env = agentenv.Policy{}.Base()
 	}
 	return execRun(ctx, path, p.Dirs, env, args...)
 }
@@ -146,8 +198,47 @@ func (p *Prober) Lookup(name string) (string, bool) {
 var versionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.\-]+)?[a-z]?`)
 
 // parseVersion returns the first version number of a tool's output: "2.1.300 (Claude Code)" is 2.1.300, and
-// "codex-cli 0.80.0" is 0.80.0.
-func parseVersion(output []byte) string { return versionPattern.FindString(string(output)) }
+// "codex-cli 0.80.0" is 0.80.0. A number that protocol.CLIVersion refuses (too long) is "", an unknown version.
+func parseVersion(output []byte) string {
+	return protocol.CLIVersion(versionPattern.FindString(string(output)))
+}
+
+// version returns a provider CLI's version: the one read before while the binary is the same and the reading is
+// younger than VersionMaxAge, otherwise what `<path> --version` prints now. A version it cannot read is "" and is
+// not kept, so the next probe asks again.
+func (p *Prober) version(ctx context.Context, path string) string {
+	now := time.Now
+	if p.Now != nil {
+		now = p.Now
+	}
+	maxAge := p.VersionMaxAge
+	if maxAge == 0 {
+		maxAge = versionMaxAge
+	}
+	binary, known := binaryOf(path)
+	at := now()
+	p.mu.Lock()
+	kept, ok := p.versions[path]
+	p.mu.Unlock()
+	if known && ok && kept.binary == binary && !at.Before(kept.at) && at.Sub(kept.at) < maxAge {
+		return kept.version
+	}
+	var version string
+	if result, err := p.run(ctx, path, "--version"); err == nil && result.ExitCode == 0 {
+		version = parseVersion(result.Output)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if version == "" || !known {
+		delete(p.versions, path)
+		return version
+	}
+	if p.versions == nil {
+		p.versions = map[string]versionReading{}
+	}
+	p.versions[path] = versionReading{binary: binary, version: version, at: at}
+	return version
+}
 
 // Tmux finds tmux and its version.
 func (p *Prober) Tmux(ctx context.Context) protocol.TmuxInfo {
@@ -179,9 +270,7 @@ func (p *Prober) Provider(ctx context.Context, provider string) protocol.Provide
 		return info
 	}
 	info.Present, info.Path = true, path
-	if result, err := p.run(ctx, path, "--version"); err == nil && result.ExitCode == 0 {
-		info.Version = parseVersion(result.Output)
-	}
+	info.Version = p.version(ctx, path)
 	if args, ok := signInCommands[provider]; ok {
 		info.SignIn = signIn(p.runIn(ctx, true, path, args...))
 	}

@@ -569,7 +569,7 @@ Each machine's page and the Machines list show how the machine is doing: a state
 | Uptime | `uptime_ms` | The first number of `/proc/uptime` | The time since `sysctl kern.boottime` |
 | Agent sessions | `sessions_running` | The live rows of session discovery's snapshot | The same |
 
-Which directories the disks are, and the rules of each field, are in [worker-protocol.md](./worker-protocol.md#heartbeat). The report keeps no per-process list and no per-core CPU. The console derives the rest: memory used (`memory_total_bytes - memory_available_bytes`), load per core (`load_5 / cores`), the share of swap used, and each disk's share free (`free_bytes / total_bytes`). A reading the report lacks (an older `atcd`, macOS, a kernel without pressure files) is unknown: it is never read as zero, and the rule that needs it is not evaluated.
+Which directories the disks are, and the rules of each field, are in [worker-protocol.md](./worker-protocol.md#heartbeat). The report keeps no per-core CPU, and of processes only the short names of the three busiest on Linux with their CPU, never an argument (`top_processes`). The console derives the rest: memory used (`memory_total_bytes - memory_available_bytes`), load per core (`load_5 / cores`), the share of swap used, and each disk's share free (`free_bytes / total_bytes`). A reading the report lacks (an older `atcd`, macOS, a kernel without pressure files) is unknown: it is never read as zero, and the rule that needs it is not evaluated.
 
 ### States
 
