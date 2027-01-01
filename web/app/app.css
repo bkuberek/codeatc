@@ -485,7 +485,7 @@ body.offline-page { display: grid; place-items: center; min-height: 100vh; min-h
 .offline-logo { display: block; margin: 0 auto 20px; border-radius: 18px; }
 .offline h1 { font-size: 22px; margin-bottom: 8px; }
 .offline p { color: var(--muted); margin: 0 0 22px; }
-.offline .btn { min-width: 10rem; min-height: var(--hit); }
+.offline .btn { min-width: 10rem; min-height: 48px; }
 
 /* motion: a page fades in, a sheet rises, a dialog or toast settles; nothing moves for a reader who asked for less */
 /* view-in moves nothing: a transform on the page would carry its floating button along while it plays */
