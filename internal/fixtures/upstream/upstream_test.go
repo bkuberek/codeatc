@@ -181,3 +181,22 @@ func TestReportKeepsTheOtherProviderWhenOneSourceFails(t *testing.T) {
 		t.Errorf("both sources refused: %v, output %q", err, out.String())
 	}
 }
+
+func TestWriteNeverCertifiesAnOlderUntestedRelease(t *testing.T) {
+	var out bytes.Buffer
+	rows := Rows(map[string]string{"codex": "0.179.0"}, tested)
+	for _, r := range rows {
+		if r.Status != StatusUntested {
+			t.Fatalf("codex 0.179.0 on %s: status %q, want %q", r.OS, r.Status, StatusUntested)
+		}
+	}
+	if err := Write(&out, rows); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), StatusUntested) {
+		t.Errorf("the untested release is not in the table:\n%s", out.String())
+	}
+	if !strings.HasSuffix(out.String(), "\nnothing newer\n") {
+		t.Errorf("an older untested release is a candidate:\n%s", out.String())
+	}
+}

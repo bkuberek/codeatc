@@ -16,11 +16,12 @@ Claude Code and Codex release often, and a session on a version with no fixtures
 - A pre-release or non-numeric tag is refused, not read as a version: GitHub's `releases/latest` never returns one, and a misread tag would send a worker to certify a version that does not exist.
 - Status is per OS, because a fixture set is per OS: a version is `tested` when it is listed for that OS, `newer` when it is above every listed version, and `untested` when it is below one and unlisted.
 - When one source fails, the command prints the other provider's rows, names the failure on standard error and exits 1, so the weekly check never reads a half-answer as "nothing newer".
+- `to certify` lists a provider only when its newest release is `newer` on some OS. An older release that has no fixture set stays in the table as `untested` and is never a candidate: certifying below a tested version would add nothing the newer fixtures do not cover.
 - GitHub is read without a token (60 requests an hour per address); a weekly check needs one.
 
 ## Tests
 
-- `go test -race ./internal/fixtures/... ./cmd/atcd/`: the version comparison is numeric (`2.1.99` is below `2.1.353`), the status of each case, a table and a summary line for tested and untested sets and for no fixtures at all, both sources read from fake servers, refused tags and non-JSON bodies, and one failing source keeping the other's rows with exit 1. The command tests fail on the base: `atcd fixtures versions` was a usage error there.
+- `go test -race ./internal/fixtures/... ./cmd/atcd/`: the version comparison is numeric (`2.1.99` is below `2.1.353`), the status of each case, a table and a summary line for tested and untested sets and for no fixtures at all, and an older untested release (Codex 0.179.0 against 0.180.0 on both OSes) reading `nothing newer`, both sources read from fake servers, refused tags and non-JSON bodies, and one failing source keeping the other's rows with exit 1. The command tests fail on the base: `atcd fixtures versions` was a usage error there.
 - A run against the real sources on macOS printed Claude Code 2.1.358 as `newer` on both OSes and Codex 0.180.0 as `tested`, and exited 0.
 - On macOS, `mise install claude@2.1.358` put the binary at `$(mise where claude@2.1.358)/claude`, left `~/.local/bin/claude` on its pinned version, and the Codex install at `$(mise where codex@0.180.0)/bin/codex` matched the documented layout. The test install was removed.
 

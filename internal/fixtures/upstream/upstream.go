@@ -170,13 +170,13 @@ func Rows(latest map[string]string, tested []discovery.TestedVersion) []Row {
 	return rows
 }
 
-// ToCertify lists, in report order, the providers whose newest version lacks a fixture set on some OS, each with
-// that version.
+// ToCertify lists, in report order, the providers whose newest version is higher than every fixture set on some
+// OS, each with that version. An untested version below a listed one is never a candidate.
 func ToCertify(rows []Row) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, r := range rows {
-		if r.Status == StatusTested || seen[r.Provider] {
+		if r.Status != StatusNewer || seen[r.Provider] {
 			continue
 		}
 		seen[r.Provider] = true
