@@ -422,3 +422,36 @@ func (s macOSProcessSource) Table(ctx context.Context) (*proc.Table, error) {
 	rows, _ := proc.ParsePS(ps.String())
 	return proc.NewTable(rows), nil
 }
+
+// A stop of a lane whose dead pane the upkeep already reported, as session.process_exited, ends nothing and writes no
+// second account of that end: it is applied as reported, and the dead pane's session is closed (terminal.md, "Exit
+// reports").
+func TestAStopAfterTheUpkeepReportedTheProcessExitedWritesNoSecondEnd(t *testing.T) {
+	r := newRig(t, fastStart(), func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+	item := r.launchItem(r.newRepo("alpha"))
+	started := r.launched(item)
+	r.waitStartWatch(item)
+	// The CLI dies on its own, long after its start watch.
+	if err := syscall.Kill(started.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	exited := decode[protocol.ProcessExited](t, r.waitEvent(protocol.EventSessionProcessExited, 1))
+	if exited.Cause != protocol.ExitCausePaneDead {
+		t.Fatalf("process_exited = %+v", exited)
+	}
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	key := terminal.StopKey(item.LaneID, item.Generation)
+	waitFor(t, "the stop to be applied", func() bool {
+		return r.host.outcome(key) != "" && !r.handler.Stopping(item.LaneID, item.Generation)
+	})
+	if got := r.host.outcome(key); got != "reported_at_start" {
+		t.Errorf("the stop was applied as %q, want reported_at_start", got)
+	}
+	if got := r.events.ofType(protocol.EventSessionStopped); len(got) != 0 {
+		t.Errorf("the stop wrote session.stopped after the upkeep's process_exited: %+v", got)
+	}
+	waitFor(t, "the dead pane's session to be closed", func() bool {
+		sessions, err := r.console.ListSessions(context.Background())
+		return err != nil || len(sessions) == 0
+	})
+}
