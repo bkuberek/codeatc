@@ -18,10 +18,28 @@ import (
 	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 var pollSequence atomic.Uint64
+
+// pollGuardKey holds on a context how long a wait lasts before it fails (withPollGuard); pollGuard answers it, 30
+// seconds when none is set.
+type pollGuardKey struct{}
+
+func withPollGuard(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, pollGuardKey{}, d)
+}
+
+func pollGuard(ctx context.Context) time.Duration {
+	if d, ok := ctx.Value(pollGuardKey{}).(time.Duration); ok {
+		return d
+	}
+	return 30 * time.Second
+}
 
 // poll waits for an app signal, when supplied, before the DOM predicate. One
 // guard covers both phases and every execution-context replacement.
@@ -32,7 +50,7 @@ func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+		ctx, cancel := context.WithTimeout(parent, pollGuard(parent))
 		defer cancel()
 		key := fmt.Sprintf("poll%d", pollSequence.Add(1))
 		conditions := append(append([]string{}, signals...), expression)
@@ -65,8 +83,10 @@ func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
 				// A canceled protocol call can leave its page-side RAF loop alive.
 				// Stop that loop without overwriting another wait's diagnostic.
 				_, _ = chromedp.Run(diagnostic, evaluate[any](`if (window.__browserPollValues?.["`+key+`"]) window.__browserPollValues["`+key+`"].done = true`))
+				// A page that does not answer is stuck: its stack says where.
 				if stateErr != nil {
 					state = fmt.Sprintf("%s (diagnostic unavailable: %s)", state, stateErr.Error())
+					state += "\n  " + trace.stuck(parent, target)
 				}
 				return fmt.Errorf("condition %s (target %s): %w; page: %s; %s; %s", condition, expression, err, state, browserSide(parent), trace)
 			}
@@ -241,4 +261,75 @@ func TestBrowserWaitWhileTheDocumentLoads(t *testing.T) {
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "TypeError") {
 		t.Fatalf("loaded document: %v", err)
 	}
+}
+
+// A page whose thread no longer answers fails a wait with the stack it is stuck in: the function, its script and line,
+// and its local values. A page blocked outside JavaScript, here in a synchronous request that the server holds, says
+// that no JavaScript runs. Either way the page is resumed and answers again.
+func TestBrowserWaitReportsAStuckPage(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hold":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		case "/stuck.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte("function spinForever(limit) {\n  const label = 'spin';\n  let turns = 0;\n  while (turns >= 0 && label) turns = (turns + 1) % limit;\n}\n" +
+				"function holdTheThread() { const xhr = new XMLHttpRequest(); xhr.open('GET', '/hold', false); xhr.send(); window.held = true; }\n"))
+		default:
+			_, _ = w.Write([]byte(`<!doctype html><title>Stuck</title><script src="/stuck.js"></script><p>Ready</p>`))
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(chromium(t)), chromedp.NoSandbox)
+	alloc, stopAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+	defer stopAlloc()
+	ctx, stop := chromedp.NewContext(alloc)
+	defer stop()
+	trace, err := tracePage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/")); err != nil {
+		t.Fatal(err)
+	}
+	checkPoll(ctx, t, `typeof spinForever === 'function'`)
+	// The trace turns the Debugger on without waiting; the page answered the wait above, so the reply is on its way.
+	if !testwait.Until(10*time.Second, 10*time.Millisecond, trace.debuggerOn) {
+		t.Fatal("the trace never turned the page's Debugger on")
+	}
+	short := withPollGuard(ctx, 2*time.Second)
+
+	// The thread spins in spinForever once the wait has started; the wait reports it and resumes the page, which spins on.
+	err = chromedp.Do(short, poll(`window.spun || (window.spun = true, setTimeout(() => spinForever(1000), 0)), false`))
+	if err == nil {
+		t.Fatal("a spinning page passed the wait")
+	}
+	for _, want := range []string{"diagnostic unavailable", "page thread paused in:", "spinForever " + server.URL + "/stuck.js:4:", `label="spin"`, "limit=1000"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in diagnostic: %v", want, err)
+		}
+	}
+
+	// Ending the script (Runtime.terminateExecution interrupts it) frees the thread, which answers again; the page then
+	// holds it in a synchronous request, where no JavaScript runs.
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, cdpruntime.TerminateExecution, cdp.Empty{})
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	checkPoll(ctx, t, `window.spun === true`)
+	err = chromedp.Do(short, poll(`window.holding || (window.holding = true, setTimeout(holdTheThread, 0)), false`))
+	// It also says what each of the browser's processes did meanwhile: the held renderer waits.
+	if err == nil || !strings.Contains(err.Error(), "page thread: no JavaScript to pause") || !strings.Contains(err.Error(), "CPU over 1s: ") ||
+		!strings.Contains(err.Error(), "renderer ") {
+		t.Fatalf("a page held in a synchronous request: %v", err)
+	}
+	release <- struct{}{}
+	checkPoll(ctx, t, `window.held === true`)
 }
