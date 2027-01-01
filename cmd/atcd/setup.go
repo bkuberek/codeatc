@@ -277,13 +277,15 @@ func purgeState(dir string, report *setup.Report) {
 	for _, path := range []string{
 		paths.Credential, paths.Identity, paths.Journal, paths.Journal + "-wal", paths.Journal + "-shm", paths.Journal + "-journal",
 		filepath.Join(dir, "lanes.json"), filepath.Join(dir, "offsets.json"), filepath.Join(dir, "launches.json"),
-		filepath.Join(dir, "terminals.json"), filepath.Join(dir, "backfill.json"), paths.Lock, paths.Socket,
+		filepath.Join(dir, "terminals.json"), filepath.Join(dir, "backfill.json"), filepath.Join(dir, "claude-session-logins.json"),
+		paths.Lock, paths.Socket,
 		// labd's lock and the link to the socket, from before the rename to CodeATC.
 		filepath.Join(dir, daemon.OldLockFile), filepath.Join(dir, daemon.OldSocketFile),
 	} {
 		report.Remove(path)
 	}
 	report.RemoveGlob(paths.Journal + ".replaced-*")
+	report.RemoveGlob(filepath.Join(dir, ".claude-session-logins.json-*"))
 	report.RemoveTree(filepath.Join(dir, "launch"), 2)
 	report.RemoveTree(paths.Attachments(), 2)
 	report.RemoveTree(paths.Uploads(), 2)

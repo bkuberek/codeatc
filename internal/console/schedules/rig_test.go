@@ -449,3 +449,13 @@ type noRuns struct{}
 func (noRuns) EarliestScheduleRun(context.Context) (int64, bool, error) { return 0, false, nil }
 
 func (noRuns) DueSchedules(context.Context, int64, int) ([]store.Schedule, error) { return nil, nil }
+
+// byName is the ID of the schedule with a name.
+func (r *rig) byName(name string) string {
+	r.t.Helper()
+	s, err := r.st.GetSchedule(r.t.Context(), name)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s.ID
+}

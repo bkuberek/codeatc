@@ -412,13 +412,13 @@ test('Linear settings preserve the machine-local key path and optional project',
 
 
 test('omission notices distinguish exact and lower-bound counts without guessing item states', () => {
-  assert.equal(W.omissionNotice({ dropped: 1, tracker: { kind: 'github' } }), '1 item is not shown or not scanned. Reader limit: 500 items.');
-  assert.equal(W.omissionNotice({ dropped: 2, dropped_lower_bound: true, tracker: { kind: 'jira' } }), 'At least 2 items are not shown or not scanned. Reader limit: 500 items.');
+  assert.equal(W.omissionNotice({ dropped: 1, tracker: { kind: 'github' } }), '1 item is not shown or not scanned. Causes: the reader limit of 500 items, a size limit, an item the reader refused, or an item that is not valid.');
+  assert.equal(W.omissionNotice({ dropped: 2, dropped_lower_bound: true, tracker: { kind: 'jira' } }), 'At least 2 items are not shown or not scanned. Causes: the reader limit of 500 items, a size limit, an item the reader refused, or an item that is not valid.');
   for (const kind of ['linear', 'youtrack']) {
-    assert.equal(W.omissionNotice({ dropped: 1, dropped_lower_bound: true, tracker: { kind } }), 'At least 1 item is not shown or not scanned. Reader limit: 500 items.');
+    assert.equal(W.omissionNotice({ dropped: 1, dropped_lower_bound: true, tracker: { kind } }), 'At least 1 item is not shown or not scanned. Causes: the reader limit of 500 items, a size limit, an item the reader refused, or an item that is not valid.');
   }
-  assert.equal(W.omissionNotice({ dropped: 3, tracker: { kind: 'files' } }), '3 items are not shown or not scanned. Reader limit: 2,000 items.');
-  assert.equal(W.omissionNotice({ dropped: 1 }), '1 item is not shown or not scanned.');
+  assert.equal(W.omissionNotice({ dropped: 3, tracker: { kind: 'files' } }), '3 items are not shown or not scanned. Causes: the reader limit of 2,000 items, a size limit, an item the reader refused, or an item that is not valid.');
+  assert.equal(W.omissionNotice({ dropped: 1 }), '1 item is not shown or not scanned. Causes: a size limit, an item the reader refused, or an item that is not valid.');
   assert.equal(W.omissionNotice({ dropped: 0 }), '');
 });
 

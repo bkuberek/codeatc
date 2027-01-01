@@ -40,10 +40,12 @@ func priorRole(s store.Session) string {
 }
 
 // adoptable refuses a session the owner may not make the project's coordinator: one that has ended or not started,
-// one of another project, one that coordinates another project, one that cannot take messages (a coordinator gets
-// its brief and its workers' answers as messages), and any while the project has a coordinator that runs.
+// one of another project, one holding another role, one that cannot take messages (a coordinator gets
+// its brief and its workers' answers as messages), and any while the project is manual or has a coordinator that runs.
 func adoptable(ctx context.Context, q *store.Queries, p store.Project, s store.Session) error {
 	switch {
+	case p.Autonomy == store.AutonomyManual:
+		return protocol.Invalid("%s is at the manual level, which has no coordinator: set it to supervised or autonomous first", p.Slug)
 	case s.State == store.StateEnded:
 		return protocol.NewError(protocol.CodeLaneEnded, "lane:%s has ended", s.LaneID)
 	case s.State == store.StatePending:
@@ -52,6 +54,8 @@ func adoptable(ctx context.Context, q *store.Queries, p store.Project, s store.S
 		return protocol.Invalid("lane:%s is not a session of %s: only a session of the project can be its coordinator", s.LaneID, p.Slug)
 	case s.CoordinatedStream(p) != "":
 		return protocol.Invalid("lane:%s is the coordinator of a stream of %s: release it there first", s.LaneID, p.Slug)
+	case s.Role != store.RoleWorker && s.Role != store.RoleDriven:
+		return protocol.Invalid("lane:%s is the %s of %s: release it first", s.LaneID, s.Role, p.Slug)
 	}
 	others, err := q.ProjectsCoordinatedBy(ctx, s.LaneID)
 	if err != nil {
@@ -94,9 +98,9 @@ func (m *Module) adoptCoordinator(w http.ResponseWriter, r *http.Request, owner 
 	if in.LaneID == "" {
 		return protocol.Invalid("lane_id names the session to make the coordinator")
 	}
-	brief := strings.TrimSpace(in.Brief)
-	if len(brief) > maxAdoptBriefBytes {
-		return protocol.Invalid("the brief is %d bytes; at most %d", len(brief), maxAdoptBriefBytes)
+	brief, err := checkAdoptBrief(in.Brief)
+	if err != nil {
+		return err
 	}
 	ctx := r.Context()
 	p, err := m.liveProject(ctx, r.PathValue("project"))
@@ -130,6 +134,9 @@ func (m *Module) adoptCoordinator(w http.ResponseWriter, r *http.Request, owner 
 		session, err := tx.GetSession(ctx, s.LaneID)
 		if err != nil {
 			return err
+		}
+		if project.Autonomy != store.AutonomyManual && deref(project.CoordinatorLaneID) == session.LaneID && session.Live() {
+			return nil
 		}
 		if err := adoptable(ctx, tx.Queries, project, session); err != nil {
 			return err
@@ -166,8 +173,25 @@ func (m *Module) adoptCoordinator(w http.ResponseWriter, r *http.Request, owner 
 	return m.writeAdopted(w, r, p, sent)
 }
 
-// maxAdoptBriefBytes bounds the brief an owner sends with an adoption: at most eight messages of the usual size.
-const maxAdoptBriefBytes = 8 * briefPartBytes
+// maxAdoptBriefParts bounds the brief an owner sends with an adoption: it goes in at most eight messages.
+const maxAdoptBriefParts = 8
+
+// maxAdoptBriefBytes is the most bytes a brief can have and still be worth splitting. A cut at a section leaves a
+// part short, so a brief of this size can need more than maxAdoptBriefParts parts: checkAdoptBrief counts them.
+const maxAdoptBriefBytes = maxAdoptBriefParts * briefPartBytes
+
+// checkAdoptBrief trims the brief an adoption (of a coordinator or of a standing role) carries and refuses one that
+// would go in more than maxAdoptBriefParts parts, counted on the split sendBrief makes.
+func checkAdoptBrief(raw string) (string, error) {
+	brief := strings.TrimSpace(raw)
+	if len(brief) > maxAdoptBriefBytes {
+		return "", protocol.Invalid("the brief is %d bytes, more than the %d parts of at most %d bytes an adoption takes", len(brief), maxAdoptBriefParts, briefPartBytes)
+	}
+	if n := len(splitBrief(brief, briefPartBytes)); n > maxAdoptBriefParts {
+		return "", protocol.Invalid("the brief is %d bytes and goes in %d parts; at most %d parts of at most %d bytes: shorten it", len(brief), n, maxAdoptBriefParts, briefPartBytes)
+	}
+	return brief, nil
+}
 
 // writeAdopted answers an adoption: the project, and the IDs of the messages that carry the brief.
 func (m *Module) writeAdopted(w http.ResponseWriter, r *http.Request, p store.Project, sent []string) error {

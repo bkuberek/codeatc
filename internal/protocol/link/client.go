@@ -161,6 +161,7 @@ func (c *Client) do(ctx context.Context, k call) error {
 		if err != nil {
 			return err
 		}
+		raw = protocol.ScrubNUL(raw)
 		if len(raw) > protocol.MaxBodyBytes {
 			return protocol.NewError(protocol.CodeTooLarge, "the request is larger than %d bytes", protocol.MaxBodyBytes)
 		}

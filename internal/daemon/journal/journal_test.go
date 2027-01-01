@@ -487,3 +487,20 @@ func TestAnEventWithAChosenIDIsJournaledOnce(t *testing.T) {
 		t.Fatalf("pending = %v, want the two events", got)
 	}
 }
+
+// An event whose payload holds a null character is journaled with U+FFFD in its place, so the batch that carries
+// it is never refused by the console (X126).
+func TestAppendScrubsANullCharacterFromTheData(t *testing.T) {
+	j, _ := open(t)
+	e := fact(time.Now())
+	e.Data = json.RawMessage(`{"mode":"gra\u0000ceful","end_reason":"a\\u0000b"}`)
+	event := mustAppend(t, j, e)
+	if got := string(event.Data); strings.Contains(got, `\u0000`) && !strings.Contains(got, `\\u0000`) || !strings.Contains(got, `gra\ufffdceful`) {
+		t.Errorf("returned data %s", got)
+	}
+	for _, p := range pending(t, j, 0) {
+		if got := string(p.Data); !strings.Contains(got, `gra\ufffdceful`) || !strings.Contains(got, `a\\u0000b`) {
+			t.Errorf("stored data %s", got)
+		}
+	}
+}

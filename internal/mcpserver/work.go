@@ -17,7 +17,7 @@ type WorkClient interface {
 const progressSchema = `{"type":"object","properties":{
 "item":{"type":"string","description":"The item you work on, in the project's tracker's ID form: a Beads issue (bd-42), a task file's ID (T9-coordinators, B4), or a short name of your task when the project has no tracker. Give it when you start and when you move to another item."},
 "state":{"type":"string","enum":["in_progress","in_review","blocked","done"],"description":"How the item goes, in your words: in_progress, in_review (a pull request waits for review), blocked, or done."},
-"note":{"type":"string","description":"One line for the owner, at most 200 bytes, such as \"PR #41 open\" or \"waiting on the API key\". Leave it out to clear the last one. Never put a secret in it."},
+"note":{"type":"string","description":"One line of plain text for the owner, at most 200 bytes, with no control character (a line break, a tab, a null) and no line or paragraph separator, such as \"PR #41 open\" or \"waiting on the API key\". Leave it out to clear the last one. Never put a secret in it."},
 "done":{"type":"integer","minimum":0,"description":"The steps of the item you have finished. Give it with total when you know your step count; a call without them keeps the last ones, and another item clears them."},
 "total":{"type":"integer","minimum":1,"description":"The steps the item has in all, at least 1 and at least done. Given with done."}},
 "required":[]}`
