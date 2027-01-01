@@ -342,8 +342,8 @@ func laterStreamColumns(t *testing.T, st *store.Store, add bool) {
 	}
 }
 
-// columnsAfterStreams are the columns that migrations after 0055 add, which the store's queries read: the
-// workstreams migration test, which stops before 0055, adds them with streamColumns and drops them before it migrates.
+// columnsAfterStreams are the columns that migrations after 0056 add, which the store's queries read. The migration
+// tests that stop before 0055 (beside streamColumns) or at 0056 add them, and drop them before they migrate.
 var columnsAfterStreams = []struct{ table, name, def string }{
 	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},  // 0057: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
 	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"}, // 0058

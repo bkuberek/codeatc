@@ -14,6 +14,8 @@ import (
 func TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows(t *testing.T) {
 	clock := storetest.NewClock(t0)
 	st := storetest.OpenAt(t, 56, store.WithClock(clock.Now))
+	// The store reads columns that migrations after 0056 add; they are dropped again before the migration runs.
+	laterColumnsAfterStreams(t, st, true)
 	ctx := t.Context()
 	f := &fixture{Store: st, clock: clock, ctx: ctx}
 	m := f.machine(t, "alpha")
@@ -64,6 +66,7 @@ func TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows(t *testing.T) {
 		t.Fatalf("repositories = %v, %v", beforeRepos, err)
 	}
 
+	laterColumnsAfterStreams(t, st, false)
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
