@@ -21,6 +21,19 @@ func fastTiming() dterm.Timing {
 	return dterm.Timing{StartWatch: []time.Duration{time.Hour}, PaneInterval: 50 * time.Millisecond, EnterDelay: 100 * time.Millisecond}
 }
 
+// exitWatchTiming is fastTiming with a start watch that reads the pane every 50 ms for as long as waitFor waits. A CLI
+// that exits at start is then reported as exited_at_start whether atcd finds its pane dead before it reports the
+// launch started or only afterwards, in the watch: on a loaded machine the CLI can outlive atcd's first look at its
+// pane, and with fastTiming's one-hour watch nothing would report it (X159).
+func exitWatchTiming() dterm.Timing {
+	t := fastTiming()
+	t.StartWatch = nil
+	for at := 50 * time.Millisecond; at <= waitTimeout; at += 50 * time.Millisecond {
+		t.StartWatch = append(t.StartWatch, at)
+	}
+	return t
+}
+
 // launched is a managed session started through the owner's route on a running machine, up to the point where its
 // process runs and the console knows its pane.
 type launched struct {
