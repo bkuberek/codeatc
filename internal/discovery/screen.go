@@ -33,6 +33,8 @@ type screenObservation struct {
 	// dialogs"), recognized or not (tmux.StartDialog). It counts only while the provider has said nothing: the same
 	// menu typed with /login in a running session, or quoted in a permission menu, is not one.
 	firstRun bool
+	// compacting says the screen shows Claude Code compacting its context (tmux.Compacting).
+	compacting bool
 }
 
 type screenEvidence struct {
@@ -88,18 +90,19 @@ func (e *Engine) screenState(ctx context.Context, r *record, s merge.Session) me
 		// Provider activity clears idle conclusions immediately without
 		// turning every appended record into another capture-pane subprocess.
 		// A dialog remains authoritative until a new capture shows it dismissed.
-		*o = screenObservation{evidence: evidence, generation: r.generation, pane: pane, readAt: o.readAt, dialog: o.dialog, firstRun: o.firstRun}
+		*o = screenObservation{evidence: evidence, generation: r.generation, pane: pane, readAt: o.readAt, dialog: o.dialog, firstRun: o.firstRun, compacting: o.compacting}
 	}
 	if (o.readAt.IsZero() || e.now.Sub(o.readAt) >= e.iv.Panes) && e.screenSkip[s.Pane.SocketPath] != e.stats.Steps {
 		view, err := e.captureScreen(ctx, reader, s.Pane.SocketPath, s.Pane.PaneID)
 		o.readAt = e.now
 		if err != nil {
-			o.idle, o.dialog, o.firstRun, o.idleSince = false, false, false, time.Time{}
+			o.idle, o.dialog, o.firstRun, o.compacting, o.idleSince = false, false, false, false, time.Time{}
 			return s.State
 		}
 		o.firstRun = tmux.StartDialog(view)
 		o.dialog = !o.firstRun && permissionDialog(view)
 		o.idle = !o.dialog && !o.firstRun && idleScreen(view)
+		o.compacting = s.Provider == protocol.ProviderClaude && !o.dialog && !o.firstRun && tmux.Compacting(view)
 		if !o.idle {
 			o.idleSince = time.Time{}
 		} else if o.idleSince.IsZero() {
@@ -111,6 +114,10 @@ func (e *Engine) screenState(ctx context.Context, r *record, s merge.Session) me
 	}
 	if o.dialog {
 		return merge.Derived{State: protocol.StateWaitingForInput, Reason: protocol.StateReasonAwaitingPermission, Source: protocol.SourceProcess, At: o.readAt}
+	}
+	if o.compacting && s.State.State == protocol.StateWorking {
+		// Compaction is work the provider reports as a turn (the registry says busy): the reason tells it apart.
+		return merge.Derived{State: protocol.StateWorking, Reason: protocol.StateReasonCompacting, Source: protocol.SourceProcess, At: o.readAt}
 	}
 	if !o.idleSince.IsZero() && (r.activity.After(o.activity) || e.backgroundWork(r, s)) {
 		// Work the screen does not show (a long command's CPU, a subagent's appends, a background agent)
