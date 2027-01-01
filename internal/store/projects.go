@@ -196,7 +196,7 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		if err != nil {
 			return err
 		}
-		idleMinutes := 30
+		idleMinutes := DefaultStopIdleWorkersAfterMinutes
 		if p.StopIdleWorkersAfterMinutes != nil {
 			idleMinutes = *p.StopIdleWorkersAfterMinutes
 		}

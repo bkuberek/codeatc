@@ -149,3 +149,10 @@ func (q *Queries) FinishQueuedLaunch(ctx context.Context, id, state, lane string
 	})
 	return changed, err
 }
+
+// ExtendQueuedLaunch moves a queued entry's expiry later, to expiresAt, and never earlier: the budget guard's recheck
+// of a hold whose end moved later (coordinators.md, "Budget guard"). It reports whether the entry changed.
+func (q *Queries) ExtendQueuedLaunch(ctx context.Context, id string, expiresAt int64) (bool, error) {
+	tag, err := q.exec(ctx, `UPDATE launch_queue SET expires_at = $2 WHERE id = $1 AND state = 'queued' AND expires_at < $2`, id, expiresAt)
+	return tag.RowsAffected() > 0, err
+}

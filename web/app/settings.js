@@ -17,6 +17,19 @@
 
   function gib(bytes) { return Math.round((bytes / GiB) * 10) / 10; }
 
+  // newProjectsHold keeps the Defaults for new projects panel across a refresh while it holds unsaved changes: pick
+  // answers the panel node it already drew then, and builds a fresh one otherwise. The rest of the page is redrawn.
+  function newProjectsHold() {
+    var hold = { unsaved: false, node: null };
+    hold.pick = function (build) {
+      if (hold.unsaved && hold.node) return hold.node;
+      hold.node = build();
+      return hold.node;
+    };
+    hold.discard = function () { hold.unsaved = false; hold.node = null; };
+    return hold;
+  }
+
   function settingsView(host) {
     var body = h('div', null, UI.loading());
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Settings' })));
@@ -25,6 +38,8 @@
     // drafts say, for each form on the page, whether it holds an edit that is not saved: a refresh leaves such a page
     // alone, so a value typed and refused (and the refusal's message) is not wiped by the next poll.
     var drafts = [];
+    // hold keeps the Defaults for new projects panel's unsaved changes across a refresh; the rest of the page redraws.
+    var hold = newProjectsHold(), myHash = root.location.hash;
     // renders counts the page's draws (data-settings-render on the body), and kept the refreshes whose answer came back
     // during an edit and was not drawn (data-settings-kept), so a test can wait for either.
     var renders = 0, kept = 0;
@@ -36,6 +51,7 @@
 
     function load() {
       if (held()) return Promise.resolve();
+      var P = root.LabProjects;
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
         // An edit begun while the reads were in flight (a key typed just after a save) holds the page too: drawing now
         // would replace the field under the owner's hands and drop the draft and its message. The next refresh draws.
@@ -45,6 +61,7 @@
         drafts = [];
         var live = (r[1].machines || []).filter(function (m) { return !m.revoked_at; });
         body.appendChild(consolePanel(r[0], live));
+        if (P) body.appendChild(hold.pick(function () { return newProjectsPanel(r[0], r[0].economy_presets); }));
         body.appendChild(machinesPanel(r[0], live));
         body.appendChild(thisConsolePanel(r[0]));
         if (root.LabNotifications) root.LabNotifications.render(body);
@@ -183,6 +200,59 @@
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
     }
 
+    // --- the defaults for new projects ---
+
+    // newProjectsPanel is Defaults for new projects (console-api.md, "Web UI"): the project settings' Models and tiers
+    // panel, with its presets, and the idle stop, for new_project_economy and
+    // new_project_stop_idle_workers_after_minutes. Its Save sends only what changed: the economy keys as a merge patch.
+    function newProjectsPanel(state, presets) {
+      var s = state.settings || {}, d = state.defaults || {};
+      var p = { economy: s.new_project_economy || {}, economy_defaults: d.new_project_economy || {} };
+      var idleNow = s.new_project_stop_idle_workers_after_minutes;
+      var idle = h('input', { type: 'number', id: 'new-project-idle', name: 'stop_idle_workers_after_minutes', min: '0', max: '10080', value: String(idleNow) });
+      var fields = root.LabProjects.economyFields(p, presets, function () { return idle; });
+      var error = h('p', { class: 'form-error', role: 'alert' });
+      var count = h('span', { class: 'help', role: 'status', 'data-unsaved-count': '' });
+      var saveButton = h('button', { class: 'btn primary', type: 'button', text: 'Save', 'data-save-defaults': '' });
+      var discardButton = h('button', { class: 'btn', type: 'button', text: 'Discard', 'data-discard-defaults': '', onclick: function () { hold.discard(); load(); } });
+      function changes() {
+        var patch = {}, body = {};
+        fields.forEach(function (f) { f.update(patch); });
+        if (patch.economy) body.new_project_economy = patch.economy;
+        var v = idle.value.trim();
+        if (v === '' ? idleNow !== d.new_project_stop_idle_workers_after_minutes : Number(v) !== Number(idleNow)) body.new_project_stop_idle_workers_after_minutes = v === '' ? null : Number(v);
+        return body;
+      }
+      function changed() {
+        fields.forEach(function (f) { if (f.refresh) f.refresh(); });
+        var n = Object.keys(changes().new_project_economy || {}).length + (changes().new_project_stop_idle_workers_after_minutes !== undefined ? 1 : 0);
+        hold.unsaved = n > 0;
+        count.textContent = n ? n + ' unsaved change' + (n === 1 ? '' : 's') : '';
+        saveButton.disabled = !hold.unsaved;
+        discardButton.disabled = !hold.unsaved;
+      }
+      saveButton.addEventListener('click', function () {
+        error.textContent = '';
+        saveButton.disabled = true;
+        API.updateSettings(changes()).then(function () {
+          hold.discard();
+          UI.toast('Defaults for new projects saved.');
+          load();
+        }, function (err) { error.textContent = UI.messageOf(err); changed(); });
+      });
+      var form = h('form', { class: 'settings-form new-project-defaults', 'data-new-project-defaults': '', onsubmit: function (e) { e.preventDefault(); } },
+        h('p', { class: 'note', text: 'A new project starts with these settings, and you change them in its own Settings. Changing them here changes no existing project.' }),
+        fields.map(function (f) { return h('div', { class: 'field settings-full' }, f.node); }),
+        h('div', { class: 'field' }, h('label', { for: 'new-project-idle', text: 'Stop idle workers after' }), idle,
+          h('span', { class: 'economy-default', text: 'Default: ' + d.new_project_stop_idle_workers_after_minutes }),
+          h('span', { class: 'help', text: 'Minutes idle before warning the coordinator, then stopping the worker after a five-minute grace period. 0: off.' })),
+        error, h('div', { class: 'btn-row' }, count, discardButton, saveButton));
+      form.addEventListener('input', changed);
+      form.addEventListener('change', changed);
+      changed();
+      return UI.panel('Defaults for new projects', form);
+    }
+
     // --- the machines ---
 
     function machinesPanel(state, machines) {
@@ -226,9 +296,18 @@
         h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
     }
 
+    // Leaving the page with unsaved defaults asks first, as the project's Settings page does.
+    function beforeUnload(e) { if (hold.unsaved) { e.preventDefault(); e.returnValue = ''; } }
+    host.atcBeforeLeave = function () {
+      if (!hold.unsaved || root.confirm('Discard unsaved defaults for new projects?')) return true;
+      root.history.replaceState(root.history.state, '', myHash);
+      return false;
+    };
+    root.addEventListener('beforeunload', beforeUnload);
     load();
-    return Live.watch({ types: ['console.settings_changed', 'machine.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['console.settings_changed', 'machine.'], every: 30000 }, load);
+    return function () { stop(); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; };
   }
 
-  root.LabSettings = { settingsView: settingsView };
-})(window);
+  root.LabSettings = { settingsView: settingsView, newProjectsHold: newProjectsHold };
+})(typeof window !== 'undefined' ? window : globalThis);

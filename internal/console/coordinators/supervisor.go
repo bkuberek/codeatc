@@ -64,12 +64,14 @@ func (m *Module) loop(ctx context.Context) {
 const (
 	stageIdleWorkers     = "idle workers"
 	stageLaunchQueue     = "launch queue"
+	stageCompactions     = "compactions"
 	stageSelfCommands    = "self commands"
 	stageLoadCommands    = "load commands"
 	stageCommandWaits    = "command wait notices"
 	stageExpireApprovals = "expire approvals"
 	stageSettleNotices   = "settle notices"
 	stageSupervise       = "supervise"
+	stageGuardNotices    = "budget guard notices"
 	stageExpireCommands  = "expire commands"
 )
 
@@ -115,6 +117,7 @@ func (m *Module) superviseAll(ctx context.Context) {
 	defer m.sweeps.Add(1)
 	m.stage(ctx, stageIdleWorkers, m.superviseIdleWorkers)
 	m.stage(ctx, stageLaunchQueue, m.runLaunchQueue)
+	m.stage(ctx, stageCompactions, m.queueCompactions)
 	m.stage(ctx, stageSelfCommands, m.typeSelfCommands)
 	m.stage(ctx, stageLoadCommands, m.loadCommands)
 	m.stage(ctx, stageCommandWaits, m.noticeWaitingCommands)
@@ -146,6 +149,11 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		return
 	}
+	m.stage(ctx, stageGuardNotices, func(ctx context.Context) {
+		if err := m.noticeGuardWindows(ctx, projects); err != nil && ctx.Err() == nil {
+			m.log.Warn("the budget guard's notifications could not be sent", "error", err)
+		}
+	})
 	for _, p := range projects {
 		err := console.Guard(ctx, func(ctx context.Context) error {
 			m.hookStage(ctx, stageSupervise)

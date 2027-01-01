@@ -37,8 +37,8 @@ func TestAPanicInOneStageOfATickDoesNotStopTheTick(t *testing.T) {
 	}))
 	roleProject(r, "example", "autonomous", nil)
 	roleProject(r, "example-two", "autonomous", nil)
-	want := []string{"idle workers", "launch queue", "self commands", "load commands", "command wait notices", "expire approvals", "settle notices", "supervise", "supervise"}
-	for _, stage := range []string{"idle workers", "launch queue", "self commands", "load commands", "command wait notices", "expire approvals", "settle notices", "supervise"} {
+	want := []string{"idle workers", "launch queue", "compactions", "self commands", "load commands", "command wait notices", "expire approvals", "settle notices", "budget guard notices", "supervise", "supervise"}
+	for _, stage := range []string{"idle workers", "launch queue", "compactions", "self commands", "load commands", "command wait notices", "expire approvals", "settle notices", "budget guard notices", "supervise"} {
 		t.Run(stage, func(t *testing.T) {
 			mu.Lock()
 			seen = nil

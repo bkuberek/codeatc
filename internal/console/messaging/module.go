@@ -205,13 +205,16 @@ func (m *Module) directory(ctx context.Context) (protocol.Directory, error) {
 	for i, s := range d.Sessions {
 		lanes[i] = s.LaneID
 	}
+	if err := escalatedHandles(ctx, m.st.Queries, d.Sessions); err != nil {
+		return protocol.Directory{}, err
+	}
 	use, err := m.st.LatestContextUse(ctx, lanes)
 	if err != nil {
 		return protocol.Directory{}, err
 	}
 	for i := range d.Sessions {
 		if u, ok := use[d.Sessions[i].LaneID]; ok {
-			d.Sessions[i].ContextPct = u.Pct
+			d.Sessions[i].ContextPct, d.Sessions[i].ContextUsedTokens = u.Pct, u.UsedTokens
 		}
 	}
 	return d, nil
@@ -335,4 +338,28 @@ func (m *Module) releaseFailed(ctx context.Context, what string, err error) {
 	if ctx.Err() == nil {
 		m.log.Warn(what, "error", err)
 	}
+}
+
+// escalatedHandles names each escalation's failed attempt by its handle, which the book of live sessions does not
+// hold once that attempt ended; a lane with no handle stays named by its lane ID.
+func escalatedHandles(ctx context.Context, q *store.Queries, sessions []protocol.DirectorySession) error {
+	var lanes []string
+	for _, s := range sessions {
+		if s.EscalatedFrom != "" {
+			lanes = append(lanes, s.EscalatedFrom)
+		}
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	handles, err := q.SessionHandles(ctx, lanes)
+	if err != nil {
+		return err
+	}
+	for i := range sessions {
+		if h := handles[sessions[i].EscalatedFrom]; h != "" {
+			sessions[i].EscalatedFrom = h
+		}
+	}
+	return nil
 }

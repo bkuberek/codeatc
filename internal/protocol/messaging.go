@@ -344,6 +344,9 @@ type DirectorySession struct {
 	// ContextPct is how full the session's context window is, from its newest usage snapshot; absent when no
 	// snapshot says. A coordinator compacts a worker whose context is high with atc_command.
 	ContextPct *float64 `json:"context_pct,omitempty"`
+	// ContextUsedTokens is the same snapshot's context in tokens: a coordinator gives a finished worker its next task only
+	// while it is under the project's reuse_below_tokens (coordinators.md, "Rules in the coordinator brief").
+	ContextUsedTokens *int64 `json:"context_used_tokens,omitempty"`
 	// CanReceive says whether atcd has a way to put a message into the session. Route names the first one.
 	CanReceive bool   `json:"can_receive"`
 	Route      string `json:"route,omitempty"`
@@ -352,6 +355,9 @@ type DirectorySession struct {
 	Addresses []string `json:"addresses"`
 	// Tier is the tier the session was launched at (coordinators.md, "Tiers"); empty when it named or resolved none.
 	Tier string `json:"tier,omitempty"`
+	// EscalatedFrom is the handle (else the lane ID) of the failed attempt this session escalated to a higher tier
+	// (coordinators.md, "Escalation"); empty for every other session.
+	EscalatedFrom string `json:"escalated_from,omitempty"`
 	// Self is true for the session that asks. The daemon sets it; the console never does.
 	Self bool `json:"self,omitempty"`
 }

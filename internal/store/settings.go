@@ -29,6 +29,10 @@ const (
 	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
 	// (coordinators.md, "Automatic placement").
 	SettingAutoPlacement = "auto_placement"
+	// SettingNewProjectEconomy and SettingNewProjectStopIdle are the console's defaults for new projects (proposal 0011,
+	// slice E6; console-api.md, "Settings"): the economy settings and the idle stop a new project starts with.
+	SettingNewProjectEconomy  = "new_project_economy"
+	SettingNewProjectStopIdle = "new_project_stop_idle_workers_after_minutes"
 	// SettingDialogOwnerGraceMinutes is how long a dialog a worker waits on before its first prompt stays with the
 	// coordinator that launched it before the owner is told (terminal.md, "First-run dialogs"); 0 tells the owner at once.
 	SettingDialogOwnerGraceMinutes = "dialog_owner_grace_minutes"
@@ -44,6 +48,7 @@ const (
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
 	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
+	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes,
 }
 
@@ -57,6 +62,10 @@ const (
 	DefaultMemoryFloorBytes int64 = 4 << 30
 	// MaxMemoryFloorBytes is the largest memory floor: 1 TiB.
 	MaxMemoryFloorBytes int64 = 1 << 40
+	// DefaultStopIdleWorkersAfterMinutes is a project's idle stop when nothing names one; MaxStopIdleWorkersAfterMinutes
+	// its bound, a week.
+	DefaultStopIdleWorkersAfterMinutes = 30
+	MaxStopIdleWorkersAfterMinutes     = 10080
 	// DefaultDialogOwnerGraceMinutes is how long a dialog stays with the coordinator before the owner is told.
 	DefaultDialogOwnerGraceMinutes = 5
 	// MaxDialogOwnerGraceMinutes is the longest grace period: a day.
@@ -94,6 +103,11 @@ type Settings struct {
 	UnreadBadge bool
 	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
 	AutoPlacement bool
+	// NewProjectEconomy is the economy object a new project starts with, as stored: only the keys the owner set; ""
+	// is {}, every setting at its default. A string keeps Settings comparable.
+	NewProjectEconomy string
+	// NewProjectStopIdleMinutes is the stop_idle_workers_after_minutes of a new project that names none.
+	NewProjectStopIdleMinutes int
 	// DialogOwnerGraceMinutes is how many minutes a dialog a worker waits on stays with its coordinator before the owner
 	// is told; 0 tells the owner at once.
 	DialogOwnerGraceMinutes int
@@ -108,7 +122,7 @@ type Settings struct {
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -263,6 +277,10 @@ func (q *Queries) DefaultCoordinatorMachine(ctx context.Context) (Machine, error
 // transaction, the settings before and after, and the keys that changed. Its error rolls the change back.
 type SettingsHookFunc func(ctx context.Context, tx *Tx, old, next Settings, changed []string) error
 
+// EconomyMergePatch is a merge patch for new_project_economy. ChangeSettings merges it with the stored object inside
+// its transaction, so two concurrent patches cannot lose one merge; a plain json.RawMessage replaces the object.
+type EconomyMergePatch json.RawMessage
+
 // ChangeSettings changes the runtime settings the patch names, in one transaction (data-model.md, "Settings"): a
 // value is the setting's own (a string, an int, an int64 or a bool), and nil resets it to its default, which
 // deletes its row. Only the keys whose value differs from the stored one are written; the hook then runs, and one
@@ -303,8 +321,10 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 	var changed []string
 	var next Settings
 	set := map[string]bool{}
+	final := map[string]any{}
 	err = s.InTx(ctx, func(ctx context.Context, tx *Tx) error {
 		changed, next = nil, old
+		clear(final)
 		stored, err := tx.storedSettings(ctx, keys)
 		if err != nil {
 			return err
@@ -313,6 +333,17 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 		for _, k := range keys {
 			v := patch[k]
 			raw, has := stored[k]
+			if mp, ok := v.(EconomyMergePatch); ok {
+				merged, err := MergeEconomy(raw, json.RawMessage(mp))
+				if err != nil {
+					return err
+				}
+				v = merged
+				if string(merged) == "{}" {
+					v = nil
+				}
+			}
+			final[k] = v
 			if v == nil {
 				if !has {
 					continue
@@ -365,7 +396,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 	if len(changed) > 0 {
 		s.storeSettings(func(v *Settings) {
 			for _, k := range changed {
-				applySetting(v, k, patch[k], local)
+				applySetting(v, k, final[k], local)
 			}
 		}, set)
 	}
@@ -624,6 +655,27 @@ func validateSetting(key string, v any) error {
 		if !ok || id == "" {
 			return invalid("%s is a machine", key)
 		}
+	case SettingNewProjectEconomy:
+		if mp, ok := v.(EconomyMergePatch); ok {
+			var patchDoc map[string]json.RawMessage
+			if json.Unmarshal(mp, &patchDoc) != nil || patchDoc == nil {
+				return invalid("%s is an object of economy settings", key)
+			}
+			return nil
+		}
+		raw, ok := v.(json.RawMessage)
+		var doc map[string]json.RawMessage
+		if !ok || json.Unmarshal(raw, &doc) != nil || doc == nil {
+			return invalid("%s is an object of economy settings", key)
+		}
+		if err := ValidateEconomy(doc); err != nil {
+			return invalid("%s: %s", key, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+		}
+	case SettingNewProjectStopIdle:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxStopIdleWorkersAfterMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxStopIdleWorkersAfterMinutes)
+		}
 	default:
 		return invalid("%s is not a setting", key)
 	}
@@ -639,10 +691,12 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes:
+	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
+	case SettingNewProjectEconomy:
+		v = slices.Clone(raw)
 	case SettingMemoryFloorBytes:
 		var n int64
 		err = json.Unmarshal(raw, &n)
@@ -695,6 +749,16 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.AutoPlacement = def.AutoPlacement
 		if v != nil {
 			s.AutoPlacement = v.(bool)
+		}
+	case SettingNewProjectEconomy:
+		s.NewProjectEconomy = ""
+		if v != nil {
+			s.NewProjectEconomy = string(v.(json.RawMessage))
+		}
+	case SettingNewProjectStopIdle:
+		s.NewProjectStopIdleMinutes = def.NewProjectStopIdleMinutes
+		if v != nil {
+			s.NewProjectStopIdleMinutes = v.(int)
 		}
 	case SettingDialogOwnerGraceMinutes:
 		s.DialogOwnerGraceMinutes = def.DialogOwnerGraceMinutes
