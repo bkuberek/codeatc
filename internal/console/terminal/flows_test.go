@@ -664,7 +664,7 @@ func TestACliThatExitsAtStartEndsTheLaunchAsFailedWithItsScreen(t *testing.T) {
 	m := e.join("beta", newHome(t))
 	m.project("demo")
 	m.fakeMode = "exit"
-	m.start(fastTiming())
+	m.start(exitWatchTiming())
 	owner := e.owner()
 	lane, r := e.launch(owner, map[string]any{"machine": "beta", "project": "demo", "provider": "claude", "mode": "checkout"})
 	if r.StatusCode != http.StatusCreated {

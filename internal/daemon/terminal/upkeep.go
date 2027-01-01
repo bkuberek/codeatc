@@ -154,7 +154,9 @@ func (h *Handler) exited(ctx context.Context, e entry, info tmux.PaneInfo, now t
 		report.ScreenTail = exitTail(tail)
 	}
 	pending := &pendingExit{ID: protocol.NewULIDAt(now), Report: report, At: now.UnixMilli()}
-	if !h.claimExit(e, func(e *entry) { e.State, e.DeadAt, e.PendingExit = stateDead, now.UnixMilli(), pending }) {
+	if !h.claimExit(e, func(e *entry) {
+		e.State, e.DeadAt, e.PendingExit, e.ExitReported = stateDead, now.UnixMilli(), pending, true
+	}) {
 		return
 	}
 	h.flushExit(ctx, e.LaneID)
@@ -293,7 +295,7 @@ func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
 	// The entry is retired, with its report, before the end is journaled: a report that is journaled ends the lane
 	// at the console all the same (process_gone), and an end journaled for an entry that something else retired
 	// meanwhile would be a second account of it.
-	if !h.claimExit(e, func(e *entry) { e.State, e.PendingExit = stateClosed, pending }) {
+	if !h.claimExit(e, func(e *entry) { e.State, e.PendingExit, e.ExitReported = stateClosed, pending, true }) {
 		return
 	}
 	if !h.emit(protocol.EventSessionEnded, e.LaneID, e.Generation, ended) {
