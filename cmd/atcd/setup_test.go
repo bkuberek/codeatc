@@ -155,6 +155,19 @@ func TestSetupRefusesBeforeItJoins(t *testing.T) {
 		t.Errorf("a bad ATCD_LOG_LEVEL: %d %s", status, stderr)
 	}
 	t.Setenv("ATCD_LOG_LEVEL", "")
+	for _, tc := range []struct{ key, value string }{
+		{envForwardEndpoint, "not-a-url"}, {envCcusage, "relative-command"}, {envOTLPAddr, "0.0.0.0:7319"},
+	} {
+		t.Setenv(tc.key, tc.value)
+		if status, _, stderr := atcd(t, "setup", "--name", "beta", joinString); status != 2 || !strings.Contains(stderr, tc.key) || strings.Contains(stderr, tc.value) {
+			t.Errorf("invalid %s: status %d", tc.key, status)
+		}
+		if _, err := os.Stat(filepath.Join(box.Home, ".config", "atcd", "service.env")); !os.IsNotExist(err) {
+			t.Fatal("invalid configuration was saved")
+		}
+		t.Setenv(tc.key, "")
+	}
+
 	if status, _, stderr := atcd(t, "setup", "--name", "auto", joinString); status != 2 || !strings.Contains(stderr, "auto and any are reserved") {
 		t.Errorf("a reserved name: %d %s", status, stderr)
 	}
