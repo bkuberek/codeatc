@@ -243,12 +243,14 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 
 // barRectsJS are the rectangles the canvas's names and labels must keep clear of, in the scope's own coordinates, as the rule of
 // "The bar" takes them: over the corners, the readout at its widest (every state of the page present) and the controls, each
-// with a 4 px margin; none for a row or a rail, which lie outside the square.
+// with a 4 px margin; none for a row or a rail, which lie outside the square. The zoom controls in the square's bottom-left
+// corner ("Zoom and pan") are one more in every place of the bar, as they lie on the page.
 const barRectsJS = `(() => {
  const frame = host.querySelector('.radar-frame'), scope = host.querySelector('.radar-scope').getBoundingClientRect();
- if (!frame.classList.contains('radar-dock-over')) return [];
+ const z = host.querySelector('.radar-zoom').getBoundingClientRect(), zoom = [{left: z.left - scope.left, right: z.right - scope.left, top: z.top - scope.top, bottom: z.bottom - scope.top}];
+ if (!frame.classList.contains('radar-dock-over')) return zoom;
  const model = LabRadar.barModel(matchMedia('(pointer: coarse)').matches, LabRadar.READOUT.sessions.map((s) => s[1]), host.querySelectorAll('.radar-actions button').length);
- return LabRadar.cornerRects(scope.width, model).map((r) => ({left: r.x - 4, right: r.x + r.w + 4, top: r.y - 4, bottom: r.y + r.h + 4}));
+ return LabRadar.cornerRects(scope.width, model).map((r) => ({left: r.x - 4, right: r.x + r.w + 4, top: r.y - 4, bottom: r.y + r.h + 4})).concat(zoom);
 })()`
 
 // The bar covers none of the text the canvas draws: the sector names outside the rim, and the label of a blip near the top of the
