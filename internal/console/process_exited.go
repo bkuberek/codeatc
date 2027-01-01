@@ -115,6 +115,11 @@ func (a *applier) tellUnrequestedEnd(ctx context.Context, tx *store.Tx, s store.
 
 // systemNotice stores one notice of the console's to the address the message names.
 func (a *applier) systemNotice(ctx context.Context, tx *store.Tx, m store.NewMessage, body string) (store.Message, error) {
+	return systemNotice(ctx, tx, m, body)
+}
+
+// systemNotice sends a notice of the console's own.
+func systemNotice(ctx context.Context, tx *store.Tx, m store.NewMessage, body string) (store.Message, error) {
 	seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 	if err != nil {
 		return store.Message{}, err

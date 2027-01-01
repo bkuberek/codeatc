@@ -139,10 +139,11 @@ The answer of `GET` and `PATCH`:
   "settings": {
     "time_zone": "Europe/Berlin", "default_worker_cap": 2, "memory_floor_bytes": 4294967296,
     "new_machines_run_workers": false, "default_coordinator_machine": {"id": "01JF4...", "name": "alpha"},
-    "unread_badge": true, "auto_placement": true, "command_wait_notice_minutes": 10
+    "unread_badge": true, "auto_placement": true, "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10
   },
   "set": ["time_zone", "default_coordinator_machine"],
-  "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false, "unread_badge": true, "auto_placement": true, "command_wait_notice_minutes": 10},
+  "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false, "unread_badge": true, "auto_placement": true,
+    "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10},
   "console": {"mode": "fleet", "access": "tailscale", "base_url": "https://console.example.ts.net", "version": "0.2.30", "commit": "a830cb4", "built": "2026-01-02T10:00:00Z"}
 }
 ```
@@ -152,6 +153,7 @@ The answer of `GET` and `PATCH`:
 - `defaults` holds what a reset gives; `time_zone` has none.
 - `unread_badge` is the boolean of the unread count on the tab and the app icon ([Web UI](#web-ui)); `true` and `false` are its values.
 - `auto_placement` is the boolean of [automatic placement](./coordinators.md#automatic-placement): whether a worker launch that names no machine, or `auto`, is placed by the console (`true`) or refused (`false`).
+- `answer_first_run_dialogs` is the boolean "atcd answers Claude's first-run dialogs to match the console's permission mode", and `dialog_owner_grace_minutes` the minutes, from 0 to 1440, a worker's dialog stays with its coordinator before the owner is told ([terminal.md](./terminal.md#first-run-dialogs)).
 - `command_wait_notice_minutes` is how long, in minutes from 0 to 1440, a coordinator's pending command (`atc command --when-idle`) waits before the console tells that coordinator once why it is not typed yet; 0 never tells ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle").
 - `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set), the console's version, and its build's `commit` and `built` date (`none` and `unknown` for a build without them). No other variable, and never a secret.
 - In a `PATCH`, `default_coordinator_machine` is a machine's ID or name; it is stored as the ID.

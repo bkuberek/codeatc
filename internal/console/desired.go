@@ -158,9 +158,14 @@ func (c *Console) desiredProjects(ctx context.Context, m store.Machine) ([]proto
 // the launch is accepted; the identity and the expiry are the session's own, so a stored item cannot disagree
 // with its row. An item that no longer validates is left out and logged, and the rest of the snapshot stands.
 // trust_own_dirs is the project's setting as it is now, not as it was when the launch was accepted, so a launch that
-// waits in the queue or for approval follows the owner turning it off (terminal.md, "First-run dialogs").
+// waits in the queue or for approval follows the owner turning it off (terminal.md, "First-run dialogs"). So is
+// answer_first_run_dialogs, the console's answer_first_run_dialogs setting.
 func (c *Console) desiredLaunches(ctx context.Context, m store.Machine) ([]protocol.LaunchItem, error) {
 	pending, err := c.st.DesiredLaunches(ctx, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := c.st.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +198,7 @@ func (c *Console) desiredLaunches(ctx context.Context, m store.Machine) ([]proto
 		if item.TrustOwnDirs, err = c.trustsOwnDirs(ctx, item.Project.ID, trust); err != nil {
 			return nil, err
 		}
+		item.AnswerFirstRunDialogs = settings.AnswerFirstRunDialogs
 		items = append(items, item)
 	}
 	return items, nil
