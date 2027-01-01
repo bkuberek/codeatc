@@ -88,6 +88,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(frame.width, frame.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
 							t.Fatal(err)
 						}
+						p.settleAfterFullscreen(frame.width, frame.height)
 						if page == "work" && frame.width == 844 && scheme == "light" && !fallback {
 							p.enterRadarFullscreen(true)
 							p.waitFor(`document.fullscreenElement===document.querySelector('.radar-max')`)
@@ -140,4 +141,21 @@ func (p *terminalPage) enterRadarFullscreen(keyboard bool) {
 		p.t.Fatal(err)
 	}
 	p.waitFor(radarFullscreenStarted)
+}
+
+// settleAfterFullscreen waits, once the radar has left full screen and the window is back to width × height, until the
+// page holds still: at that size, out of full screen, with a scroll position unchanged over two animation frames (the
+// wait runs once a frame). Leaving full screen ends at the page's next layout, where Chrome puts back the scroll
+// position from before full screen (an immersive frame had scrolled the frame to the window's top). A page opened
+// before that layout takes it over: the scroll position changes in the middle of the new page's first layout, or of a
+// hover update it starts, and Chrome's main thread then waits for a commit that its compositor never finishes, so the
+// page answers nothing more (X164).
+func (p *terminalPage) settleAfterFullscreen(width, height int64) {
+	p.t.Helper()
+	p.read(`window.__settled = null; 'ok'`)
+	p.waitFor(fmt.Sprintf(`(() => {
+  const s = window.__settled ||= {frames: 0}, now = [innerWidth, innerHeight, scrollX, scrollY].join();
+  s.frames = s.last === now ? s.frames + 1 : 0; s.last = now;
+  return !document.fullscreenElement && innerWidth === %d && innerHeight === %d && s.frames >= 2;
+ })()`, width, height))
 }
