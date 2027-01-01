@@ -552,7 +552,7 @@ Changes a release makes to what the owner sees, with no step to take unless the 
 
 Branch protection on `main` requires `tests`, `setup-local`, `hygiene` and `lint`. `tests` stands for the required test jobs, so adding or renaming one needs no change to branch protection. The independent `quarantine` jobs are deliberately excluded.
 
-**Reliable tests.** A test that waits waits on a condition it can observe, never on a fixed sleep, and a longer sleep or a larger timeout never fixes a flaky test. Before a pull request, `make stress` runs the Go tests the branch added or changed 20 times in a row, with the race detector, on two CPUs that busy loops keep loaded (`scripts/stress.sh`, [CONTRIBUTING.md, "Stress gate"](../../CONTRIBUTING.md#stress-gate)). A test counts as changed when a line of its function changed, or of a helper in its package's test files that it reaches.
+**Reliable tests.** In-flight kill-switch tests bound query-hook, handshake and completion waits with local deadlines. Cleanup disarms and releases hooks before server and store shutdown, including after failed assertions; asynchronous requests return errors to the test goroutine. A test that waits waits on a condition it can observe, never on a fixed sleep, and a longer sleep or a larger timeout never fixes a flaky test. Before a pull request, `make stress` runs the Go tests the branch added or changed 20 times in a row, with the race detector, on two CPUs that busy loops keep loaded (`scripts/stress.sh`, [CONTRIBUTING.md, "Stress gate"](../../CONTRIBUTING.md#stress-gate)). A test counts as changed when a line of its function changed, or of a helper in its package's test files that it reaches.
 
 ### Pull-request stress gate
 
