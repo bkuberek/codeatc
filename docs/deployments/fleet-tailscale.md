@@ -83,6 +83,14 @@ From one of your devices on the tailnet, open `https://alpha.example.ts.net` and
 
 A request that does not come through `tailscale serve` with your login is refused with `403 forbidden`, so the sign-in page itself only opens from your own devices.
 
+### On a phone
+
+To get alerts on a phone, install the console as an app. On Android, open the console in Chrome and choose **Install and create shortcut** in Chrome's menu, then **Install**, not **Create shortcut**. A shortcut opens in Chrome, and its alerts show as Chrome, with Chrome's icon. The installed app shows CodeATC's name and icon on its alerts and in Recents. It installs even though the console is reachable only on your tailnet: Chrome sends the app's name and icons to Google's installer itself. On iOS 16.4 or later, use Safari's **Add to Home Screen**.
+
+Then open the installed app and sign in if it asks. On the Settings page, under Web Push devices, press **Enable on this device** and allow notifications. If you enabled alerts from Chrome or from a shortcut before, remove the shortcut and enable the device again from the app.
+
+While the app is open, Android may show a notification from Chrome that says "Tap to copy the URL for this app". It belongs to Chrome, not to CodeATC. You can turn it off under that notification's category in Chrome's notification settings. CodeATC's alerts do not depend on it.
+
 ## 4. Join alpha
 
 On alpha, run the command setup printed:
