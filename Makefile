@@ -9,7 +9,7 @@ LDFLAGS := -s -w \
 
 CMDS := atc-tower atcd atc
 
-.PHONY: build test test-group test-browser test-quarantine stress lint fmt tidy clean snapshot hygiene
+.PHONY: cli-versions build test test-group test-browser test-quarantine stress lint fmt tidy clean snapshot hygiene
 
 build:
 	@mkdir -p bin
@@ -78,6 +78,11 @@ lint:
 # The hygiene check over the whole tree (deployment.md, "Hygiene check"), with the private denylist when one is
 # configured.
 HYGIENE_PATHS ?= .
+
+# The newest Claude Code and Codex releases next to the tested versions (CONTRIBUTING.md, "Weekly check"). It reads the
+# network and installs nothing.
+cli-versions:
+	go run ./cmd/atcd fixtures versions
 
 hygiene:
 	scripts/hygiene.sh $(HYGIENE_PATHS)

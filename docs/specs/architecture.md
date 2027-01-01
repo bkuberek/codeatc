@@ -147,6 +147,7 @@ internal/
   integration/     tests only: the console, atcd with discovery, real tmux and the fixtures, together
   fixtures/
     capture/       `atcd fixtures capture`, the fixture redactor and its check
+    upstream/      `atcd fixtures versions`: the latest released CLI versions next to `TestedVersions`
   setup/           `atc-tower setup`, `atcd setup` and their teardowns: the env files, the rendered units and the service managers (systemd, launchd)
   store/           database access (SQLite or Postgres) and embedded migrations
     storetest/     shared test helper: a real database of the run's backend, a fresh one per test
