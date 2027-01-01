@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,11 +18,17 @@ func TestNamesOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worktreeDialog, ok := tmux.ReadFirstRun(string(raw))
+	// The guard reads the directories the dialog names, so they exist: the capture's root is a temporary directory.
+	root := realTempDir(t) + "/"
+	for _, name := range []string{"wt", "wt2", "repo", "other"} {
+		if err := os.Mkdir(root+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worktreeDialog, ok := tmux.ReadFirstRun(strings.ReplaceAll(string(raw), "/home/user/development/example/", root))
 	if !ok {
 		t.Fatal("the capture is not a trust dialog")
 	}
-	root := "/home/user/development/example/"
 	worktree := workspace{dir: root + "wt", checkout: root + "repo"}
 	for _, c := range []struct {
 		name string
@@ -35,7 +42,7 @@ func TestNamesOwnDirectory(t *testing.T) {
 		{"another worktree", protocol.ModeWorktree, workspace{dir: root + "wt2", checkout: root + "repo"}, false},
 		{"a checkout launch", protocol.ModeCheckout, worktree, false},
 	} {
-		if got := namesOwnDirectory(protocol.LaunchItem{Mode: c.mode}, c.ws, worktreeDialog); got != c.want {
+		if got := namesOwnDirectory(context.Background(), protocol.LaunchItem{Mode: c.mode}, c.ws, worktreeDialog); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -94,7 +101,7 @@ func TestNamesOwnDirectoryThroughSymlinks(t *testing.T) {
 		{"a link, named as its parent", link, base, false},
 	} {
 		item, ws := checkout(c.dir)
-		if got := namesOwnDirectory(item, ws, trustScreen(t, c.named)); got != c.want {
+		if got := namesOwnDirectory(context.Background(), item, ws, trustScreen(t, c.named)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

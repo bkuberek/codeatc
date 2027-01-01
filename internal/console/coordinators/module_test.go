@@ -1132,7 +1132,12 @@ func TestProjectGoalValidation(t *testing.T) {
 					body["slug"], body["name"] = "invalid-goal", "Invalid goal"
 				}
 				got := r.do(method, target, body)
-				if got.status != http.StatusBadRequest || !bytes.Contains(got.body, []byte("coordinator_brief")) {
+				// The body decoder refuses a null character and names no field (X126); the size is the field's own check.
+				want := "coordinator_brief"
+				if tc.name == "null_character" {
+					want = "null character"
+				}
+				if got.status != http.StatusBadRequest || !bytes.Contains(got.body, []byte(want)) {
 					t.Fatalf("%s goal validation = %d %s", method, got.status, got.body)
 				}
 			}

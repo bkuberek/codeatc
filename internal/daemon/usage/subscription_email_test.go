@@ -471,14 +471,14 @@ func (h *codexHook) run(context.Context, []string) (codexAnswers, error) {
 	return h.answers, h.err
 }
 
-func newEmailRig(t *testing.T) *emailRig {
+func newEmailRig(t *testing.T, tweak ...func(*Options)) *emailRig {
 	t.Helper()
 	home := t.TempDir()
 	logs := &bytes.Buffer{}
-	r := newRig(t, func(o *Options) {
+	r := newRig(t, append([]func(*Options){func(o *Options) {
 		o.Home = home
 		o.Env = func(context.Context) ([]string, error) { return []string{"HOME=" + home}, nil }
-	})
+	}}, tweak...)...)
 	r.host.logger = slog.New(slog.NewTextHandler(&lockedWriter{w: logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e := &emailRig{rig: r, logs: logs, secret: strings.Repeat("ab", 32)}
 	e.claude.set(fixture(t, "claude-auth-status-max.json"), nil)

@@ -113,14 +113,39 @@ type source struct {
 	rows []protocol.SessionRow
 	// reads counts the delivery's snapshots: it takes one at the start of every pass.
 	reads atomic.Int64
+	// lagged is a change discovery has not seen yet: it shows in the snapshot from read lagAt on (changeAfter).
+	lagged func()
+	lagAt  int64
 }
 
 func (s *source) Run(ctx context.Context, _ daemon.Host) error { <-ctx.Done(); return nil }
 func (s *source) Summary() []protocol.SummarySession           { return nil }
 func (s *source) AssignLanes([]protocol.LaneAssignment)        {}
 func (s *source) Snapshot() ([]protocol.SessionRow, bool) {
-	s.reads.Add(1)
+	n := s.reads.Add(1)
+	s.mu.Lock()
+	if s.lagged != nil && n >= s.lagAt {
+		s.lagged()
+		s.lagged = nil
+	}
+	s.mu.Unlock()
 	return s.current(), true
+}
+
+// changeAfter changes a lane's row as discovery does, late: the delivery's next n snapshots still show the row as
+// it was, and the change shows from the one after. Discovery updates its snapshot only at the end of a cycle, which
+// takes half a second or more, so a command's effect reaches it well after the Enter.
+func (s *source) changeAfter(n int64, lane string, f func(*protocol.SessionRow)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lagAt = s.reads.Load() + n + 1
+	s.lagged = func() {
+		for i := range s.rows {
+			if string(s.rows[i].LaneID) == lane {
+				f(&s.rows[i])
+			}
+		}
+	}
 }
 
 func (s *source) current() []protocol.SessionRow {
@@ -180,11 +205,16 @@ type panes struct {
 	listing     []tmux.PaneInfo
 	lists       int
 	input       map[string]string
+	// view, when set, is the screen of a pane with nothing typed in it, in place of a bare prompt.
+	view string
 }
 
 func (p *panes) Screen(_ context.Context, target string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.view != "" && p.input[target] == "" {
+		return p.view, nil
+	}
 	return "❯ " + p.input[target], nil
 }
 

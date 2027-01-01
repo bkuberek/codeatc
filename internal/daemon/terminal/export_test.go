@@ -57,6 +57,9 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
 
+// LedgerEarlierCleanup is an earlier launch's pending child cleanup that an entry holds until it succeeds.
+type LedgerEarlierCleanup = earlierCleanup
+
 // Reap runs one upkeep pass synchronously.
 func (h *Handler) Reap() { h.reap(h.ctx) }
 
@@ -86,6 +89,13 @@ func (h *Handler) CleanupLockUsers(laneID string) int {
 
 // FinishCleanup runs finishCleanup: the retry of a pending child cleanup, with the entry as the caller read it.
 func (h *Handler) FinishCleanup(e LedgerEntry) bool { return h.finishCleanup(h.ctx, e) }
+
+// OnWatchReports sets a function a start watch runs once it holds the lane's cleanup lock and has found the launch
+// still its to report, right before it reports the CLI dead. Set it before the launch.
+func (h *Handler) OnWatchReports(hook func(laneID string)) { h.watchReports = hook }
+
+// StopKey is the journal key a stop of the lane's generation is applied under.
+func StopKey(laneID string, generation int) string { return stopKey(laneID, generation) }
 
 // OnRemovalLocking sets a function an owner's worktree removal runs before it takes the removal locks.
 func (h *Handler) OnRemovalLocking(hook func(laneID string)) { h.removalLocking = hook }

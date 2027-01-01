@@ -257,7 +257,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 		name          string
 		width, height int64
 		mobile        bool
-	}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
+	}{{"wide", 2560, 1440, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
 		t.Run(size.name, func(t *testing.T) {
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 				chromedp.WindowSize(int(size.width), int(size.height)))
@@ -539,8 +539,16 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
 			waitFor(`document.querySelector('.radar-items').open && document.querySelector('.radar-reading').open && (document.querySelector('.radar-panel-wide') ? getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2 : getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length !== 2)`)
 
-			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
+			// Row hover selects the corresponding blip in a two-column panel; in a one-column panel, where the card would move
+			// the row from under the pointer, it selects nothing and the click does. Arrow-key selection highlights its row.
 			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+			if hovered, err := chromedp.Run(ctx, evaluate[string](`(document.querySelector('.radar-panel-wide') ? 'wide ' : 'narrow ') + String(!!document.querySelector('.radar-item[aria-pressed=true]'))`)); err != nil {
+				t.Fatal(err)
+			} else if hovered == "narrow true" {
+				t.Error("a hover over a row of a one-column panel selected it")
+			} else if hovered == "narrow false" {
+				eval(`document.querySelector('.radar-item').click()`)
+			}
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
 			eval(`document.querySelector('.radar-scope').focus()`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
@@ -633,13 +641,13 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// Nothing waits under a filter that shows only done items: the control is a dim 0 named "Nothing needs your attention", and
-			// with the panel hidden a press opens it on Needs attention, which says so.
+			// Nothing waits under a filter that shows only done items: the attention count goes (its name is "Nothing needs your
+			// attention"), and with the panel hidden Details opens it on Needs attention, which says so.
 			eval(workFilterJS("state", "done"))
 			waitFor(`document.querySelector('.radar-attention-empty') && document.querySelector('.radar-attention-toggle') === window.__attn && ` + attentionControlIs("none") + ` && window.__attn.getAttribute('aria-label') === 'Nothing needs your attention'`)
 			eval(`__browserClick(window.__details)`)
 			waitFor(`document.querySelector('.radar-panel').hidden && ` + attentionControlIs("none"))
-			eval(`__browserClick(window.__attn)`)
+			eval(`__browserClick(window.__details)`)
 			waitFor(`(() => { const p = document.querySelector('.radar-panel'), n = document.querySelector('.radar-needs').getBoundingClientRect(), e = document.querySelector('.radar-attention-empty');
 				return !p.hidden && getComputedStyle(p).display !== 'none' && window.__details.getAttribute('aria-expanded') === 'true' && e.textContent === 'Nothing needs attention.' &&
 					n.height > 0 && n.top < innerHeight && n.bottom > 0; })() && ` + attentionControlIs("none"))
@@ -792,7 +800,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait(".color-field + .field-error")
 			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			layoutOK, err := chromedp.Run(ctx, evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 11 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			layoutOK, err := chromedp.Run(ctx, evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 12 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}

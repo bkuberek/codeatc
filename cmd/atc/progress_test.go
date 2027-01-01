@@ -97,3 +97,10 @@ func TestProgressSaysWhatTheSessionWorksOn(t *testing.T) {
 		t.Errorf("an older atcd: status %d, stderr %q", status, stderr)
 	}
 }
+
+func TestProgressHelpNamesControlCharacters(t *testing.T) {
+	status, stdout, _ := atc("progress", "--help")
+	if status != exitOK || !strings.Contains(stdout, "no control character") {
+		t.Errorf("atc progress --help = %d %q", status, stdout)
+	}
+}

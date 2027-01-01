@@ -1,0 +1,30 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 18,
+  "created_by_cli_version": "0.180.0",
+  "running_cli_version": "codex-cli 0.180.0",
+  "lock_present": true,
+  "case": "dormant-daemon-thread",
+  "os": "linux",
+  "note": "a daemon thread running a turn with no client (an IDE, say): a session while the turn runs, ended as dormant 30 minutes after its last rollout append",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle",
+  "locks": [
+    {
+      "rollout": "rollout.jsonl",
+      "holders": [
+        3529100
+      ]
+    }
+  ],
+  "steps_seconds": [
+    0,
+    1860
+  ]
+}

@@ -220,3 +220,47 @@ func TestACleanupRetryForAForgottenLaneRunsNothing(t *testing.T) {
 		t.Fatalf("the retry for a forgotten lane stopped %v", s.stopped)
 	}
 }
+
+// TestAStopAfterTheStartWatchReportedTheCLIDeadWritesNoSecondEnd holds the start watch after it has found the launch
+// its to report, with the lane's cleanup lock held, until a stop of the lane waits for that lock: the watch reports
+// the CLI as exited at start, and the stop that follows cleans the children once and writes no session.stopped.
+func TestAStopAfterTheStartWatchReportedTheCLIDeadWritesNoSecondEnd(t *testing.T) {
+	s := &isolatedScopes{units: map[int]string{}, alive: map[string]bool{}}
+	r := newRig(t, func(o *rigOptions) {
+		o.scopes = s
+		for at := 100 * time.Millisecond; at <= 30*time.Second; at += 100 * time.Millisecond {
+			o.timing.StartWatch = append(o.timing.StartWatch, at)
+		}
+	})
+	var stop protocol.StopItem
+	stopReady := make(chan struct{})
+	r.handler.OnWatchReports(func(laneID string) {
+		<-stopReady
+		r.applyStop(stop)
+		testwait.Until(30*time.Second, 10*time.Millisecond, func() bool { return r.handler.CleanupLockUsers(laneID) > 1 })
+	})
+	item := r.launchItem(r.newRepo("alpha"))
+	started := r.launched(item)
+	stop = stopItem(item, started, protocol.StopKill)
+	close(stopReady)
+	// The CLI dies on its own, in its start watch.
+	if err := syscall.Kill(started.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	r.waitEvent(protocol.EventSessionLaunchFailed, 1)
+	key := terminal.StopKey(item.LaneID, item.Generation)
+	waitFor(t, "the stop to be applied", func() bool {
+		return r.host.outcome(key) != "" && !r.handler.Stopping(item.LaneID, 0)
+	})
+	if got := len(r.events.ofType(protocol.EventSessionStopped)); got != 0 {
+		t.Errorf("the stop wrote %d session.stopped after the watch's session.launch_failed", got)
+	}
+	if got := len(r.events.ofType(protocol.EventSessionLaunchFailed)); got != 1 {
+		t.Errorf("%d session.launch_failed, want 1", got)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.stopped) != 1 || s.stopped[0] != s.units[started.PID] {
+		t.Errorf("scope stops = %v, want the lane's scope once", s.stopped)
+	}
+}

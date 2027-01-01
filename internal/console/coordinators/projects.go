@@ -71,6 +71,15 @@ type ProjectView struct {
 	// DoneKeepDays and DoneMaxItems are the Work page's archive of done items (work.md, "The Work page").
 	DoneKeepDays int `json:"done_keep_days"`
 	DoneMaxItems int `json:"done_max_items"`
+	// The stream settings (data-model.md, "Workstreams") and the project.s streams in their order.
+	StreamsFromTracker   string       `json:"streams_from_tracker"`
+	StreamSkip           []string     `json:"stream_skip"`
+	LeadsAllowed         bool         `json:"leads_allowed"`
+	LeadDepth            int          `json:"lead_depth"`
+	MaxLeads             int          `json:"max_leads"`
+	MaxLeadsPerStream    int          `json:"max_leads_per_stream"`
+	StandingLeadsAllowed bool         `json:"standing_leads_allowed"`
+	Streams              []StreamView `json:"streams"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -194,6 +203,10 @@ func (m *Module) projectViews(ctx context.Context, projects []store.Project, nam
 	if err != nil {
 		return nil, err
 	}
+	streams, err := m.streamViews(ctx, projects)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range projects {
 		v, err := m.baseProjectView(ctx, p, names)
 		if err != nil {
@@ -204,6 +217,9 @@ func (m *Module) projectViews(ctx context.Context, projects []store.Project, nam
 		}
 		if v.Roles = roles[p.ID]; v.Roles == nil {
 			v.Roles = []RoleView{}
+		}
+		if list := streams[p.ID]; list != nil {
+			v.Streams = list
 		}
 		if v.failedLane != "" {
 			lanes = append(lanes, v.failedLane)
@@ -242,7 +258,10 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		AllowedMachines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 		ClaudePermissionMode: p.ClaudePermissionMode, CodexPermissionMode: p.CodexPermissionMode, Color: p.Color,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt, CoordinatorRestartResume: p.CoordinatorRestartResume,
-		TrustOwnWorktrees: p.TrustOwnWorktrees, DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
+		TrustOwnWorktrees:  p.TrustOwnWorktrees,
+		StreamsFromTracker: p.StreamsFromTracker, StreamSkip: nonNilStrings(p.StreamSkip), LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth,
+		MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream, StandingLeadsAllowed: p.StandingLeadsAllowed, Streams: []StreamView{},
+		DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -434,6 +453,14 @@ type projectInput struct {
 	// DoneKeepDays is "Keep done items on the board for N days", and DoneMaxItems "Show at most M done items".
 	DoneKeepDays *int `json:"done_keep_days"`
 	DoneMaxItems *int `json:"done_max_items"`
+	// The stream settings (data-model.md, "Workstreams").
+	StreamsFromTracker   *string   `json:"streams_from_tracker"`
+	StreamSkip           *[]string `json:"stream_skip"`
+	LeadsAllowed         *bool     `json:"leads_allowed"`
+	LeadDepth            *int      `json:"lead_depth"`
+	MaxLeads             *int      `json:"max_leads"`
+	MaxLeadsPerStream    *int      `json:"max_leads_per_stream"`
+	StandingLeadsAllowed *bool     `json:"standing_leads_allowed"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -782,7 +809,10 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
-		TrustOwnWorktrees: in.TrustOwnWorktrees, DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
+		TrustOwnWorktrees:  in.TrustOwnWorktrees,
+		StreamsFromTracker: in.StreamsFromTracker, StreamSkip: in.StreamSkip, LeadsAllowed: in.LeadsAllowed, LeadDepth: in.LeadDepth,
+		MaxLeads: in.MaxLeads, MaxLeadsPerStream: in.MaxLeadsPerStream, StandingLeadsAllowed: in.StandingLeadsAllowed,
+		DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {

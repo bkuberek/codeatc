@@ -107,7 +107,7 @@ func (h *Host) CheckUnit(s deploy.Service) error {
 }
 
 // Install renders the unit, writes it when it differs from the installed one, and enables and starts the service,
-// restarting it when it runs and its unit or env file changed in this run (deployment.md, "atc-tower setup local",
+// restarting it when it runs and configuration changes remain unapplied (deployment.md, "atc-tower setup local",
 // step 5).
 func (h *Host) Install(ctx context.Context, u Unit, envChanged bool) (Outcome, error) {
 	path := h.UnitPath(u.Service)
@@ -125,11 +125,47 @@ func (h *Host) Install(ctx context.Context, u Unit, envChanged bool) (Outcome, e
 			return "", Failf("make %s: %v", filepath.Dir(log), err)
 		}
 	}
+	unitMarker, envMarker := unitPendingMarker(u.EnvFile), envPending(u.EnvFile)
+	// An earlier build kept the marker beside the unit, where the service manager scans; drop it, and keep its work.
+	oldMarker := path + ".pending-apply"
+	if old, err := pending(oldMarker); err != nil {
+		return "", err
+	} else if old {
+		if _, err := WriteFile(unitMarker, []byte("pending\n"), 0o600, 0o700); err != nil {
+			return "", err
+		}
+	}
+	if err := clearPending(oldMarker); err != nil {
+		return "", err
+	}
+	if err := markPendingChange(path, content, unitMarker); err != nil {
+		return "", err
+	}
+	if envChanged {
+		if _, err := WriteFile(envMarker, []byte("pending\n"), 0o600, 0o700); err != nil {
+			return "", err
+		}
+	}
+	unitPending, err := pending(unitMarker)
+	if err != nil {
+		return "", err
+	}
+	envPending, err := pending(envMarker)
+	if err != nil {
+		return "", err
+	}
 	written, err := WriteFile(path, content, 0o644, 0o755)
 	if err != nil {
 		return "", err
 	}
-	return h.Manager().Apply(ctx, u.Service, written, written || envChanged)
+	outcome, err := h.Manager().Apply(ctx, u.Service, written || unitPending, written || unitPending || envChanged || envPending)
+	if err != nil {
+		return "", err
+	}
+	if err := clearPending(unitMarker, envMarker); err != nil {
+		return "", err
+	}
+	return outcome, nil
 }
 
 // Uninstall stops the service and removes its unit, and reports whether there was one. A unit that is not setup's
@@ -141,8 +177,11 @@ func (h *Host) Uninstall(ctx context.Context, s deploy.Service) (bool, error) {
 	case err != nil:
 		return false, err
 	case !exists:
-		return false, nil
+		return false, h.clearServicePending(s)
 	case !owned:
+		if err := h.clearServicePending(s); err != nil {
+			return false, err
+		}
 		return false, NotOurs(path, s.Writer)
 	}
 	manager := h.Manager()
@@ -152,7 +191,10 @@ func (h *Host) Uninstall(ctx context.Context, s deploy.Service) (bool, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, Failf("remove %s: %v", path, err)
 	}
-	return true, manager.Removed(ctx)
+	if err := manager.Removed(ctx); err != nil {
+		return true, err
+	}
+	return true, h.clearServicePending(s)
 }
 
 // LinkLab makes lab, the CLI's name before the rename to CodeATC, a symbolic link to atc in the directory of self,
@@ -208,4 +250,16 @@ func (h *Host) Linger() bool {
 	}
 	_, err := os.Stat(filepath.Join("/var/lib/systemd/linger", user))
 	return err == nil
+}
+
+// clearServicePending forgets unapplied work after uninstall, including an interrupted install.
+func (h *Host) clearServicePending(s deploy.Service) error {
+	paths := []string{h.UnitPath(s) + ".pending-apply"}
+	switch s.Name {
+	case deploy.Atcd.Name:
+		paths = append(paths, envPending(h.LabdServiceEnv()), unitPendingMarker(h.LabdServiceEnv()))
+	case deploy.Console.Name:
+		paths = append(paths, envPending(h.ConsoleEnvFile()), unitPendingMarker(h.ConsoleEnvFile()))
+	}
+	return clearPending(paths...)
 }

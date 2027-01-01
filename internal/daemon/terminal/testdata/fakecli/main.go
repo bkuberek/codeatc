@@ -45,6 +45,8 @@ const (
 	// fakeTrustRepoEnv the repository it names above it, as Claude Code does for a worktree ("Trust this repository?").
 	fakeTrustPathEnv = "ATC_FAKE_TRUST_PATH"
 	fakeTrustRepoEnv = "ATC_FAKE_TRUST_REPO"
+	// fakeTrustBorderEnv, when set, adds a path row that holds only the box border, below the paths.
+	fakeTrustBorderEnv = "ATC_FAKE_TRUST_BORDER"
 	// fakeTrustStuckEnv, when set, makes Enter on "Yes" leave the trust dialog as it is, and fakeKeysEnv names a file
 	// the fake appends each key it reads to, one name a line, in "trust" and "adddir" modes.
 	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
@@ -280,6 +282,9 @@ func awaitTrust(path, repo string) bool {
 	what, paths := "folder", " "+path+"\r\n"
 	if repo != "" {
 		what, paths = "repository", " "+repo+"\r\n Opened from "+path+"\r\n"
+	}
+	if os.Getenv(fakeTrustBorderEnv) != "" {
+		paths += " │\r\n"
 	}
 	yes, stuck := false, os.Getenv(fakeTrustStuckEnv) != ""
 	draw := func() {

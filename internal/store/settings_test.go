@@ -17,7 +17,7 @@ func TestSettingsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true, AutoPlacement: true,
-		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true}
+		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: 10}
 	if s != want || len(set) != 0 {
 		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
 	}
@@ -116,15 +116,17 @@ func TestChangeSettingsRefusesBadValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, patch := range map[string]map[string]any{
-		"unknown key":           {"colour": "blue"},
-		"cap out of range":      {store.SettingDefaultWorkerCap: 101},
-		"cap of the wrong type": {store.SettingDefaultWorkerCap: "4"},
-		"floor above 1 TiB":     {store.SettingMemoryFloorBytes: int64(1<<40 + 1)},
-		"zone reset":            {store.SettingTimeZone: nil},
-		"zone Local":            {store.SettingTimeZone: "Local"},
-		"zone unknown":          {store.SettingTimeZone: "Mars/Olympus"},
-		"revoked machine":       {store.SettingDefaultCoordinatorMachine: revoked.ID},
-		"unknown machine":       {store.SettingDefaultCoordinatorMachine: "01JE00000000000000000NOPE0"},
+		"unknown key":             {"colour": "blue"},
+		"cap out of range":        {store.SettingDefaultWorkerCap: 101},
+		"cap of the wrong type":   {store.SettingDefaultWorkerCap: "4"},
+		"floor above 1 TiB":       {store.SettingMemoryFloorBytes: int64(1<<40 + 1)},
+		"wait notice above a day": {store.SettingCommandWaitNoticeMinutes: 1441},
+		"wait notice below 0":     {store.SettingCommandWaitNoticeMinutes: -1},
+		"zone reset":              {store.SettingTimeZone: nil},
+		"zone Local":              {store.SettingTimeZone: "Local"},
+		"zone unknown":            {store.SettingTimeZone: "Mars/Olympus"},
+		"revoked machine":         {store.SettingDefaultCoordinatorMachine: revoked.ID},
+		"unknown machine":         {store.SettingDefaultCoordinatorMachine: "01JE00000000000000000NOPE0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := f.ChangeSettings(f.ctx, patch, owner, nil); !errors.Is(err, store.ErrInvalid) {

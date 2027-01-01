@@ -1,0 +1,27 @@
+{
+  "pid": 3529705,
+  "sessionId": "8ecedb48-9f11-428c-87de-d7907e03439d",
+  "cwd": "/tmp/p766256/p1802b4/p3624f7/p457140/p582815/p1641ec",
+  "startedAt": 1764180245320,
+  "procStart": "8738384",
+  "version": "2.1.353",
+  "peerProtocol": 1,
+  "peerFeatures": [
+    "notify_idle",
+    "reply_across_default_dirs",
+    "artifact_yield",
+    "stops_memory_move"
+  ],
+  "kind": "interactive",
+  "entrypoint": "cli",
+  "pidDomain": "linux:03deb57335ea470fd68848d117ec44e8:pid:[4026531836]",
+  "asksForConvertedSkills": false,
+  "tmux": "p0bf3fe:@0.%0",
+  "messagingSocketPath": "/run/user/1000/cc-socks/3529705.sock",
+  "name": "<redacted>",
+  "nameSource": "auto",
+  "nameSince": 1764180282196,
+  "status": "busy",
+  "updatedAt": 1764180311457,
+  "statusUpdatedAt": 1764180311457
+}

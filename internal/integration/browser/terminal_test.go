@@ -102,6 +102,9 @@ func (w *terminalWorld) openTerminalPage(t *testing.T, path, size, scheme string
 	t.Cleanup(cancel)
 	var mu sync.Mutex
 	var errs []string
+	if _, err := tracePage(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
 			mu.Lock()
@@ -564,5 +567,35 @@ func TestThePaneViewSendsALineOnce(t *testing.T) {
 				t.Errorf("page errors: %v", errs)
 			}
 		})
+	}
+}
+
+// Lines queued when the socket drops come back into the compose line in the order they were sent when
+// the socket drops before their turn (X138), not reversed.
+func TestTheTerminalComposeLineRestoresQueuedLinesInOrder(t *testing.T) {
+	path := chromium(t)
+	w := newTerminalWorld(t, `"terminals"`)
+	cookie := w.signIn()
+	p := w.openTerminalPage(t, path, "phone", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+	if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2)),
+		chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: socketSpy})
+			return err
+		})); err != nil {
+		t.Fatal(err)
+	}
+	p.navigate(w.base + "/terminal?lane=" + w.session.LaneID)
+	const status = `document.querySelector('.term-status').textContent`
+	if err := chromedp.Do(p.ctx, poll(`document.querySelector('.term-compose-input') && `+status+` === 'Attached'`)); err != nil {
+		t.Fatalf("%v; page errors: %v", err, p.errs())
+	}
+	// Three lines go in one task and queue; the socket drops
+	// in the same task, before the first one's turn.
+	p.read(`(() => { window.blockSockets = true; const input = document.querySelector('.term-compose-input'), send = document.querySelector('.term-compose button');
+  for (const text of ['first', 'second', 'third']) { input.value = text; send.click(); }
+  const ws = window.sockets[window.sockets.length - 1], dropped = ws.onclose; ws.onclose = null; ws.close(); dropped({code: 1006}); return ''; })()`)
+	p.waitFor(`document.querySelector('.term-compose-input').value === 'first\nsecond\nthird'`)
+	if errs := p.errs(); len(errs) > 0 {
+		t.Errorf("page errors: %v", errs)
 	}
 }

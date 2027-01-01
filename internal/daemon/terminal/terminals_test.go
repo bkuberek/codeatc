@@ -19,13 +19,17 @@ func shellRig(t *testing.T) (*rig, *atomic.Int64) {
 
 // shellRigWith is shellRig with the handler's timing.
 func shellRigWith(t *testing.T, timing terminal.Timing) (*rig, *atomic.Int64) {
-	r := newRig(t, func(o *rigOptions) { o.noBind = true; o.timing = timing })
+	return bindShellRig(t, newRig(t, func(o *rigOptions) { o.noBind = true; o.timing = timing }), "echo ready-$ATC_MACHINE-$ATC_TERMINAL_ID")
+}
+
+// bindShellRig gives an unbound rig a login shell that runs the line, then an interactive shell, and binds it.
+func bindShellRig(t *testing.T, r *rig, line string) (*rig, *atomic.Int64) {
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixMilli())
 	r.cfg.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
 
 	path := filepath.Join(r.bin, "login")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = -l ] || exit 1\necho ready-$ATC_MACHINE-$ATC_TERMINAL_ID\nexec /bin/sh -i\n"), 0700); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = -l ] || exit 1\n"+line+"\nexec /bin/sh -i\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	r.cfg.Run = func(_ context.Context, name string, _ ...string) ([]byte, error) {

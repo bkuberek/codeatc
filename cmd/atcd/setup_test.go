@@ -86,7 +86,7 @@ func TestSetupJoinsInstallsAndTearsDown(t *testing.T) {
 	// Teardown --purge removes atcd's files one by one, and nothing it does not know.
 	state := filepath.Join(box.Home, ".local", "state", "atcd")
 	for _, file := range []string{"journal.db", "journal.db-wal", "journal.db.replaced-1700000000000", "lanes.json",
-		"terminals.json", "launch/01J/prompt.md", "attachments/01M/report.md", "uploads/01N/photo.png", "claude-limits/abc.json", "atcd.lock"} {
+		"terminals.json", "claude-session-logins.json", ".claude-session-logins.json-1", "launch/01J/prompt.md", "attachments/01M/report.md", "uploads/01N/photo.png", "claude-limits/abc.json", "pane-env/env-123456", "pane-env/env-654321.tmp", "atcd.lock"} {
 		touch(t, filepath.Join(state, file))
 	}
 	touch(t, filepath.Join(state, "notes.txt"))
@@ -155,6 +155,19 @@ func TestSetupRefusesBeforeItJoins(t *testing.T) {
 		t.Errorf("a bad ATCD_LOG_LEVEL: %d %s", status, stderr)
 	}
 	t.Setenv("ATCD_LOG_LEVEL", "")
+	for _, tc := range []struct{ key, value string }{
+		{envForwardEndpoint, "not-a-url"}, {envCcusage, "relative-command"}, {envOTLPAddr, "0.0.0.0:7319"},
+	} {
+		t.Setenv(tc.key, tc.value)
+		if status, _, stderr := atcd(t, "setup", "--name", "beta", joinString); status != 2 || !strings.Contains(stderr, tc.key) || strings.Contains(stderr, tc.value) {
+			t.Errorf("invalid %s: status %d", tc.key, status)
+		}
+		if _, err := os.Stat(filepath.Join(box.Home, ".config", "atcd", "service.env")); !os.IsNotExist(err) {
+			t.Fatal("invalid configuration was saved")
+		}
+		t.Setenv(tc.key, "")
+	}
+
 	if status, _, stderr := atcd(t, "setup", "--name", "auto", joinString); status != 2 || !strings.Contains(stderr, "auto and any are reserved") {
 		t.Errorf("a reserved name: %d %s", status, stderr)
 	}

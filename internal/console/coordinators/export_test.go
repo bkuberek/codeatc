@@ -87,6 +87,22 @@ func CommandFires(m *Module) int64 { return m.commandFires.Load() }
 // WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
 func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
 
+// WithStageHook sets a function called as each stage of the loop begins, inside the stage's guard, so a test can
+// make a stage panic.
+func WithStageHook(f func(ctx context.Context, stage string)) Option {
+	return func(m *Module) { m.stageHook = f }
+}
+
+// SuperviseAll runs one tick.
+func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
+
+// SuperviseRead runs the supervisor's step for one project with the project, its roles and hands-off as superviseAll
+// read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
+// owner commits in between reaches the step only through what the step reads again itself.
+func SuperviseRead(ctx context.Context, m *Module, p store.Project, roles []store.Role, handsOff bool) error {
+	return m.supervise(ctx, p, handsOff, roles)
+}
+
 // SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
 // read them. A panic is returned as an error, so a test reports it instead of crashing.
 func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff bool) (err error) {
@@ -98,5 +114,10 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 	return m.supervise(ctx, p, handsOff, nil)
 }
 
-// SuperviseRecovered runs f as superviseAll runs one project's step: a panic becomes an error.
-func SuperviseRecovered(m *Module, f func() error) error { return m.recovered(f) }
+// ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
+// command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.
+func ArmCommandTimer(m *Module) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.armCommandTimerLocked()
+}
