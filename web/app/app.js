@@ -8,13 +8,13 @@
   var h = U.h;
 
   var NAV = [
-    ['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/machines', 'Machines', 'machines'],
-    ['#/inbox', 'Inbox', 'inbox'], ['#/approvals', 'Approvals', 'approvals'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'], ['#/switches', 'Switches', 'switches'],
+    ['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/approvals', 'Approvals', 'approvals'], ['#/machines', 'Machines', 'machines'],
+    ['#/inbox', 'Inbox', 'inbox'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'], ['#/switches', 'Switches', 'switches'],
     ['#/settings', 'Settings', 'settings'],
   ];
   // The tabs of a phone, and the sections of its More menu.
-  var TABS = [['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/inbox', 'Inbox', 'inbox'], ['#/machines', 'Machines', 'machines']];
-  var MORE = [['#/approvals', 'Approvals', 'approvals'], ['#/threads', 'Threads', 'threads'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'],
+  var TABS = [['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/inbox', 'Inbox', 'inbox'], ['#/approvals', 'Approvals', 'approvals']];
+  var MORE = [['#/machines', 'Machines', 'machines'], ['#/threads', 'Threads', 'threads'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'],
     ['#/switches', 'Switches', 'switches'], ['#/settings', 'Settings', 'settings']];
 
   // The routes, in the order they are tried. A view is called with the main element and the named parts of the path.
@@ -107,9 +107,7 @@
     // openMore shows the sections the tab bar has no room for, who is signed in, and signing out.
     function openMore() {
       var items = MORE.map(function (m) {
-        var count = m[2] === 'approvals' ? counts.approvals : 0;
-        return h('a', { class: 'sheet-item', href: m[0] }, UI.icon(m[2]), h('span', { class: 'grow', text: m[1] }),
-          count ? h('span', { class: 'nav-badge', text: count > 99 ? '99+' : String(count) }) : null);
+        return h('a', { class: 'sheet-item', href: m[0] }, UI.icon(m[2]), h('span', { class: 'grow', text: m[1] }));
       });
       UI.sheet('More', h('div', { class: 'sheet-menu' },
         h('div', { class: 'sheet-account' },
@@ -135,7 +133,7 @@
       });
     }
     // The inbox's badge counts the messages to the owner that the owner has not read; its tooltip also says how many
-    // instructions wait for an answer. The More tab carries the pending approvals and the requests at the owner, since Approvals is in its menu.
+    // instructions wait for an answer. Approvals' badge counts the pending approvals and the requests at the owner; its tooltip says so.
     function refreshBadges() {
       // since is when this read began; an answer older than the one shown is dropped.
       var since = Date.now();
@@ -149,7 +147,7 @@
         navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
       }, function () { /* a failed read keeps the count the page shows; only a newer answer changes it */ });
-      // The badge of Approvals and of More is the launch approvals pending plus the requests at the owner
+      // The badge of Approvals is the launch approvals pending plus the requests at the owner
       // (owner-requests.md, "The Approvals page"); either read that fails counts as none.
       Promise.all([
         API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
@@ -157,7 +155,9 @@
       ]).then(function (n) {
         counts.approvals = root.LabRequests.badgeCount(n[0], n[1]);
         setBadge('approvals', counts.approvals);
-        setBadge('more', counts.approvals);
+        var tip = counts.approvals + ' pending';
+        navLinks.approvals.title = 'Approvals, ' + tip;
+        tabLinks.approvals.title = tip;
       });
     }
     // The inbox's count also shows on the tab and the app icon while the owner's unread_badge setting is on
