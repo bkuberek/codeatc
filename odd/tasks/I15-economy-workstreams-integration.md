@@ -115,6 +115,8 @@ The stress gate plans a pull request's changed tests in at most eight chunks per
 
 - **Main merged in again.** Three files conflicted, and each keeps both sides. console-api.md keeps W2's Streams sector mode beside main's rim labels. `radar.js` exports main's zoom placement and W2's `streamSectors`. `sessions.js` keeps W2's stream sectors and sub-line beside main's compaction mark, and main's legend groups keep their open state when the sector mode changes.
 - **Renumbering.** The migrations moved up one, 0056 to 0060 becoming 0057 to 0061, with every reference in data-model.md, roles.md, the store's comments and the schema tests. Their SQL is unchanged.
+- **X166 on main.** Main's 0056 (the worker cap ceiling) came in through the two earlier branches. Here its stream cap meets W3 and W4a's leads, and both are kept: a stream's `max_workers` checks the `project_worker_cap_max` setting while its `lead` takes `none`, `standing` or `on_demand`; a new stream checks the ceiling before the standing lead; the stream form has the ceiling's help beside the Lead select, and a stream card its cap badge beside the lead badges. W2 and X166 had each declared the same `rig.stream` test helper, and the package keeps W2's. X166's 0056 migration test also adds and drops `sessions.lead` (0060), which the store reads.
+- **Tests on this branch.** `node --test web/app/*.test.js` passed 598 tests. `go test -race` on Postgres passed every package but the three that fail the same way on main on the test machine (`internal/console/terminal`, `internal/integration`, `internal/daemon/work/files`). The migration tests and `internal/console/coordinators` passed on SQLite and Postgres after the two test fixes above.
 
 ## Not done
 
