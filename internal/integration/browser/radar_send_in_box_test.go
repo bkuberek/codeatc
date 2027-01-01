@@ -68,7 +68,16 @@ func TestRadarBroadcastSendInBox(t *testing.T) {
 			if title := p.read(`document.querySelector('dialog.bc-confirm h2').textContent`); !strings.HasPrefix(title, "Send to 4 sessions") {
 				t.Errorf("the confirmation after Ctrl+Enter = %q", title)
 			}
+			// Escape closes the dialog. In real full screen some browsers (Chrome 159) take that first Escape to leave
+			// full screen instead, and the dialog never sees it: then the next one closes the dialog.
+			full := p.read(`String(!!document.fullscreenElement)`) == "true"
 			p.keys(kb.Escape)
+			if full {
+				p.waitFor(`!document.querySelector('dialog.bc-confirm') || !document.fullscreenElement`)
+				if p.read(`String(!!document.querySelector('dialog.bc-confirm'))`) == "true" {
+					p.keys(kb.Escape)
+				}
+			}
 			p.waitFor(`!document.querySelector('dialog.bc-confirm')`)
 
 			// With nothing to send, Ctrl+Enter asks for nothing, and Send is off.
