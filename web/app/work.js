@@ -57,9 +57,9 @@
   }
 
   // MULTI are the filters that take several values: an item passes one when it has any of its values.
-  var MULTI = ['lane', 'state', 'label', 'assignee'];
+  var MULTI = ['lane', 'stream', 'state', 'label', 'assignee'];
 
-  function defaultPrefs() { return { mode: '', text: '', state: [], label: [], assignee: [], lane: [], session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
+  function defaultPrefs() { return { mode: '', text: '', state: [], label: [], assignee: [], lane: [], stream: [], group: '', sectors: '', session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
 
   // chosen is a multi-value filter's values: an array of non-empty strings, from an array or an earlier version's single
   // value ('' is no choice); anything else is no choice.
@@ -109,23 +109,27 @@
   // filterCount is how many filters have a choice, the radar's Filters badge: a multi-value filter counts once, however
   // many values it has.
   function filterCount(f) {
-    return [(f.text || '').trim(), chosen(f.state).length, chosen(f.label).length, chosen(f.assignee).length, chosen(f.lane).length,
+    return [(f.text || '').trim(), chosen(f.state).length, chosen(f.label).length, chosen(f.assignee).length, chosen(f.lane).length, chosen(f.stream).length,
       f.session, f.ready].filter(Boolean).length;
   }
 
   function savePrefs(storage, p) {
-    try { if (storage) storage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (e) { /* private mode */ }
+    // A key that starts with _ is the page's own state for this draw, never a preference.
+    var kept = {};
+    Object.keys(p).forEach(function (k) { if (k.charAt(0) !== '_') kept[k] = p[k]; });
+    try { if (storage) storage.setItem(PREFS_KEY, JSON.stringify(kept)); } catch (e) { /* private mode */ }
   }
 
   // matches says whether an item passes the filters: every filter with a choice, and of a multi-value filter any value.
   function matches(item, f) {
     var text = (f.text || '').trim().toLowerCase();
     if (text && (item.id + ' ' + (item.title || '')).toLowerCase().indexOf(text) < 0) return false;
-    var states = chosen(f.state), labels = chosen(f.label), assignees = chosen(f.assignee), laneKeys = chosen(f.lane);
+    var states = chosen(f.state), labels = chosen(f.label), assignees = chosen(f.assignee), laneKeys = chosen(f.lane), streams = chosen(f.stream);
     if (states.length && states.indexOf(item.state) < 0) return false;
     if (labels.length && !(item.labels || []).some(function (l) { return labels.indexOf(l) >= 0; })) return false;
     if (assignees.length && assignees.indexOf(item.assignee) < 0) return false;
-    if (laneKeys.length && laneKeys.indexOf(laneKey(item)) < 0) return false;
+    if (laneKeys.length && laneKeys.indexOf(laneKey(item, f._streams)) < 0) return false;
+    if (streams.length && streams.indexOf(item.stream || NO_STREAM) < 0) return false;
     var n = (item.sessions || []).length;
     if (f.session === 'has' && !n) return false;
     if (f.session === 'none' && n) return false;
@@ -232,6 +236,13 @@
     });
   }
 
+  // listShown is what List draws: the filtered items, with the canceled ones left out unless the state filter's choices
+  // include Canceled, as Columns and the radar leave them out (work.md, "Filters").
+  function listShown(items, f, now, limits) {
+    var keep = chosen(f.state).indexOf('canceled') >= 0;
+    return filterItems(items, f, now, limits, true).filter(function (it) { return keep || it.state !== 'canceled'; });
+  }
+
   // radarShown is what the radar shows of all the items: what the columns would, with the radar's archive (its cap counts
   // every done item together) and the canceled state filter.
   function radarShown(items, f, now, limits) {
@@ -245,7 +256,8 @@
   // share "other labels", and items with no label "no label" (or "every item" when no item has one). It answers the
   // sectors, {key, name, count}, and keyOf(item), the key of an item's sector.
   var RADAR_GROUPS = 7;
-  function radarGroups(items) {
+  function radarGroups(items, streams) {
+    if (streams && streams.length) return streamSectors(items, streams);
     if ((items || []).some(function(it){return !!it.project_id;})) {
       var projects = new Map();
       (items || []).forEach(function(it){var key = it.project_id || '~none'; if (!projects.has(key)) projects.set(key, {key: 'project:' + key, name: it.project_name || it.project_id || 'No project', count: 0}); projects.get(key).count++;});
@@ -323,7 +335,10 @@
   // has no coordinator to launch its workers (work.md, "The Work page").
   function showsReady(project) { return !!project && project.autonomy === 'manual'; }
 
-  function laneKey(item) {
+  // laneKey is an item's lane: by stream when streams are given (the project has streams and the page groups by them):
+  // its stream, else its Linear project with no stream, else No stream; otherwise by Linear project, else assignee.
+  function laneKey(item, streams) {
+    if (streams && streams.length) return item.stream ? 'stream:' + item.stream : item.project_id ? 'project:' + item.project_id : 'stream:' + NO_STREAM;
     if (item.project_id) return 'project:' + item.project_id;
     var name = (item.assignee || '').trim();
     return name ? 'assigned:' + name : 'unassigned';
@@ -331,7 +346,8 @@
 
   // Keep the snapshot's lanes stable while filters change the rows within them. selected is the lane filter's keys (one
   // key or an array): only those lanes show, each even when it is missing from the snapshot.
-  function lanes(items, all, selected) {
+  function lanes(items, all, selected, streams) {
+    if (streams && streams.length) return streamLanes(items, all, selected, streams);
     var picked = chosen(selected);
     var groups = new Map();
     function add(key, name) {
@@ -351,6 +367,64 @@
       if (b.key === 'unassigned') return -1;
       return a.name.localeCompare(b.name, undefined, { numeric: true });
     });
+  }
+
+  // NO_STREAM is the key of an item no stream claims, in the stream filter and the stream lanes and sectors.
+  var NO_STREAM = '~none';
+
+  // streamLanes are the lanes by stream (work.md, "Streams"): every stream in the owner's order, even when empty, then
+  // each Linear project no stream claims by name (with Make a stream), then No stream, always last.
+  function streamLanes(items, all, selected, streams) {
+    var picked = chosen(selected);
+    var groups = new Map();
+    function add(key, name, extra) {
+      if (!groups.has(key)) groups.set(key, Object.assign({ key: key, name: name, items: [], counts: { in_progress: 0, in_review: 0, blocked: 0 } }, extra || {}));
+      return groups.get(key);
+    }
+    var order = {};
+    streams.forEach(function (s, i) { order['stream:' + s.slug] = i; add('stream:' + s.slug, s.name, { stream: s }); });
+    function groupOf(it) {
+      var key = laneKey(it, streams);
+      return add(key, key.indexOf('project:') === 0 ? it.project_name || it.project_id : 'No stream',
+        key.indexOf('project:') === 0 ? { proposal: { id: it.project_id, name: it.project_name || it.project_id } } : null);
+    }
+    (all || items || []).forEach(groupOf);
+    add('stream:' + NO_STREAM, 'No stream');
+    picked.forEach(function (key) { if (!groups.has(key)) add(key, key.replace(/^(stream|project):/, '')); });
+    (items || []).forEach(function (it) {
+      var group = groupOf(it);
+      group.items.push(it);
+      if (Object.prototype.hasOwnProperty.call(group.counts, it.state)) group.counts[it.state]++;
+    });
+    function rank(g) { return g.key === 'stream:' + NO_STREAM ? 2 : Object.prototype.hasOwnProperty.call(order, g.key) ? 0 : 1; }
+    return Array.from(groups.values()).filter(function (g) { return !picked.length || picked.indexOf(g.key) >= 0; }).sort(function (a, b) {
+      return rank(a) - rank(b) || (rank(a) === 0 ? order[a.key] - order[b.key] : a.name.localeCompare(b.name, undefined, { numeric: true }));
+    });
+  }
+
+  // streamSectors are the Work radar's sectors by stream: one per stream in the owner's order that has a shown item, then
+  // No stream. It answers what radarGroups does.
+  function streamSectors(items, streams) {
+    var tally = {};
+    (items || []).forEach(function (it) { var k = 'stream:' + (it.stream || NO_STREAM); tally[k] = (tally[k] || 0) + 1; });
+    var sectors = streams.filter(function (s) { return tally['stream:' + s.slug]; })
+      .map(function (s) { return { key: 'stream:' + s.slug, name: s.name, count: tally['stream:' + s.slug] }; });
+    if (tally['stream:' + NO_STREAM]) sectors.push({ key: 'stream:' + NO_STREAM, name: 'No stream', count: tally['stream:' + NO_STREAM] });
+    return { sectors: sectors, keyOf: function (it) { return 'stream:' + (it.stream || NO_STREAM); } };
+  }
+
+  // groupStreams is what the lanes group by: the view's streams when it has some and the owner groups by stream (the
+  // default), else null (lanes by assignee, or by Linear project).
+  function groupStreams(view, f) {
+    var streams = (view && view.streams) || [];
+    return streams.length && (f.group || 'stream') === 'stream' ? streams : null;
+  }
+
+  // sectorStreams is what the Work radar's sectors are by: the view's streams when it has some and the owner chose
+  // Streams (the default), else null (labels).
+  function sectorStreams(view, f) {
+    var streams = (view && view.streams) || [];
+    return streams.length && (f.sectors || 'streams') === 'streams' ? streams : null;
   }
 
   // choices lists the distinct labels and assignees of the items, for the filters.
@@ -553,7 +627,8 @@
     ARCHIVE: ARCHIVE, archiveLimits: archiveLimits, archived: archived, archivedCounts: archivedCounts, archivedText: archivedText,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
-    radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
+    groupStreams: groupStreams, sectorStreams: sectorStreams, NO_STREAM: NO_STREAM,
+    listShown: listShown, radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
     COLUMN_PAGE: COLUMN_PAGE, columnPage: columnPage, showsReady: showsReady, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -561,6 +636,8 @@
   // --- the panel ---
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
+  // SL is the streams logic (streams.js), loaded before this file.
+  var SL = root.LabStreams && root.LabStreams.logic;
   var h = U.h;
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
 
@@ -608,7 +685,7 @@
     function mode() { return prefs.mode || (phone() ? 'list' : 'board'); }
 
     function open() {
-      if (source || !shown) return;
+      if (source || !shown || document.hidden) return;   // a hidden tab opens it when it is shown (onVisibility)
       status = '';
       source = new root.EventSource(API.workStreamURL(p.id));
       source.addEventListener('snapshot', function (e) {
@@ -658,9 +735,11 @@
     function filters(items) {
       var c = choices(items);
       // A saved lane missing from the snapshot stays a choice, so it can be cleared.
-      var laneOptions = lanes([], items).map(function (g) { return [g.key, g.name]; });
+      prefs._streams = groupStreams(view, prefs);
+      var laneOptions = lanes([], items, null, prefs._streams).map(function (g) { return [g.key, g.name]; });
+      var streams = view.streams || [];
       chosen(prefs.lane).forEach(function (key) {
-        if (!laneOptions.some(function (o) { return o[0] === key; })) laneOptions.push([key, key === 'unassigned' ? 'Unassigned' : key.replace(/^(assigned|project):/, '')]);
+        if (!laneOptions.some(function (o) { return o[0] === key; })) laneOptions.push([key, key === 'unassigned' ? 'Unassigned' : key.replace(/^(assigned|project|stream):/, '')]);
       });
       function multi(key, name, any, noun, options) {
         return UI.multiSelect({ key: key, name: name, any: any, noun: noun, options: options, selected: prefs[key], focusKey: 'work-' + key,
@@ -673,6 +752,13 @@
         s.addEventListener('change', function () { prefs[key] = s.value; save(); draw(); });
         return s;
       }
+      // sel2 is a choice that always has a value: the select shows it, with no empty option.
+      function sel2(key, label, options, value) {
+        var s = h('select', { 'aria-label': label, 'data-focus-key': 'work-' + key }, options.map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+        s.value = value;
+        s.addEventListener('change', function () { prefs[key] = s.value; prefs.lane = []; save(); draw(); });
+        return s;
+      }
       var text = h('input', { type: 'search', placeholder: 'Find by ID or title', 'aria-label': 'Find by ID or title', 'data-focus-key': 'work-text', value: prefs.text });
       text.addEventListener('input', function () { prefs.text = text.value; save(); drawItems(); });
       var ready = h('input', { type: 'checkbox', id: 'work-ready-only', checked: prefs.ready });
@@ -680,7 +766,10 @@
       var hideDone = h('input', { type: 'checkbox', id: 'work-hide-done', 'data-focus-key': 'work-hide-done', checked: hidesDone(prefs) });
       hideDone.addEventListener('change', function () { prefs.state = hideDoneStates(prefs, hideDone.checked); save(); draw(); });
       return h('div', { class: 'work-filters' }, text,
+        streams.length ? sel2('group', 'Group by', [['stream', 'Group by stream'], ['assignee', 'Group by assignee']], prefs.group || 'stream') : null,
+        streams.length && mode() === 'radar' ? sel2('sectors', 'Radar sectors', [['streams', 'Sectors: streams'], ['labels', 'Sectors: labels']], prefs.sectors || 'streams') : null,
         multi('lane', 'Lane', 'Any lane', ['lane', 'lanes'], laneOptions),
+        streams.length || prefs.stream.length ? multi('stream', 'Stream', 'Any stream', ['stream', 'streams'], streams.map(function (s) { return [s.slug, s.name]; }).concat([[NO_STREAM, 'No stream']])) : null,
         multi('state', 'State', 'Any state', ['state', 'states'], STATES.map(function (s) { return [s[0], s[1]]; })),
         c.labels.length || prefs.label.length ? multi('label', 'Label', 'Any label', ['label', 'labels'], c.labels.map(function (l) { return [l, l]; })) : null,
         c.assignees.length || prefs.assignee.length ? multi('assignee', 'Assignee', 'Anyone', ['assignee', 'assignees'], c.assignees.map(function (a) { return [a, a]; })) : null,
@@ -777,7 +866,11 @@
       if (!q.total) return null;
       var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
-        h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
+        h('summary', { text: 'Waiting on you (' + q.open.length + ')', onclick: function () {
+          // The toggle event fires after the click's task; a redraw in between builds a new strip from prefs, so the
+          // choice is kept at the click, from the state the click is about to flip.
+          if (q.open.length) { prefs.owner = d.open ? 'closed' : 'open'; save(); }
+        } }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
           return h('li', { 'data-item': o.item.id },
             h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(o.item); } },
@@ -787,12 +880,9 @@
               onclick: function () { answer(o.request, null); } })
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
+      // Only the summary's click stores the choice: a toggle event also follows d.open = open here, and can reach a strip
+      // a redraw has replaced.
       d.open = open;
-      d.addEventListener('toggle', function () {
-        if (!q.open.length) return;
-        var now = d.open ? 'open' : 'closed';
-        if (prefs.owner !== now) { prefs.owner = now; save(); }
-      });
       return d;
     }
 
@@ -937,7 +1027,7 @@
     var radar = null, radarBox = null;
     // reqState is what the request cards keep between draws (requests.js): drafts, opened details and the requests
     // answered here, which the page stops attaching at once.
-    var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {} };
+    var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {}, sending: {} };
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
@@ -992,17 +1082,17 @@
       radar.setFilterCount(filterCount(prefs));
       var shown = radarShown(all, prefs, now, limits);
       var archivedN = archivedCounts(all, prefs, now, limits, false).total;
-      var groups = radarGroups(shown);
+      var groups = radarGroups(shown, sectorStreams(view, prefs));
       var tones = {};
       var blips = shown.map(function (it) {
         var tone = R.itemTone(it);
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
         var need = workAttention(it);
-        var look = { id: it.id, tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }) };
+        var look = { id: it.id, tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return R.providerMark(x.provider); }) };
         return {
           id: it.id, item: it, state: it.state, title: it.title || '', progress: itemProgress(it), markLabels: live.map(function (x) { return (x.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + x.handle + ' · ' + x.state; }), attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
-          ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
+          ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return R.providerMark(x.provider); }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
           text: itemText(it), card: function () { return itemCard(it, look); },
         };
@@ -1028,29 +1118,67 @@
           key({ tone: 'faint' }, 'Backlog or unknown, the outer ring'), key({ tone: 'idle' }, 'To do'), key({ tone: 'ok' }, 'In progress'),
           key({ tone: 'warn' }, 'Blocked, held mid-way: it pings'), key({ tone: 'info' }, 'In review, near the centre'), key({ tone: 'done' }, 'Done, at the centre')),
         h('ul', { class: 'rl-keys' },
-          key({ tone: 'ok', ring: '#e8edf7', marks: ['#d97757'] }, 'A session works on it; the dot on the ring is its provider, Claude Code or Codex'),
+          key({ tone: 'ok', ring: '#e8edf7', marks: [root.LabRadar.providerMark('claude')] }, 'A session works on it; the mark on the ring is its provider: a round dot for Claude Code'),
+          key({ tone: 'ok', ring: '#e8edf7', marks: [root.LabRadar.providerMark('codex')] }, 'A square mark on the ring: a Codex session'),
           key({ tone: 'warn', shape: 'square' }, 'An owner item: a decision only you can make'),
           key({ tone: 'idle', group: 12 }, 'A group: items with no free place of their own; hover over it or tap it for the list')),
         h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));
     }
 
+    // makeStreamButton makes a stream of a Linear project no stream claims (work.md, "Streams"); the next view shows it.
+    function makeStreamButton(proposal) {
+      return h('button', { class: 'btn small work-make-stream', type: 'button', text: 'Make a stream', 'data-project': proposal.id,
+        title: 'Make a stream of the Linear project ' + proposal.name, onclick: function (e) {
+          e.stopPropagation();
+          e.target.disabled = true;
+          UI.run(API.addStream(p.id, SL.proposalBody(proposal)), 'Made the stream ' + proposal.name + '.').then(function (r) { if (!r) e.target.disabled = false; });
+        } });
+    }
+
+    // dismissButton adds a Linear project the line proposes to the project's stream_skip (work.md, "Streams"): it is not
+    // proposed again until the owner clears the list in Settings or makes a stream for it.
+    function dismissButton(proposal) {
+      var name = proposal.name || proposal.id;
+      return h('button', { class: 'btn small work-dismiss-stream', type: 'button', text: 'Dismiss', 'data-dismiss': proposal.id,
+        'aria-label': 'Dismiss the Linear project ' + name + ': do not propose a stream for it', onclick: function (e) {
+          e.stopPropagation();
+          e.target.disabled = true;
+          UI.run(API.skipTrackerProject(p.id, proposal.id), 'Dismissed ' + name + '.').then(function (r) { if (!r) e.target.disabled = false; });
+        } });
+    }
+
+    // proposalLine lists the Linear projects among the items that no stream claims, each with Make a stream and Dismiss.
+    function proposalLine() {
+      var list = (view && view.stream_proposals) || [];
+      if (!list.length || !SL) return null;
+      var parts = [list.length + (list.length === 1 ? ' Linear project has' : ' Linear projects have') + ' no stream: '];
+      list.forEach(function (x, i) {
+        if (i) parts.push(', ');
+        parts.push(h('span', { class: 'work-proposal', text: (x.name || x.id) + ' (' + x.count + ') ' }), makeStreamButton(x), ' ', dismissButton(x));
+      });
+      return h('p', { class: 'note work-proposals', role: 'status' }, parts);
+    }
+
     var itemsHost = h('div');
     function drawItems() {
       index();
+      prefs._streams = groupStreams(view, prefs);
       var now = Date.now(), limits = archiveLimits(p);
       if (mode() === 'radar') {
         if (!radarBox || radarBox.parentNode !== itemsHost) U.clear(itemsHost);
         radarView(view.items, now, limits);
         return;
       }
-      var items = filterItems(view.items, prefs, now, limits, true);
+      var items = mode() === 'board' ? filterItems(view.items, prefs, now, limits, true) : listShown(view.items, prefs, now, limits);
       var archivedN = archivedCounts(view.items, prefs, now, limits, true).lanes;
       var restore = UI.captureState(itemsHost);
       U.clear(itemsHost);
-      itemsHost.appendChild(h('div', { class: 'work-lanes' }, lanes(items, view.items, prefs.lane).map(function (lane) {
+      itemsHost.appendChild(h('div', { class: 'work-lanes' }, lanes(items, view.items, prefs.lane, prefs._streams).map(function (lane) {
         var counts = lane.counts, gone = archivedN[lane.key] || 0;
         return h('section', { class: 'work-lane', 'data-lane': lane.key, 'aria-label': lane.name },
           h('div', { class: 'work-lane-head' }, h('h2', { text: lane.name }),
+            lane.stream ? h('span', { class: 'sub work-lane-scope', text: lane.stream.scope_kind === 'tracker_project' ? 'Linear project' : lane.stream.scope_kind === 'label' ? 'label ' + lane.stream.scope_ref : 'paths only' }) : null,
+            lane.proposal ? makeStreamButton(lane.proposal) : null,
             h('span', { class: 'work-lane-counts', text: counts.in_progress + ' in progress · ' + counts.in_review + ' in review · ' + counts.blocked + ' blocked' +
               (gone ? ' · ' + archivedText(gone) : '') })),
           lane.items.length ? (mode() === 'board' ? board(lane.items, lane.key, gone) : h('div', null, list(lane.items, lane.key), archiveLine(gone, lane.key))) :
@@ -1079,6 +1207,8 @@
         put(h('p', { class: 'note', text: 'Reading the tracker…' }));
       }
       if (view.dropped) put(h('p', { class: 'note', text: omissionNotice(view) }));
+      var proposals = proposalLine();
+      if (proposals) put(proposals);
       index();
       var ready = readyPanel(view.items);
       if (ready && mode() !== 'radar') put(ready);
@@ -1216,12 +1346,14 @@
       node: node,
       headerControls: headerControls,
       setContext: function (c) { ctx = c; },
-      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once.
+      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once, and one
+      // to its autonomy (which the ready queue and its launch buttons follow) redraws the page.
       update: function (project) {
         var before = p;
         p = project || p;
         if (!shown) return;
         if (!view) { header(); return; }
+        if (before && before.autonomy !== p.autonomy) { draw(); return; }
         if (before && (before.done_keep_days !== p.done_keep_days || before.done_max_items !== p.done_max_items)) drawItems();
       },
       show: function () { shown = true; draw(); open(); },

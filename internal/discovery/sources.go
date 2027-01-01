@@ -95,6 +95,10 @@ func (e *Engine) ensureTranscripts(ctx context.Context, claudes []merge.ClaudeIn
 			live[rec.psid] = true
 		}
 	}
+	for _, pending := range e.lanes.pendingUsage {
+		live[pending.ProviderSessionID] = true
+		e.transcript(pending.ProviderSessionID, pending.CWD)
+	}
 	for sid := range e.transcripts {
 		if !live[sid] {
 			e.dropTranscript(sid)

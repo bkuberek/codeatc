@@ -12,7 +12,7 @@
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles;
   var h = U.h;
 
-  var CLOSE_DETACHED = 1000, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
+  var CLOSE_DETACHED = 1000, CLOSE_SIGNED_OUT = 4401, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
   var RETRY_FIRST = 1000, RETRY_MAX = 10000;
   var HISTORY_LINES = 2000;
   // A finger scrolls one wheel step for each WHEEL_STEP_ROWS rows it moves (tmux scrolls 5 lines a step, so a
@@ -170,19 +170,37 @@
     // Enter after ENTER_DELAY_MS, as atcd does (protocol.PaneEnterDelay): an Enter right behind a paste is part of
     // the paste to Claude Code, a new line and not a submit. An empty line sends Enter alone. Lines go out in order,
     // and a phone that reports one press of its Send key twice (a keydown and a line break) sends it once.
+    // Nothing is typed while the socket is not open (it dropped and the page is reconnecting): the line stays, and the
+    // page says why. A line whose turn comes after the socket dropped goes back into the compose line, and the Enter
+    // of a text goes only on the socket the text went on, never on the next one, which would submit whatever the
+    // program holds. The notes are toasts: a phone hides the status in the top bar.
     var composeQueue = Promise.resolve(), enterDueAt = 0;
+    function attached() { return !!socket && socket.readyState === 1 && !readOnly; }
+    var NOT_SENT = 'Not connected: the line was not sent. Send it again once the terminal is attached.';
+    function keepLine(text) {
+      composeInput.value = composeInput.value ? text + '\n' + composeInput.value : text;
+      fitCompose();
+      UI.toast(NOT_SENT, 'error');
+    }
     function submitCompose() {
       if (!composeInput || readOnly) return;
       var text = composeInput.value;
       if (!text && Date.now() < enterDueAt) return;
+      if (!attached()) { UI.toast(NOT_SENT, 'error'); return; }
       composeInput.value = '';
       fitCompose();
       if (text) enterDueAt = Date.now() + ENTER_DELAY_MS;
       composeQueue = composeQueue.then(function () {
+        if (!attached()) { if (text) keepLine(text); return null; }
         if (!text) { send(encoder.encode('\r')); return null; }
+        var typedOn = socket;
         term.paste(text);
         return new Promise(function (done) {
-          root.setTimeout(function () { send(encoder.encode('\r')); done(); }, ENTER_DELAY_MS);
+          root.setTimeout(function () {
+            if (socket === typedOn && attached()) send(encoder.encode('\r'));
+            else UI.toast('The connection dropped after the line was typed, before its Enter. Check the screen, then press Enter.', 'error');
+            done();
+          }, ENTER_DELAY_MS);
         });
       });
     }
@@ -699,6 +717,8 @@
         if (mine !== socket) return;
         socket = null;
         if (!wanted) return;
+        // The owner signed out, or the sign-in expired: a reconnect would be refused, so go sign in.
+        if (e.code === CLOSE_SIGNED_OUT) { root.location.assign('/sign-in'); return; }
         if (terminalID && e.code === CLOSE_ENDED) { shellEnded(); return; }
         if (e.code === CLOSE_ENDED) { say('The session ended.', 'bad'); reconnectButton.classList.remove('hidden'); return; }
         if (e.code === CLOSE_DETACHED && opened) { say('Detached.'); reconnectButton.classList.remove('hidden'); return; }

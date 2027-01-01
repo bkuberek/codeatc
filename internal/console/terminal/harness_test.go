@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,10 +27,12 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	dterm "github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/fakeagent"
+	"github.com/bkuberek/codeatc/internal/gobuild"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
@@ -51,8 +54,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fakeCLIPath = filepath.Join(dir, "fakecli")
-	build := exec.Command(goTool(), "build", "-o", fakeCLIPath, "../../daemon/terminal/testdata/fakecli")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	build := gobuild.Command(fakeCLIPath, "../../daemon/terminal/testdata/fakecli", "")
+	if build == nil {
+		fmt.Fprintln(os.Stderr, "the go tool is not on the path")
+		os.Exit(1)
+	}
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "building the fake CLI: %v\n%s", err, out)
 		os.Exit(1)
@@ -60,14 +66,6 @@ func TestMain(m *testing.M) {
 	code := storetest.Run(m)
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
-}
-
-// goTool is the go command that builds the fake CLI.
-func goTool() string {
-	if path, err := exec.LookPath("go"); err == nil {
-		return path
-	}
-	return filepath.Join(os.Getenv("GOROOT"), "bin", "go")
 }
 
 // logBuffer collects the console's log.
@@ -100,11 +98,14 @@ type env struct {
 	mod *terminal.Module
 	srv *httptest.Server
 	log *logBuffer
+	// skew is how far a test moved the store's clock ahead of the real time (advance).
+	skew atomic.Int64
 }
 
 func newEnv(t *testing.T, modOpts ...terminal.Option) *env {
 	t.Helper()
-	st := storetest.New(t)
+	e := &env{t: t}
+	st := storetest.New(t, store.WithClock(func() time.Time { return time.Now().Add(time.Duration(e.skew.Load())) }))
 	cfg, err := console.LoadConfig(func(name string) string {
 		return map[string]string{
 			console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(ownerToken),
@@ -128,8 +129,12 @@ func newEnv(t *testing.T, modOpts ...terminal.Option) *env {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	t.Cleanup(con.Close)
-	return &env{t: t, st: st, con: con, mod: mod, srv: srv, log: logs}
+	e.st, e.con, e.mod, e.srv, e.log = st, con, mod, srv, logs
+	return e
 }
+
+// advance moves the store's clock ahead of the real time.
+func (e *env) advance(d time.Duration) { e.skew.Add(int64(d)) }
 
 func (e *env) ctx() context.Context { return e.t.Context() }
 
@@ -663,14 +668,24 @@ func (m *machine) project(slug string) store.Project {
 // waitFor polls until the condition holds or fifteen seconds pass.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	if !testwait.Until(15*time.Second, 5*time.Millisecond, condition) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
-	t.Fatalf("timed out waiting for %s", what)
+}
+
+// markUnreachable marks the machines whose heartbeat is more than a millisecond old, once there is one: it waits
+// on the store's clock passing that millisecond, not on a sleep.
+func markUnreachable(t *testing.T, e *env) {
+	t.Helper()
+	if !testwait.Until(15*time.Second, time.Millisecond, func() bool {
+		ids, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids) > 0
+	}) {
+		t.Fatal("no machine went stale")
+	}
 }
 
 // session reads a stored session.

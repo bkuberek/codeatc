@@ -102,6 +102,18 @@ func TestNextAcrossDaylightSaving(t *testing.T) {
 		{"America/New_York", "0 */1 * * *", "2026-11-01T00:30", "11-01 01:00 EDT|11-01 02:00 EST"},
 		{"Europe/London", "30 1 * * *", "2026-10-25T00:00", "10-25 01:30 BST|10-26 01:30 GMT"},
 		{"Europe/London", "@daily", "2026-10-24T12:00", "10-25 00:00 BST|10-26 00:00 GMT"},
+		// A dense schedule keeps its future past the repeated hour: the console skips the whole repeated interval.
+		{"America/New_York", "* */1 * * *", "2026-11-01T01:58", "11-01 01:59 EDT|11-01 02:00 EST|11-01 02:01 EST"},
+		{"America/New_York", "*/5 1 * * *", "2026-11-01T01:50", "11-01 01:55 EDT|11-02 01:00 EST|11-02 01:05 EST"},
+		{"America/New_York", "* 0-23 * * *", "2026-11-01T01:59", "11-01 02:00 EST|11-01 02:01 EST"},
+		// Half-hour shifts (Lord Howe: +11 to +1030 at 02:00 on April 5, +1030 to +11 at 02:00 on October 4, 2026).
+		{"Australia/Lord_Howe", "45 1 * * *", "2026-04-05T00:00", "04-05 01:45 +11|04-06 01:45 +1030"},
+		{"Australia/Lord_Howe", "*/20 1 * * *", "2026-04-05T01:20", "04-05 01:40 +11|04-06 01:00 +1030|04-06 01:20 +1030"},
+		{"Australia/Lord_Howe", "*/15 */1 * * *", "2026-04-05T01:20", "04-05 01:30 +11|04-05 01:45 +11|04-05 02:00 +1030|04-05 02:15 +1030"},
+		{"Australia/Lord_Howe", "*/15 * * * *", "2026-04-05T01:20", "04-05 01:30 +11|04-05 01:45 +11|04-05 01:30 +1030|04-05 01:45 +1030|04-05 02:00 +1030"},
+		// Spring forward by half an hour: a slot in the gap runs half an hour later.
+		{"Australia/Lord_Howe", "15 2 * * *", "2026-10-04T00:00", "10-04 02:45 +11|10-05 02:15 +11"},
+		{"Australia/Lord_Howe", "*/30 * * * *", "2026-10-04T01:00", "10-04 01:30 +1030|10-04 02:30 +11|10-04 03:00 +11"},
 	}
 	for _, c := range cases {
 		want := strings.Split(c.want, "|")
@@ -213,6 +225,62 @@ func TestTimingText(t *testing.T) {
 	} {
 		if got := TimingText(expr); got != want {
 			t.Errorf("TimingText(%q) = %q, want %q", expr, got, want)
+		}
+	}
+}
+
+func TestParseAtHalfHourShifts(t *testing.T) {
+	lordHowe := zone(t, "Australia/Lord_Howe")
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := time.Date(2026, 4, 4, 14, 45, 0, 0, time.UTC)
+	if wallTime(first.In(lordHowe)) != wallTime(first.Add(30*time.Minute).In(lordHowe)) {
+		t.Fatal("control: 01:45 on April 5 does not occur twice in Lord Howe")
+	}
+	// Twice-occurring across a half-hour fall-back: the first occurrence, in summer time.
+	if got, err := ParseAt("2026-04-05T01:45", lordHowe, now); err != nil || !got.Equal(first) {
+		t.Errorf("ParseAt(01:45) = %v, %v; want %v", got, err, first)
+	}
+	// Just outside the repeated half hour: one occurrence each.
+	if got, err := ParseAt("2026-04-05T01:29", lordHowe, now); err != nil || !got.Equal(time.Date(2026, 4, 4, 14, 29, 0, 0, time.UTC)) {
+		t.Errorf("ParseAt(01:29) = %v, %v", got, err)
+	}
+	if got, err := ParseAt("2026-04-05T02:00", lordHowe, now); err != nil || !got.Equal(time.Date(2026, 4, 4, 15, 30, 0, 0, time.UTC)) {
+		t.Errorf("ParseAt(02:00) = %v, %v", got, err)
+	}
+	// A half-hour spring-forward gap is refused, naming it.
+	if _, err := ParseAt("2026-10-04T02:15", lordHowe, now); err == nil || !strings.Contains(err.Error(), "the clocks go from 02:00 to 02:30") {
+		t.Errorf("ParseAt(02:15 in the gap) = %v; want the gap named", err)
+	}
+	// One-hour fall-back in New York: the first, in EDT.
+	ny := zone(t, "America/New_York")
+	if got, err := ParseAt("2026-11-01T01:30", ny, now); err != nil || !got.Equal(time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)) {
+		t.Errorf("ParseAt(NY 01:30) = %v, %v", got, err)
+	}
+}
+
+func TestDenseCronHasANextSlotAfterEveryMinuteOfFallBack(t *testing.T) {
+	for _, c := range []struct{ zone, from string }{
+		{"America/New_York", "2026-11-01T04:00:00Z"},
+		{"Australia/Lord_Howe", "2026-04-04T14:00:00Z"},
+	} {
+		loc := zone(t, c.zone)
+		from, _ := time.Parse(time.RFC3339, c.from)
+		for _, expr := range []string{"* */1 * * *", "*/5 1 * * *", "* 0-23 * * *", "* 1 * * *", "*/15 1,2 * * *"} {
+			tm, err := ParseCron(expr, loc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for at := from; at.Before(from.Add(4 * time.Hour)); at = at.Add(time.Minute) {
+				next := tm.Next(at)
+				if next.IsZero() || !next.After(at) || next.Sub(at) > 25*time.Hour {
+					t.Errorf("%s %q after %s: next %v", c.zone, expr, at.In(loc).Format("15:04 MST"), next)
+					break
+				}
+				if repeatsWallTime(next) {
+					t.Errorf("%s %q after %s: next %s repeats a wall time", c.zone, expr, at.Format(time.RFC3339), next.In(loc).Format("15:04 MST"))
+					break
+				}
+			}
 		}
 	}
 }

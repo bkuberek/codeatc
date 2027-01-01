@@ -36,10 +36,15 @@ type matrix struct {
 type result struct {
 	Package, Name, Backend   string
 	Rounds, Pass, Skip, Fail int
+	// OSOnly names the systems a test needs when every skip of it carried the internal/testos marker.
+	OSOnly string `json:"os_only,omitempty"`
 }
 
 var packagePattern = regexp.MustCompile(`^\./[A-Za-z0-9._/-]+$`)
 var tagsPattern = regexp.MustCompile(`^(-|[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*)$`)
+
+// osOnlyPattern matches a whole log line that is the skip message internal/testos.Only writes: "    file_test.go:9: os-only: needs darwin".
+var osOnlyPattern = regexp.MustCompile(`^\s+[^\s:]+:[0-9]+: os-only: needs ([a-z0-9,]+)\s*$`)
 
 var namePattern = regexp.MustCompile(`^Test[A-Z0-9_][A-Za-z0-9_]*$`)
 
@@ -190,10 +195,11 @@ func record(output, plan, backend string, count int) ([]result, error) {
 	if err != nil {
 		return nil, err
 	}
+	lines := strings.Split(output, "\n")
 	var rows []result
 	for _, t := range selected {
 		r := result{Package: t.Package, Name: t.Name, Backend: backend, Rounds: count}
-		for _, line := range strings.Split(output, "\n") {
+		for _, line := range lines {
 			if strings.HasPrefix(line, "--- PASS: "+t.Name+" (") {
 				r.Pass++
 			}
@@ -204,20 +210,80 @@ func record(output, plan, backend string, count int) ([]result, error) {
 				r.Fail++
 			}
 		}
+		if needs, ok := skipNeeds(lines)[t.Name]; ok && r.Skip > 0 && len(needs) == r.Skip && uniform(needs) {
+			r.OSOnly = needs[0]
+		}
 		rows = append(rows, r)
 	}
 	return rows, nil
 }
+
+// skipNeeds returns, for each test with a skipped round in a go test -v log, the declared OS of each skipped round: ""
+// for a round whose skip reason is not the internal/testos message. A round's reason is the log line Go prints just before
+// its "--- SKIP" line (t.Skip logs its message and then stops the test), never an earlier t.Log line.
+func skipNeeds(lines []string) map[string][]string {
+	needs := map[string][]string{}
+	for i, line := range lines {
+		rest, ok := strings.CutPrefix(line, "--- SKIP: ")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, " (")
+		declared := ""
+		if i > 0 {
+			if m := osOnlyPattern.FindStringSubmatch(lines[i-1]); m != nil {
+				declared = m[1]
+			}
+		}
+		needs[name] = append(needs[name], declared)
+	}
+	return needs
+}
+
+// uniform reports whether every round declared the same, non-empty OS. This is the one rule both stresscheck record and
+// scripts/stress.sh (through "stresscheck osonly") apply.
+func uniform(needs []string) bool {
+	for _, n := range needs {
+		if n == "" || n != needs[0] {
+			return false
+		}
+	}
+	return len(needs) > 0
+}
+
+// logNeeds returns the OS a go test -v log's skipped tests need when every skipped round of every test declared one and
+// the rounds of a test agree, as a sorted comma-separated list; "" when any skip is ordinary or the rounds disagree.
+func logNeeds(output string) string {
+	var systems []string
+	for _, needs := range skipNeeds(strings.Split(output, "\n")) {
+		if !uniform(needs) {
+			return ""
+		}
+		if !slices.Contains(systems, needs[0]) {
+			systems = append(systems, needs[0])
+		}
+	}
+	slices.Sort(systems)
+	return strings.Join(systems, ",")
+}
 func verify(plan string, rows []result) error {
+	_, err := verifyNotes(plan, rows)
+	return err
+}
+
+// verifyNotes is verify plus a note for each test left out of the gate because it needs another operating system.
+func verifyNotes(plan string, rows []result) ([]string, error) {
 	selected, err := parsePlan(plan)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var notes []string
 	var problems []error
 	for _, t := range selected {
 		totals := map[string]result{}
 		complete := true
 		failed := false
+		osNeeds, allSkipped := "", true
 		for _, r := range rows {
 			if r.Package != t.Package || r.Name != t.Name {
 				continue
@@ -231,6 +297,10 @@ func verify(plan string, rows []result) error {
 			total.Pass += r.Pass
 			totals[r.Backend] = total
 			failed = failed || r.Fail > 0
+			if r.Skip != r.Rounds || r.OSOnly == "" || osNeeds != "" && osNeeds != r.OSOnly {
+				allSkipped = false
+			}
+			osNeeds = r.OSOnly
 		}
 		passed := false
 		for _, backend := range []string{"sqlite", "postgres"} {
@@ -240,6 +310,9 @@ func verify(plan string, rows []result) error {
 		}
 		reason := ""
 		switch {
+		case complete && !failed && !passed && allSkipped && osNeeds != "":
+			// Every round skipped on every backend for a declared OS reason: nothing to stress here (internal/testos).
+			notes = append(notes, fmt.Sprintf("stress: not stressed: needs %s: %s %s", osNeeds, t.Package, t.Name))
 		case !complete:
 			reason = "missing or incomplete backend results"
 		case failed:
@@ -251,7 +324,7 @@ func verify(plan string, rows []result) error {
 			problems = append(problems, fmt.Errorf("%s %s: %s", t.Package, t.Name, reason))
 		}
 	}
-	return errors.Join(problems...)
+	return notes, errors.Join(problems...)
 }
 func readResults(directory string) ([]result, error) {
 	data, err := os.ReadFile(filepath.Join(directory, "attempt"))
@@ -364,7 +437,7 @@ func readChunkResults(directory string) ([]result, error) {
 }
 func run(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: stresscheck plan FILE | verify PLAN DIRECTORY | record LOG PACKAGE TAGS PATTERN ROUNDS DESTINATION BACKEND")
+		return errors.New("usage: stresscheck plan FILE | verify PLAN DIRECTORY | osonly LOG | record LOG PACKAGE TAGS PATTERN ROUNDS DESTINATION BACKEND")
 	}
 	switch args[0] {
 	case "plan":
@@ -401,10 +474,26 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := verify(string(data), rows); err != nil {
+		notes, err := verifyNotes(string(data), rows)
+		for _, note := range notes {
+			fmt.Println(note)
+		}
+		if err != nil {
 			return err
 		}
 		fmt.Println("stress: all selected tests passed on at least one backend, with no failures")
+		return nil
+	case "osonly":
+		// stress.sh: prints the OS every skipped test of a log needs, or nothing (and exits 1) when any skip is ordinary.
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		needs := logNeeds(string(data))
+		if needs == "" {
+			return errors.New("not every skip declares one OS")
+		}
+		fmt.Println(needs)
 		return nil
 	case "record":
 		if len(args) != 8 {
