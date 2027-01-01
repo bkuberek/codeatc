@@ -144,4 +144,22 @@ func TestAStreamsCoordinatorAnswersItsStreamsAddress(t *testing.T) {
 			t.Errorf("directory project = %+v", dp)
 		}
 	}
+
+	// Once the stream names it, its send to its own stream's address is to itself, as the project's named
+	// coordinator's is, however many of the stream's coordinators are live; another reaches it.
+	if err := r.st.SetStreamCoordinator(r.ctx(), billing.ID, lead.LaneID, false, store.OwnerActor(ownerLogin)); err != nil {
+		t.Fatal(err)
+	}
+	selfSend := func() {
+		t.Helper()
+		if _, err := alpha.as(lead.LaneID, to("coordinator:shop/billing", "status")); !protocol.IsCode(err, protocol.CodeInvalid) {
+			t.Fatalf("the stream's named coordinator to its own stream's address = %v, want invalid", err)
+		}
+	}
+	selfSend()
+	second := r.session(alpha, seat{name: "bill-lead-2", role: store.RoleCoordinator, project: p.ID, stream: billing.ID, socket: "/tmp/cc-socks/bill-lead-2.sock"})
+	selfSend()
+	reaches(second.LaneID, "coordinator:shop/billing", lead.LaneID)
+	reaches(worker.LaneID, "coordinator:shop/billing", lead.LaneID)
+	reaches(lead.LaneID, "coordinator:shop", coord.LaneID)
 }

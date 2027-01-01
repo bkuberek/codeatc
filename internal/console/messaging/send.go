@@ -505,6 +505,11 @@ func (b *book) resolveCoordinator(ctx context.Context, q *store.Queries, from se
 		if err != nil {
 			return target{}, err
 		}
+		// As with the project's address, the coordinator the stream names is the recipient when several are live,
+		// so when it is the sender, the message is to itself, however many coordinators are live.
+		if from.id != "" && stream.CoordinatorLaneID != nil && *stream.CoordinatorLaneID == from.id && b.isCoordinatorOfStream(from.id, p, stream.ID) {
+			return target{}, protocol.Invalid("a session cannot message itself")
+		}
 		if stream.CoordinatorLaneID != nil && *stream.CoordinatorLaneID != from.id {
 			for _, s := range b.sessions {
 				if s.LaneID == *stream.CoordinatorLaneID {
@@ -570,6 +575,16 @@ func (b *book) resolveRole(ctx context.Context, q *store.Queries, from sender, r
 func (b *book) isCoordinatorOf(lane string, p store.Project) bool {
 	for _, s := range b.sessions {
 		if s.LaneID == lane && s.Role == store.RoleCoordinator && s.ProjectID != nil && *s.ProjectID == p.ID && s.CoordinatedStream(p) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isCoordinatorOfStream says the lane is a live coordinator of the project p's stream streamID.
+func (b *book) isCoordinatorOfStream(lane string, p store.Project, streamID string) bool {
+	for _, s := range b.sessions {
+		if s.LaneID == lane && s.CoordinatedStream(p) == streamID {
 			return true
 		}
 	}

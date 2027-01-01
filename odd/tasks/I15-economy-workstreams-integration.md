@@ -57,10 +57,20 @@ W2, E4, E3b, E5, E6, W3a and W3b add no migration. The task expected one for W2 
 - **W4a schema type (a fix).** `TestTheSchemasOfBothBackendsMatch` runs only on Postgres, and it failed on `sessions.lead`. The test's type classes lacked `smallint`, which SQLite's runner already maps as an integer.
 - **X86.** `applyUsage` resolves the subscription at the event's time (`ResolveSubscriptionAt`). It keeps main's rule that a key atcd tagged for another provider leaves the row unattributed.
 
-## Open questions
+## Decisions
 
-- **Guard and automatic placement.** With E4's guard on and machine `auto`, placement skips the held machines. When every machine is held, the launch is refused, not queued, because the guard's queue path places again. The specs do not say which is wanted. Behaviour was kept as is.
-- **Self-send to a stream's own address.** A stream coordinator that sends to its own stream's address with no other stream coordinator live reaches the project's coordinator, as W3a specifies. Main's self-send rule was applied to the project address only.
+The coordinator settled the two questions the merges left open.
+
+- **Guard and automatic placement.** With E4's guard on and machine `auto`, placement skips the machines the guard holds. When it holds every machine, the launch is refused `429 limit_reached`, not queued, whatever its `queue` says. This is the rule for any placement that finds no machine. The behaviour is kept as built. coordinators.md now says it under "Budget guard" and in the candidates of "Automatic placement". `TestTheBudgetGuardRefusesAnAutoPlacementWhenItHoldsEveryMachine` covers it: an `auto` launch with and without `queue` is refused, and the same launch on the named machine is queued.
+- **Self-send to a stream's own address.** Main's named-coordinator rule now covers a stream's address too. When the stream names the sender as its coordinator, the sender's message to `coordinator:<project>/<stream>` is to itself and `invalid`, however many of the stream's coordinators are live. A stream coordinator the stream does not name still reaches the project's coordinator, as W3a specifies. messaging.md says so. `TestAStreamsCoordinatorAnswersItsStreamsAddress` checks the named sender alone and beside a second stream coordinator, and that the second one reaches it.
+
+## Review fixes
+
+After `36d6fe1e`:
+
+- Main merged in (a merge, not a rebase) with no conflict. Main still ends at `0055_workstreams`, so the numbers 0056 to 0060 stand unchanged.
+- `make lint` (golangci-lint 2.15.0, with and without the browser tag) finds no issue.
+- The two decisions above, with their spec text and tests.
 
 ## Tests
 
@@ -77,10 +87,14 @@ All runs used Go 1.26.12 under a temporary HOME, and Postgres 16 with its data d
   - `TestCompactionCandidates`, the stream checks and the workstreams migration;
   - the three concurrent launch-limit tests;
   - `TestTheWorkViewInABrowser`.
+- **After the review fixes and main's merge:**
+  - `go test -race -count=1` on `internal/store/...`, `internal/console/...`, `internal/daemon/work/...` and `internal/integration` passed on SQLite and on Postgres 16: 26 packages each.
+  - `node --test web/app/*.test.js` passed 565 tests.
+  - The browser tests matching Work, Settings, Stream, Economy, Lead, BudgetGuard, Tier, Preset, Escalation and ReviewSizing passed: 40 top-level tests.
+  - `make lint` and `make hygiene` passed.
+  - The stress gate passed 20 runs each for the two changed tests.
 - **The two fixes' tests:** `TestAStreamCoordinatorStartsRestartsAndIsReleased` failed on the W3b merge before the `stillRestarts` fix and passes after it. `TestTheSchemasOfBothBackendsMatch` failed on Postgres after the W4a merge until `smallint` was added to the type classes.
 
 ## Not done
 
 - No new feature.
-- Main moved on after `e5838427` (it is at `6e45aba8` now), and this branch is not updated to it.
-- Lint was not run before the push.
