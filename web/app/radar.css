@@ -184,16 +184,17 @@
 .radar-toolbar {
   --ink: #e8edf7; --ink-2: #c9d3e6; --muted: #a9b7cf; --panel: #10192b; --panel-2: #182238; --line: #394b6b; --line-strong: #566480;
 }
-/* 10 px in from the square's left edge and 8 px below its top (B + 8 px when the bar is over the corners, clear of the
-   controls); min(680 px, S - 20 px) wide; at most max(40 px, S - 76 px) tall and at most the room left in view
-   (radar.js, fitToolbar), scrolling inside. */
+/* An overlay that fills the square: 10 px in from its sides, from 8 px below its top (B + 8 px when the bar is over the
+   corners, clear of the controls) to 8 px above its bottom (--radar-options-height, radar.js optionsSpan), and never past
+   the room left in view (radar.js, fitToolbar); it scrolls only when its content is taller. The scope shows through its
+   translucent Night, blurred, and keeps turning under it; a tap on the sheet stays on the sheet. */
 .radar-toolbar-controls {
   position: absolute; box-sizing: border-box; display: block;
   left: calc(var(--radar-rail, 0px) + 10px); top: calc(var(--radar-bar, 0px) + 8px);
-  width: min(680px, calc(var(--radar-size, 600px) - 20px));
-  max-height: min(var(--radar-toolbar-room, 100dvh), max(40px, calc(var(--radar-size, 600px) - 76px)));
-  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 12px;
-  color: #e8edf7; background: rgba(7, 11, 20, .92); border: 1px solid #566480; border-radius: 12px;
+  width: calc(var(--radar-size, 600px) - 20px);
+  height: min(var(--radar-toolbar-room, 100dvh), var(--radar-options-height, calc(var(--radar-size, 600px) - 16px)));
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 12px; outline: none;
+  color: #e8edf7; background: rgba(7, 11, 20, .78); border: 1px solid #566480; border-radius: 12px;
   box-shadow: 0 24px 60px -20px #000; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 .radar-dock-over .radar-toolbar-controls { top: calc(var(--radar-b) + 8px); }
@@ -205,7 +206,7 @@
    wrap to the next, and chips and toggles wrap, so that no control runs past an edge and none is cut off. */
 .radar-toolbar .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
 .radar-toolbar .toolbar input[type=search] { flex: 1 1 100%; order: -1; min-width: 0; }
-.radar-toolbar .toolbar .filter-row, .radar-toolbar .work-filters { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 8px; overflow: visible; margin: 0; padding: 0; max-width: 100%; }
+.radar-toolbar .toolbar .filter-row, .radar-toolbar .work-filters { display: flex; flex-wrap: wrap; align-items: flex-start; flex: 1 1 100%; gap: 8px; overflow: visible; margin: 0; padding: 0; max-width: 100%; }
 .radar-toolbar .toolbar .filter-row > *, .radar-toolbar .work-filters > * { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .radar-toolbar .toolbar select, .radar-toolbar .work-filters select { flex: 1 1 6.5rem; width: auto; min-width: 0; max-width: 100%; }
 .radar-toolbar .work-filters input[type=search] { flex: 1 1 100%; min-width: 0; max-width: 100%; }
