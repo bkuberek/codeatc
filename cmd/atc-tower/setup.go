@@ -210,10 +210,11 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	if err := in.composeEnv(); err != nil {
 		return err
 	}
+	tokenSaved := false
 	// A token this run made is printed even when a later step fails, because its digest is written in step 3 and
 	// a run that finishes the work makes no new one.
 	defer func() {
-		if in.token != "" && err != nil && in.secrets.Exists() {
+		if in.token != "" && err != nil && tokenSaved {
 			in.printToken()
 		}
 	}()
@@ -231,10 +232,11 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 		return err
 	}
 	envNew := !in.env.Exists()
-	secretsChanged, err := in.secrets.Save()
+	secretsChanged, err := in.secrets.SaveForService(in.env.Path())
 	if err != nil {
 		return err
 	}
+	tokenSaved = true
 	envChanged, err := in.env.Save()
 	if err != nil {
 		return err

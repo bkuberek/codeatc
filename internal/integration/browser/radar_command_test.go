@@ -747,9 +747,10 @@ func (r *commandRun) openIcon() {
 	if got := []string{m.Items[1].Label, m.Items[2].Label}; !slices.Equal(got, []string{"Message", "Terminal"}) {
 		r.t.Errorf("the other actions = %v", got)
 	}
-	least := 38.0
+	// Icon buttons of the button scale: 34 px, or 40 px for a coarse pointer (console-api.md, "Web UI").
+	least := 34.0
 	if m.Coarse {
-		least = 44
+		least = 40
 	}
 	for i, k := range m.Items {
 		if k.W < least || k.H < least || k.W-open.W > 0.5 || open.W-k.W > 0.5 || k.H-open.H > 0.5 || open.H-k.H > 0.5 || k.Y-open.Y > 1 || open.Y-k.Y > 1 || !k.SVG || k.Text != "" {

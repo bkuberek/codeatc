@@ -112,16 +112,17 @@ func matches(path string, a protocol.Attachment) bool {
 }
 
 // LocalNames gives files the names they have on this machine: their own, with a number in front of a name that an
-// earlier file of the same message or delivery has.
+// earlier file of the same message or delivery has. Names compare ignoring case (protocol.FoldCase) on every OS: on
+// macOS Notes.txt and notes.txt are one file, and a message gets the same names wherever it lands.
 func LocalNames(files []protocol.Attachment) []string {
 	seen := map[string]bool{}
 	out := make([]string, len(files))
 	for i, a := range files {
 		name := protocol.SanitizeFilename(a.Filename)
-		for n := 2; seen[name]; n++ {
+		for n := 2; seen[protocol.FoldCase(name)]; n++ {
 			name = strconv.Itoa(n) + "-" + protocol.SanitizeFilename(a.Filename)
 		}
-		seen[name] = true
+		seen[protocol.FoldCase(name)] = true
 		out[i] = name
 	}
 	return out

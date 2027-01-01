@@ -27,11 +27,26 @@ func (darwinProcs) Read(pid int) (ProcInfo, error) {
 		return ProcInfo{}, fmt.Errorf("read process %d: %w", pid, ErrNoProcess)
 	}
 	start := kp.Proc.P_starttime
+	// kinfo_proc holds no session ID (e_sess is a kernel address), so getsid reads it. 0 when the process is gone
+	// by then, which the resolver takes as unknown and never as the owner.
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		sid = 0
+	}
+	// getsid is a second call: the PID may have been reused since the sysctl read, which would pair this start time
+	// with another process's session. Read the record again and take the session ID as unknown when it changed.
+	if sid != 0 {
+		again, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+		if err != nil || int(again.Proc.P_pid) != pid || again.Proc.P_starttime != start {
+			sid = 0
+		}
+	}
 	return ProcInfo{
 		PID:         pid,
 		PPID:        int(kp.Eproc.Ppid),
 		StartedAtMs: start.Sec*1000 + int64(start.Usec)/1000,
 		// A process with no controlling terminal has e_tdev of NODEV (-1), or 0.
 		HasTTY: kp.Eproc.Tdev != 0 && kp.Eproc.Tdev != -1,
+		SID:    sid,
 	}, nil
 }

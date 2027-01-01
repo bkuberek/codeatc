@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
@@ -101,6 +102,9 @@ func (w *terminalWorld) openTerminalPage(t *testing.T, path, size, scheme string
 	t.Cleanup(cancel)
 	var mu sync.Mutex
 	var errs []string
+	if _, err := tracePage(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
 			mu.Lock()
@@ -418,4 +422,150 @@ func TestTheTerminalPagesFilesInABrowser(t *testing.T) {
 		t.Error("the buttons are on for an atcd without terminal_files")
 	}
 	p.shoot("unsupported")
+}
+
+// socketSpy wraps the page's WebSocket before it loads: window.sockets holds every socket the page opened, a socket
+// opened while window.blockSockets is true goes to a port where nothing listens (so it fails, as a reconnect does
+// while the network is down), and window.typed holds what the page sent, as text.
+const socketSpy = `(() => { const WS = window.WebSocket; window.sockets = []; window.blockSockets = false; window.typed = [];
+  const Spy = function (url, protocols) {
+    const ws = new WS(window.blockSockets ? 'ws://127.0.0.1:9/' : url, protocols);
+    const send = ws.send.bind(ws);
+    ws.send = (data) => { window.typed.push(typeof data === 'string' ? data : new TextDecoder().decode(data)); send(data); };
+    window.sockets.push(ws);
+    return ws;
+  };
+  Spy.prototype = WS.prototype;
+  Object.assign(Spy, {CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3});
+  window.WebSocket = Spy; })()`
+
+// The compose line on a phone while the socket reconnects: a line sent then is kept in the line, nothing is typed,
+// and a toast says the line was not sent (a phone hides the top bar's status), instead of clearing a line that went nowhere. Once the page is attached
+// again the same line sends, its text then its Enter, and the line is cleared. Light and dark.
+func TestTheTerminalComposeLineKeepsALineWhileReconnecting(t *testing.T) {
+	path := chromium(t)
+	w := newTerminalWorld(t, `"terminals"`)
+	cookie := w.signIn()
+	for _, scheme := range []string{"light", "dark"} {
+		t.Run("phone-"+scheme, func(t *testing.T) {
+			p := w.openTerminalPage(t, path, "phone", scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+			p.prefix = "terminal-compose-phone-" + scheme
+			if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2)),
+				chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: socketSpy})
+					return err
+				})); err != nil {
+				t.Fatal(err)
+			}
+			p.navigate(w.base + "/terminal?lane=" + w.session.LaneID)
+			const status = `document.querySelector('.term-status').textContent`
+			if err := chromedp.Do(p.ctx, poll(`document.querySelector('.term-compose-input') && `+status+` === 'Attached'`)); err != nil {
+				t.Fatalf("%v; page errors: %v; html: %.600s", err, p.errs(), p.read(`document.documentElement.outerHTML`))
+			}
+
+			// The socket drops (the page hears 1006, as when the network goes; the real socket is closed quietly, since its
+			// closing handshake would wait on a relay that has no atcd), and every reconnect fails until the test lets one through.
+			p.read(`(() => { window.blockSockets = true; const ws = window.sockets[window.sockets.length - 1], dropped = ws.onclose;
+  ws.onclose = null; ws.close(); dropped({code: 1006}); return ''; })()`)
+			p.waitFor(status + `.startsWith('Connection lost.')`)
+			// Every toast the page shows from here on, to count a note after it has gone.
+			p.read(`(() => { window.typed = []; window.notes = 1; window.toasted = [];
+  new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => { if (n.classList && n.classList.contains('toast')) window.toasted.push(n.textContent); })))
+    .observe(document.body, {childList: true, subtree: true}); return ''; })()`)
+			notSent := `window.toasted.filter((t) => t.startsWith('Not connected: the line was not sent.')).length >= window.notes`
+			line := `document.querySelector('.term-compose-input').value`
+			p.read(`(() => { document.querySelector('.term-compose-input').value = 'run the tests';
+  document.querySelector('.term-compose button').click(); return ''; })()`)
+			// Send acts at once: the line is kept (or was cleared) by the time the click returns.
+			if got := p.read(line); got != "run the tests" {
+				t.Errorf("the compose line = %q after Send while reconnecting, want the line kept", got)
+			}
+			p.waitFor(notSent)
+			p.shoot("kept")
+			// Enter on the line does the same.
+			p.read(`(() => { window.notes = 2; document.querySelector('.term-compose-input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); return ''; })()`)
+			if got := p.read(line); got != "run the tests" {
+				t.Errorf("the compose line = %q after Enter while reconnecting, want the line kept", got)
+			}
+			p.waitFor(notSent)
+			if got := p.read(`JSON.stringify(window.typed)`); got != "[]" {
+				t.Errorf("typed while reconnecting: %s", got)
+			}
+
+			// Attached again, the line sends: its text, then its Enter, and the line is cleared.
+			p.read(`String(window.blockSockets = false)`)
+			p.waitFor(status + ` === 'Attached'`)
+			p.read(`(() => { window.typed = []; document.querySelector('.term-compose button').click(); return ''; })()`)
+			p.waitFor(`window.typed.join('').includes('run the tests') && window.typed[window.typed.length - 1] === '\r'`)
+			if got := p.read(line); got != "" {
+				t.Errorf("the compose line = %q after a send while attached, want it cleared", got)
+			}
+			if errs := p.errs(); len(errs) > 0 {
+				t.Errorf("page errors: %v", errs)
+			}
+		})
+	}
+}
+
+// inputSpy holds the pane view's input requests in the page until the test settles them: window.inputs has each
+// request's body, and window.settle(status, body) answers the oldest one still out.
+const inputSpy = `(() => { const real = window.fetch; window.inputs = []; const out = [];
+  window.fetch = (url, init) => {
+    if (!String(url).includes('/input')) return real(url, init);
+    window.inputs.push(init && init.body);
+    return new Promise((done) => out.push(done));
+  };
+  window.settle = (status, body) => { out.shift()(new Response(body || null, {status, headers: body ? {'Content-Type': 'application/json'} : {}})); return ''; }; })()`
+
+// The pane view at a desk's and a phone's size: a double tap on Send (or Enter, then Send) while the first send is out
+// types the text once, Send is off until the console answers, a failed send keeps the text and says why, and a send
+// that went clears it.
+func TestThePaneViewSendsALineOnce(t *testing.T) {
+	path := chromium(t)
+	w := newTerminalWorld(t, `"terminals"`)
+	cookie := w.signIn()
+	for _, size := range []string{"desk", "phone"} {
+		t.Run(size, func(t *testing.T) {
+			p := w.openTerminalPage(t, path, size, "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+			p.prefix = "pane-send-" + size
+			if err := chromedp.Do(p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+				_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: inputSpy})
+				return err
+			})); err != nil {
+				t.Fatal(err)
+			}
+			p.navigate(w.base + "/#/sessions/" + w.session.LaneID + "/pane")
+			p.waitFor(`document.querySelector('form.pane-input') && document.querySelector('h1').textContent.includes('beta')`)
+			field := `document.querySelector('.pane-input input')`
+			sendOff := `String(document.querySelector('.pane-input button[type=submit]').disabled)`
+			p.read(`(() => { ` + field + `.value = 'git push --force'; const b = document.querySelector('.pane-input button[type=submit]');
+  document.querySelector('.pane-input').requestSubmit(b); b.click(); document.querySelector('.pane-input').requestSubmit(); return ''; })()`)
+			if got := p.read(`JSON.stringify(window.inputs)`); got != `["{\"text\":\"git push --force\",\"enter\":true}"]` {
+				t.Errorf("sent while the first send was out: %s, want the text once", got)
+			}
+			if got := p.read(sendOff); got != "true" {
+				t.Errorf("Send disabled = %s while the send is out, want true", got)
+			}
+			p.shoot("sending")
+
+			// The console refuses it: the text stays, Send is on again, and the toast says why.
+			p.read(`window.settle(503, JSON.stringify({error: {code: 'unavailable', message: 'The pane is busy.'}}))`)
+			p.waitFor(sendOff + ` === 'false' && [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('The pane is busy.'))`)
+			if got := p.read(field + `.value`); got != "git push --force" {
+				t.Errorf("the field = %q after a failed send, want the text kept", got)
+			}
+
+			// Sent again, and it goes: the field is cleared.
+			p.read(`(() => { document.querySelector('.pane-input').requestSubmit(); return ''; })()`)
+			p.waitFor(`window.inputs.length === 2`)
+			p.read(`window.settle(204)`)
+			p.waitFor(field + `.value === '' && ` + sendOff + ` === 'false'`)
+			if got := p.read(`String(window.inputs.length)`); got != "2" {
+				t.Errorf("%s sends, want 2", got)
+			}
+			if errs := p.errs(); len(errs) > 0 {
+				t.Errorf("page errors: %v", errs)
+			}
+		})
+	}
 }

@@ -283,6 +283,12 @@ func (q *Queries) lockRole(ctx context.Context, id string) (Role, error) {
 	return r, nil
 }
 
+// LockRole reads a role FOR UPDATE in the caller's transaction: a change of its session waits until the transaction
+// ends. Take it before the role's project, as UpdateRole does.
+func (q *Queries) LockRole(ctx context.Context, id string) (Role, error) {
+	return q.lockRole(ctx, id)
+}
+
 // liveRoleSession is the oldest live session of a project with the role's slug, if any: what makes deleting a role,
 // or changing its lifecycle, role_in_use.
 func (q *Queries) liveRoleSession(ctx context.Context, r Role) (Session, bool, error) {

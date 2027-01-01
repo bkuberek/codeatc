@@ -14,7 +14,8 @@
   var KB = 1024;
   var MAX_BODY = 8 * KB;           // a send's body
   var MAX_PROMPT = 256 * KB;       // a launch's, coordinator's or resume's prompt
-  var MAX_SENT_PROMPT = 64 * KB;   // a prompt that may go as a message (if_running send)
+  var MAX_MESSAGE_BODY = 8 * KB;   // one message (protocol.MaxMessageBody)
+  var MAX_PROMPT_PARTS = 8;        // the messages a prompt sent to a running session may take (if_running send)
   var MAX_CRON = 128;
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
   var KINDS = [['send', 'Send'], ['launch', 'Launch'], ['coordinator', 'Coordinator'], ['resume', 'Resume']];
@@ -35,6 +36,27 @@
   function utf8Length(text) {
     text = String(text === undefined || text === null ? '' : text);
     return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
+  }
+  // promptPartCount is how many messages the console splits a prompt into when it sends it to a running session, as
+  // promptParts in internal/console/schedules/action.go does: one when it fits in a message; else numbered parts, each
+  // starting with "(part i of n)" on its own line, cut after a newline in the second half of a part when there is
+  // one, and never inside a character. Lines change where the cuts fall, so no byte count alone tells the parts.
+  function promptPartCount(text) {
+    var b = new TextEncoder().encode(String(text === undefined || text === null ? '' : text));
+    if (b.length <= MAX_MESSAGE_BODY) return 1;
+    for (var n = 2; ; n++) {
+      var size = MAX_MESSAGE_BODY - ('(part ' + n + ' of ' + n + ')\n').length;
+      var count = 1, start = 0;
+      while (b.length - start > size) {
+        var cut = size;
+        while (cut > 0 && (b[start + cut] & 0xc0) === 0x80) cut--;
+        var nl = b.subarray(start, start + cut).lastIndexOf(10);
+        if (nl >= Math.floor(size / 2)) cut = nl + 1;
+        start += cut;
+        count++;
+      }
+      if (count <= n) return count;
+    }
   }
   function toMs(v) { return typeof v === 'number' ? v : Date.parse(v); }
 
@@ -243,6 +265,12 @@
   // checkAction throws what is wrong with an action's request (its fields as the form builds them, without the kind).
   function checkAction(kind, r) {
     function size(label, text, max) { if (utf8Length(text) > max) throw new Error(label + ' is longer than ' + (max / KB) + ' KiB.'); }
+    // A prompt that may go to a running session as messages (if_running send) must also fit in their parts.
+    function prompt(label, text, asMessages) { size(label, text, MAX_PROMPT); if (asMessages) sent(label, text); }
+    function sent(label, text) {
+      var n = promptPartCount(text);
+      if (n > MAX_PROMPT_PARTS) throw new Error(label + ' goes to a running session as at most ' + MAX_PROMPT_PARTS + ' messages of 8 KiB (about 64 KiB), and this one would take ' + n + '.');
+    }
     if (kind === 'send') {
       if (!r.to) throw new Error('Say who the message is for.');
       if (r.to === 'owner' || /^project:/.test(r.to)) throw new Error('A schedule sends to a session or a coordinator, not to ' + (r.to === 'owner' ? 'the owner' : 'a project') + '.');
@@ -255,10 +283,10 @@
       if (r.prompt) size('The opening prompt', r.prompt, MAX_PROMPT);
     } else if (kind === 'coordinator') {
       if (!r.project) throw new Error('Choose the project.');
-      if (r.prompt) size('The prompt', r.prompt, r.if_running === 'send' ? MAX_SENT_PROMPT : MAX_PROMPT);
+      if (r.prompt) prompt('The prompt', r.prompt, r.if_running === 'send');
     } else if (kind === 'resume') {
       if (!r.lane) throw new Error('Name the session to resume.');
-      if (r.prompt) size('The prompt', r.prompt, r.if_running === 'send' ? MAX_SENT_PROMPT : MAX_PROMPT);
+      if (r.prompt) prompt('The prompt', r.prompt, r.if_running === 'send');
       if (r.if_running === 'send' && !r.prompt) throw new Error('“Send it the prompt” needs a prompt.');
     } else {
       throw new Error('Choose what the schedule does.');
@@ -381,7 +409,7 @@
   }
 
   var X = {
-    KINDS: KINDS, PROVIDER_NAME: PROVIDER_NAME, MAX_BODY: MAX_BODY, MAX_PROMPT: MAX_PROMPT, MAX_SENT_PROMPT: MAX_SENT_PROMPT,
+    KINDS: KINDS, PROVIDER_NAME: PROVIDER_NAME, MAX_BODY: MAX_BODY, MAX_PROMPT: MAX_PROMPT, MAX_PROMPT_PARTS: MAX_PROMPT_PARTS, promptPartCount: promptPartCount,
     formatWhen: formatWhen, onceValue: onceValue, scheduleState: scheduleState, timingLine: timingLine, nextRunText: nextRunText,
     reasonText: reasonText, outcomeKind: outcomeKind, triggerText: triggerText, lastRunText: lastRunText,
     actionParts: actionParts, actionSummary: actionSummary, actionFacts: actionFacts, runLinks: runLinks, mergeRuns: mergeRuns,
