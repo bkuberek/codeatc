@@ -21,6 +21,9 @@ const keepaliveEvery = 15 * time.Second
 // changes something, at most every SessionsEvery.
 func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
 	ctx := r.Context()
+	// The stream holds one wake from before its first read, and takes the next as it consumes one, before reading:
+	// a poke that lands while a read is running closes the held wake, and causes one more read after it.
+	wake := m.routes.Hub().Wait()
 	p, err := m.project(ctx, r.PathValue("project"))
 	if err != nil {
 		return err
@@ -71,7 +74,6 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 		return err
 	}
 	for {
-		wake := m.routes.Hub().Wait()
 		select {
 		case data, ok := <-views:
 			if !ok || !write("event: snapshot\ndata: "+string(data)+"\n\n") {
@@ -84,6 +86,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 				h.broadcast()
 			}
 		case <-wake:
+			wake = m.routes.Hub().Wait()
 			if err := readFor(time.Now()); err != nil {
 				continue
 			}

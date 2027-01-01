@@ -1,0 +1,30 @@
+{
+  "pid": 76315,
+  "sessionId": "4f67cbeb-ab83-49ac-8472-1a686661c0aa",
+  "cwd": "/private/tmp/p5b5ec0/p42dbd0/740920768412/pb0c9ca/p15c67d/p1587ac",
+  "startedAt": 1764184542585,
+  "procStart": "Wed Nov 26 19:15:41 2025",
+  "version": "2.1.353",
+  "peerProtocol": 1,
+  "peerFeatures": [
+    "notify_idle",
+    "reply_across_default_dirs",
+    "artifact_yield",
+    "follows_memory_move_2",
+    "follows_repeat_memory_move"
+  ],
+  "kind": "interactive",
+  "entrypoint": "cli",
+  "pidDomain": "darwin",
+  "asksForConvertedSkills": true,
+  "tmux": "p0f21c7:@1.%1",
+  "messagingSocketPath": "/tmp/cc-socks/76315.sock",
+  "name": "<redacted>",
+  "nameSource": "derived",
+  "nameSince": 1764184542585,
+  "agent": "<redacted>",
+  "status": "waiting",
+  "updatedAt": 1764184582921,
+  "statusUpdatedAt": 1764184582921,
+  "waitingFor": "permission prompt"
+}

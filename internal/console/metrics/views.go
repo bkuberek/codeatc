@@ -778,7 +778,7 @@ func (m *Module) getFleet(st *store.Store) func(http.ResponseWriter, *http.Reque
 			var report protocol.ResourceReport
 			if len(machine.LastReport) > 0 && json.Unmarshal(machine.LastReport, &report) == nil {
 				for _, p := range report.Providers {
-					view.CLIVersions = append(view.CLIVersions, CLIVersion{Provider: p.Provider, Present: p.Present, Version: p.Version, SignIn: p.SignIn})
+					view.CLIVersions = append(view.CLIVersions, CLIVersion{Provider: p.Provider, Present: p.Present, Version: protocol.CLIVersion(p.Version), SignIn: p.SignIn})
 				}
 				if report.Warnings != nil {
 					view.Warnings = report.Warnings

@@ -665,10 +665,13 @@ func (m *machine) project(slug string) store.Project {
 	return p
 }
 
-// waitFor polls until the condition holds or fifteen seconds pass.
+// waitTimeout is how long waitFor waits for a condition.
+const waitTimeout = 15 * time.Second
+
+// waitFor polls until the condition holds or waitTimeout passes.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	if !testwait.Until(15*time.Second, 5*time.Millisecond, condition) {
+	if !testwait.Until(waitTimeout, 5*time.Millisecond, condition) {
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }

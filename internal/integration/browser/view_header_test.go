@@ -66,7 +66,7 @@ func TestViewTogglesInPageHeaders(t *testing.T) {
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(320, 700, chromedp.EmulateMobile, chromedp.EmulateScale(2))); err != nil {
 							t.Fatal(err)
 						}
-						p.waitFor(`document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.page-head .seg-btn')].every(b=>b.getBoundingClientRect().width>=38 && b.getBoundingClientRect().height>=38)`)
+						p.waitFor(`document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.page-head .seg-btn')].every(b=>(` + hitArea + `)(b).w>=(matchMedia('(pointer: coarse)').matches?44:32) && (` + hitArea + `)(b).h>=(matchMedia('(pointer: coarse)').matches?44:32))`)
 						p.shoot(page + "-narrow-header")
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile, chromedp.EmulateScale(2))); err != nil {
 							t.Fatal(err)
