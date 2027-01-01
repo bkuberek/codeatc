@@ -77,6 +77,20 @@ func TestClaudeWaitingAfterTheMainTurnEndedIsWorking(t *testing.T) {
 	if d, _ := merge.Claude(reg, asking); d.State != protocol.StateWaitingForInput || d.Reason != merge.ReasonAwaitingPermission {
 		t.Errorf("waiting on the main conversation's tool call: %+v, want waiting_for_input", d)
 	}
+	// G43: a coordinator compacted at its prompt while a background agent ran. /compact writes its command, output
+	// and summary as user lines after the turn ended (Claude Code 2.1.353); read as a running turn, the background
+	// agent's permission prompt showed the coordinator waiting for the owner, and a background shell kept it working.
+	compacted := tailOf(`{"type":"assistant","timestamp":"2025-11-08T16:45:35Z","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text"}],"usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"user","timestamp":"2025-11-08T16:46:00Z","rowSource":"local","isCompactSummary":true,"message":{"content":"x"}}`,
+		`{"type":"user","timestamp":"2025-11-08T16:45:55Z","rowSource":"harness","isMeta":true,"message":{"content":"x"}}`,
+		`{"type":"user","timestamp":"2025-11-08T16:45:55Z","rowSource":"local","message":{"content":"x"}}`,
+		`{"type":"user","timestamp":"2025-11-08T16:46:00Z","rowSource":"local","message":{"content":"x"}}`)
+	if d, _ := merge.Claude(reg, compacted); d.State != protocol.StateWorking || d.Reason != merge.ReasonTurnStarted {
+		t.Errorf("waiting for background work after a /compact: %+v, want working", d)
+	}
+	if d, _ := merge.Claude(&claude.Registry{Status: "shell", StatusUpdatedAt: 1762620336118}, compacted); d.State != protocol.StateIdle {
+		t.Errorf("a background shell after a /compact: %+v, want idle", d)
+	}
 }
 
 func TestClaudeFallsBackToTheTranscriptWhenTheStatusIsUnknown(t *testing.T) {

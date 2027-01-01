@@ -45,6 +45,10 @@ const (
 	StateReasonAwaitingDialog = "awaiting_dialog"
 )
 
+// StateReasonCompacting is the reason of a working session that compacts its context (session-discovery.md,
+// "Visible prompt fallback"): Claude Code's compaction spinner is its busy status row.
+const StateReasonCompacting = "compacting"
+
 // Why a session ended (data-model.md, sessions.end_reason).
 const (
 	EndExited         = "exited"

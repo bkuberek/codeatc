@@ -52,6 +52,10 @@ type Line struct {
 	Usage      Usage
 	// Blocks holds the type of each content block of the message.
 	Blocks []string
+	// Local says a user line starts no turn: what a local command such as /compact writes (rowSource local or
+	// harness), and a compaction's summary (isCompactSummary). Claude Code 2.1.353 writes them after the turn has
+	// ended, and for an auto-compaction within a running turn.
+	Local bool
 }
 
 // HasBlock says whether a content block of the type is present.
@@ -59,6 +63,8 @@ func (l Line) HasBlock(blockType string) bool { return slices.Contains(l.Blocks,
 
 type rawLine struct {
 	Type      string  `json:"type"`
+	RowSource string  `json:"rowSource"`
+	Compact   bool    `json:"isCompactSummary"`
 	Timestamp *string `json:"timestamp"`
 	SessionID string  `json:"sessionId"`
 	CWD       string  `json:"cwd"`
@@ -116,6 +122,7 @@ func ParseLine(data []byte) (Line, error) {
 		line.Blocks = blockTypes(raw.Message.Content)
 	}
 	if kind == KindUser {
+		line.Local = raw.Compact || raw.RowSource == "local" || raw.RowSource == "harness"
 		return line, nil
 	}
 	m := raw.Message
@@ -162,7 +169,7 @@ const SyntheticModel = "<synthetic>"
 // TailState is what the newest lines of a transcript show: the state hint, the model, the branch and the
 // working directory. Apply it to every line in file order.
 type TailState struct {
-	// Last is the newest assistant or user line; LastAssistant is the newest assistant line.
+	// Last is the newest assistant or user line that is not Local; LastAssistant is the newest assistant line.
 	Last          Line
 	LastAssistant Line
 	// Model is the newest real model name; Branch and CWD the newest non-empty values.
@@ -182,7 +189,9 @@ func (t *TailState) Apply(line Line) {
 		return
 	}
 	t.Lines++
-	t.Last = line
+	if !line.Local {
+		t.Last = line
+	}
 	if line.Kind == KindAssistant {
 		t.LastAssistant = line
 		if line.Model != "" && line.Model != SyntheticModel {
