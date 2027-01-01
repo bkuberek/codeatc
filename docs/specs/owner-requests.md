@@ -231,7 +231,7 @@ Pressing an option answers at once, with the comment when one is written: one cl
 
 **Filters.** All, Decisions, Approvals (both the launch approvals and the requests of kind `approval`), Checks; and the existing "Show decided" switch, which adds the requests answered, expired or canceled in the last 7 days.
 
-**The badge.** The Approvals entry and the More tab carry the pending approvals plus the requests `at_owner` (`at_owner` of `GET /v1/requests`), read again on each `approval.` and `request.` event of the live feed. The inbox shows a request's message with a link to its card (`#/approvals?request=<id>`, which scrolls to it and opens it) instead of the reply box's answer, and counts it in `awaiting` while the request is `at_owner`.
+**The badge.** The Approvals link on a desk and its tab on a phone carry the pending approvals plus the requests `at_owner` (`at_owner` of `GET /v1/requests`), read again on each `approval.` and `request.` event of the live feed. The inbox shows a request's message with a link to its card (`#/approvals?request=<id>`, which scrolls to it and opens it) instead of the reply box's answer, and counts it in `awaiting` while the request is `at_owner`.
 
 **Phone notifications.** Requests entering `at_owner` follow [notifications.md](./notifications.md), independently of sign-in and network access to the linked console.
 
