@@ -33,6 +33,12 @@ const (
 	// slice E6; console-api.md, "Settings"): the economy settings and the idle stop a new project starts with.
 	SettingNewProjectEconomy  = "new_project_economy"
 	SettingNewProjectStopIdle = "new_project_stop_idle_workers_after_minutes"
+	// SettingDialogOwnerGraceMinutes is how long a dialog a worker waits on before its first prompt stays with the
+	// coordinator that launched it before the owner is told (terminal.md, "First-run dialogs"); 0 tells the owner at once.
+	SettingDialogOwnerGraceMinutes = "dialog_owner_grace_minutes"
+	// SettingAnswerFirstRunDialogs has atcd answer Claude Code's first-run dialogs to match the console's permission mode
+	// for the launch: the auto mode offer and the Bypass Permissions warning (terminal.md, "First-run dialogs").
+	SettingAnswerFirstRunDialogs = "answer_first_run_dialogs"
 	// SettingCommandWaitNoticeMinutes is how long a coordinator's pending command waits before the console tells the
 	// coordinator why (coordinators.md, "Commands when idle"); 0 turns the notice off.
 	SettingCommandWaitNoticeMinutes = "command_wait_notice_minutes"
@@ -44,7 +50,8 @@ const (
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingNewProjectEconomy, SettingNewProjectStopIdle,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
+	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax,
 }
 
@@ -62,6 +69,10 @@ const (
 	// its bound, a week.
 	DefaultStopIdleWorkersAfterMinutes = 30
 	MaxStopIdleWorkersAfterMinutes     = 10080
+	// DefaultDialogOwnerGraceMinutes is how long a dialog stays with the coordinator before the owner is told.
+	DefaultDialogOwnerGraceMinutes = 5
+	// MaxDialogOwnerGraceMinutes is the longest grace period: a day.
+	MaxDialogOwnerGraceMinutes = 1440
 	// DefaultCommandWaitNoticeMinutes is how long a pending command waits before its coordinator is told why.
 	DefaultCommandWaitNoticeMinutes = 10
 	// MaxCommandWaitNoticeMinutes is the longest such wait: a day, the longest a pending command lives.
@@ -104,6 +115,11 @@ type Settings struct {
 	NewProjectEconomy string
 	// NewProjectStopIdleMinutes is the stop_idle_workers_after_minutes of a new project that names none.
 	NewProjectStopIdleMinutes int
+	// DialogOwnerGraceMinutes is how many minutes a dialog a worker waits on stays with its coordinator before the owner
+	// is told; 0 tells the owner at once.
+	DialogOwnerGraceMinutes int
+	// AnswerFirstRunDialogs has atcd answer Claude Code's first-run dialogs to match the console's permission mode.
+	AnswerFirstRunDialogs bool
 	// CommandWaitNoticeMinutes is how long a pending command waits before the console tells the coordinator that
 	// queued it why it waits; 0 is never.
 	CommandWaitNoticeMinutes int
@@ -116,7 +132,7 @@ type Settings struct {
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes,
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes,
 		ProjectWorkerCapMax: DefaultProjectWorkerCapMax}
 }
 
@@ -636,9 +652,14 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxCommandWaitNoticeMinutes {
 			return invalid("%s is an integer from 0 to %d", key, MaxCommandWaitNoticeMinutes)
 		}
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
+		}
+	case SettingDialogOwnerGraceMinutes:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxDialogOwnerGraceMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxDialogOwnerGraceMinutes)
 		}
 	case SettingDefaultCoordinatorMachine:
 		id, ok := v.(string)
@@ -686,7 +707,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax:
+	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingDialogOwnerGraceMinutes, SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -696,7 +717,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -754,6 +775,16 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.NewProjectStopIdleMinutes = def.NewProjectStopIdleMinutes
 		if v != nil {
 			s.NewProjectStopIdleMinutes = v.(int)
+		}
+	case SettingDialogOwnerGraceMinutes:
+		s.DialogOwnerGraceMinutes = def.DialogOwnerGraceMinutes
+		if v != nil {
+			s.DialogOwnerGraceMinutes = v.(int)
+		}
+	case SettingAnswerFirstRunDialogs:
+		s.AnswerFirstRunDialogs = def.AnswerFirstRunDialogs
+		if v != nil {
+			s.AnswerFirstRunDialogs = v.(bool)
 		}
 	case SettingCommandWaitNoticeMinutes:
 		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes

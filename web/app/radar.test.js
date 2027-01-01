@@ -426,6 +426,43 @@ test('a saturated sector gathers the blips with no free place into one group, wh
   }
 });
 
+test('a blip near the centre stays inside its sector when the sector\'s fan is full (X168)', () => {
+  // Many sectors make each narrow: its central fan fills, and the blips that do not fit must group, not take a place
+  // in another sector.
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], secs = R.sectors(keys), items = [];
+  secs.forEach((sec, k) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < 40; i++) {
+      const id = 'lane-' + k + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: i % 2 ? 0.05 : 0.2, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const out = R.spread(items, GEO), byId = new Map(items.map((it) => [it.id, it]));
+  assert.ok(out.groups.length > 0, 'the fans are full, so some blips group');
+  const TAU = Math.PI * 2;
+  Object.keys(out.places).forEach((id) => {
+    const it = byId.get(id), rel = (((out.places[id].a - it.lo) % TAU) + TAU) % TAU;
+    assert.ok(rel <= it.hi - it.lo + 1e-9, id + ' left its sector');
+  });
+});
+
+test('sessions at full progress in a big sector stay out of the small sectors beside it (X168)', () => {
+  const secs = R.sectors(['alpha', 'beta', 'gamma']), counts = { alpha: 21, beta: 7, gamma: 1 }, items = [];
+  secs.forEach((sec) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < counts[sec.key]; i++) {
+      const id = sec.key + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: 0, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const geo = { R: 160, T: 14, group: 10 }, out = R.spread(items, geo), TAU = Math.PI * 2;
+  items.forEach((it) => {
+    const p = out.places[it.id];
+    if (p) assert.ok((((p.a - it.lo) % TAU) + TAU) % TAU <= it.hi - it.lo + 1e-9, it.id + ' left its sector');
+  });
+  out.groups.forEach((g) => g.ids.forEach((id) => assert.ok(id.startsWith(g.sector + '-'), id + ' is in the group of ' + g.sector)));
+});
+
 test('a saturated central fan groups its done blips round the tower without overlap', () => {
   const geo = { R: 100, T: 10, group: 10 };
   const items = crowd(200, [0], () => ({ tier: 3 }), 3);
@@ -441,14 +478,14 @@ test('a scope with no free place for a group makes room: the blips placed last j
     const sec = secs[i % 4], pad = Math.min(sec.width * 0.12, 0.22), id = 'x-' + String(i).padStart(4, '0');
     items.push({ id, sector: sec.key, r: (i % 41) / 40, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 3.5, tier: sec.key === 'alpha' ? 2 : 1 });
   }
-  const sectorOf = new Map(items.map((it) => [it.id, it.sector]));
   const geo = { R: 60, T: 10, group: 10 }, out = R.spread(items, geo);
   assert.deepStrictEqual(overlaps(discs(items, out, geo)), []);
   const alpha = out.groups.find((g) => g.sector === 'alpha');
-  assert.ok(alpha.ids.some((id) => sectorOf.get(id) !== 'alpha'), 'blips of the other sectors made room for alpha\'s group');
-  // A group as wide as the scope's free room: the blips join the first group there is.
+  // A sector's own blips leave first (X168: no blip takes a place in another sector), so alpha's group needs no other sector's room.
+  assert.ok(alpha.ids.every((id) => items.find((it) => it.id === id).sector === 'alpha'));
+  // A group as wide as the scope's free room: the blips gather into the few groups there is room for.
   const wide = { R: 60, T: 10, group: 25 }, packed = R.spread(items, wide);
-  assert.strictEqual(packed.groups.length, 1);
+  assert.ok(packed.groups.length >= 1 && packed.groups.length <= 2, 'few groups: ' + packed.groups.length);
   assert.deepStrictEqual(overlaps(discs(items, packed, wide)), []);
 });
 

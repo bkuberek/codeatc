@@ -152,6 +152,12 @@ type LaunchItem struct {
 	// atcd answers Claude Code's trust dialog for the launch's own worktree or checkout. Absent, from a console that
 	// does not know the setting, it is off.
 	TrustOwnDirs bool `json:"trust_own_dirs,omitempty"`
+	// AnswerFirstRunDialogs is the console's "atcd answers Claude's first-run dialogs to match the console's permission
+	// mode" (terminal.md, "First-run dialogs"): atcd answers "Make auto mode your default permission mode?" with "No,
+	// keep …", which keeps the launch's own mode and sets no default, and accepts the Bypass Permissions warning for a
+	// launch in bypassPermissions and declines it for any other. Absent, from a console that does not know the setting,
+	// it is off.
+	AnswerFirstRunDialogs bool `json:"answer_first_run_dialogs,omitempty"`
 }
 
 // Issue returns the issue of a validated item, including launches stored before 0011.
