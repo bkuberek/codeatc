@@ -107,6 +107,19 @@ func TestTheWorkerCapCeilingSetting(t *testing.T) {
 	}
 	eval(`location.hash='#/projects/` + w.project.ID + `/settings?section=limits'`)
 	wait(`!!` + field + ` && /at most 60 /.test(` + help + `)`)
+	// A spy on the page's PATCH requests to the project, so a refusal can be told from one the console made: the
+	// console's own refusal carries the same words, but only the page's refuses before sending.
+	eval(`window.projectPatches = []; (() => { const real = window.fetch; window.fetch = function (url, init) {
+		if (init && init.method === 'PATCH' && String(url).endsWith('/v1/projects/` + w.project.ID + `')) window.projectPatches.push(JSON.parse(init.body));
+		return real.apply(this, arguments); }; })()`)
+	patches := func() string {
+		t.Helper()
+		out, err := chromedp.Run(ctx, evaluate[string](`JSON.stringify(window.projectPatches)`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 	eval(set(field, "50") + save)
 	wait(saveBar + `.classList.contains('hidden') && ` + field + `.value==='50'`)
 	if p, err := w.st.GetProject(t.Context(), w.project.ID); err != nil || p.MaxWorkers != 50 {
@@ -136,9 +149,16 @@ func TestTheWorkerCapCeilingSetting(t *testing.T) {
 	if p, err := w.st.GetProject(t.Context(), w.project.ID); err != nil || p.MaxWorkers != 50 {
 		t.Fatalf("a refused cap was stored: %d, %v", p.MaxWorkers, err)
 	}
+	// The PATCH that carried 50 and the one that carried the name went out; the refused 40 sent none.
+	if got, want := patches(), `[{"max_workers":50},{"name":"Example 2"}]`; got != want {
+		t.Fatalf("PATCH requests after the refusal = %s, want %s", got, want)
+	}
 	eval(set(field, "10") + save)
 	wait(saveBar + `.classList.contains('hidden') && ` + field + `.value==='10'`)
 	if p, err := w.st.GetProject(t.Context(), w.project.ID); err != nil || p.MaxWorkers != 10 {
 		t.Fatalf("stored cap = %d, %v, want 10", p.MaxWorkers, err)
+	}
+	if got, want := patches(), `[{"max_workers":50},{"name":"Example 2"},{"max_workers":10}]`; got != want {
+		t.Fatalf("PATCH requests at the end = %s, want %s", got, want)
 	}
 }

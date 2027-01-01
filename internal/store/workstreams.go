@@ -404,16 +404,17 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 }
 
 // checkStreamCapCeiling refuses a stream's new cap above the project_worker_cap_max setting, as a project's is
-// (data-model.md, "Workstreams"); nil, the project's cap alone, always fits.
+// (data-model.md, "Workstreams"); the setting is read in the write's own transaction. nil, the project's cap alone,
+// always fits.
 func (q *Queries) checkStreamCapCeiling(ctx context.Context, n *int) error {
 	if n == nil {
 		return nil
 	}
-	settings, err := q.GetSettings(ctx)
+	ceiling, err := q.projectWorkerCapMaxNow(ctx)
 	if err != nil {
 		return err
 	}
-	return checkWorkerCapCeiling(settings, "a stream's max_workers", *n)
+	return checkWorkerCapCeiling(ceiling, "a stream's max_workers", *n)
 }
 
 // CreateTrackerStreams makes a stream of each tracker project, in one transaction, as streams_from_tracker create

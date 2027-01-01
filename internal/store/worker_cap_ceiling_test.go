@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -147,5 +148,64 @@ func TestAStreamCapFollowsTheCeilingSetting(t *testing.T) {
 	capRefused(t, err, "a stream cap of 40 under a ceiling of 10")
 	if s, err = f.UpdateStream(f.ctx, s.ID, store.StreamUpdate{ClearMaxWorkers: true}, owner); err != nil || s.MaxWorkers != nil {
 		t.Fatalf("clear = %+v, %v", s, err)
+	}
+}
+
+// A cap is checked against the setting's row as the write's own transaction reads it, not against the memory copy,
+// which changes only after a settings write commits: a row the copy has not seen yet, as a concurrent lowering or
+// raising leaves it, decides.
+func TestACapIsCheckedAgainstTheSettingsRowNotTheMemoryCopy(t *testing.T) {
+	f := newFixture(t)
+	by := store.OwnerActor(owner)
+	p := f.project(t, "alpha")
+	s, err := f.CreateStream(f.ctx, p.ID, store.NewStream{Name: "Web", Paths: []string{"a/"}}, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// setRow writes the setting's row as a committed settings write does, and leaves the memory copy as it was.
+	setRow := func(n int) {
+		t.Helper()
+		err := f.RawExec(f.ctx, `INSERT INTO console_settings (key, value, updated_at, updated_by) VALUES ($1, $2, $3, $4)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, store.SettingProjectWorkerCapMax, strconv.Itoa(n), f.ms(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The memory copy says 60; the row, lowered meanwhile, says 10.
+	setCapMax(t, f, 60)
+	setRow(10)
+	if s, _ := f.GetSettings(f.ctx); s.ProjectWorkerCapMax != 60 {
+		t.Fatalf("the memory copy = %d, want the stale 60", s.ProjectWorkerCapMax)
+	}
+	_, err = f.CreateProject(f.ctx, store.NewProject{Slug: "beta", Name: "Beta", MaxWorkers: ptr(50)}, owner)
+	capRefused(t, err, "a new project of 50 under a row of 10")
+	_, err = f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{MaxWorkers: ptr(50)}, owner)
+	capRefused(t, err, "a project of 50 under a row of 10")
+	_, err = f.CreateStream(f.ctx, p.ID, store.NewStream{Name: "Api", Paths: []string{"b/"}, MaxWorkers: ptr(50)}, by)
+	capRefused(t, err, "a new stream of 50 under a row of 10")
+	_, err = f.UpdateStream(f.ctx, s.ID, store.StreamUpdate{MaxWorkers: ptr(50)}, owner)
+	capRefused(t, err, "a stream of 50 under a row of 10")
+	if got, _ := f.GetProject(f.ctx, p.ID); got.MaxWorkers != store.DefaultMaxWorkers {
+		t.Fatalf("a refused write changed the project cap to %d", got.MaxWorkers)
+	}
+	if q := f.project(t, "gamma"); q.MaxWorkers != store.DefaultMaxWorkers {
+		t.Fatalf("a new project under a row of 10 = %d, want the default %d", q.MaxWorkers, store.DefaultMaxWorkers)
+	}
+
+	// The copy says 20 (no stored row there); the row, raised meanwhile, says 60.
+	if _, err := f.LoadSettings(f.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	setCapMax(t, f, nil)
+	setRow(60)
+	if s, _ := f.GetSettings(f.ctx); s.ProjectWorkerCapMax != 20 {
+		t.Fatalf("the memory copy = %d, want the stale 20", s.ProjectWorkerCapMax)
+	}
+	if got, err := f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{MaxWorkers: ptr(50)}, owner); err != nil || got.MaxWorkers != 50 {
+		t.Fatalf("a project of 50 under a row of 60 = %d, %v", got.MaxWorkers, err)
+	}
+	if got, err := f.UpdateStream(f.ctx, s.ID, store.StreamUpdate{MaxWorkers: ptr(50)}, owner); err != nil || got.MaxWorkers == nil || *got.MaxWorkers != 50 {
+		t.Fatalf("a stream of 50 under a row of 60 = %+v, %v", got, err)
 	}
 }
