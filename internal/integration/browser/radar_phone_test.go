@@ -43,8 +43,8 @@ const immersiveFrame = `(() => {
 })()`
 
 // sectorNamesWhole says that the last drawing of the scope's static layer named each machine's sector with a form of its
-// name that is not cut short (the hook records the last text drawn for each machine).
-const sectorNamesWhole = `(() => { const n = window.__sectorNames || {}; return ['ALPHA', 'BETA'].every((k) => typeof n[k] === 'string' && n[k].startsWith(k + ' · ') && !n[k].includes('…')); })()`
+// name that is not cut short (the scope's data-sector-names holds the names as last drawn, glyph by glyph).
+const sectorNamesWhole = `(() => { const n = {}; JSON.parse(document.querySelector('.radar-scope').getAttribute('data-sector-names') || '[]').forEach((t) => { const m = /^(ALPHA|BETA)\b/.exec(t); if (m) n[m[1]] = t; }); return ['ALPHA', 'BETA'].every((k) => typeof n[k] === 'string' && n[k].startsWith(k + ' · ') && !n[k].includes('…')); })()`
 
 // launchClear says that the panel's last row, with the panel scrolled to its end, is above the floating Launch, and that
 // the panel's body ends with the room the Launch takes above the panel's bottom where the frame rests: 20 px above the
@@ -109,9 +109,6 @@ func TestRadarOnAndroidViewports(t *testing.T) {
 			p.navigate(w.base + "/#/")
 			viewport(size.width, size.height)
 			p.waitFor(`document.querySelector('[data-view=radar]')`)
-			// The hook keeps the last text drawn for each machine's sector name.
-			p.read(`(() => { const fill = CanvasRenderingContext2D.prototype.fillText; window.__sectorNames = {};
-				CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { const m = /^(ALPHA|BETA)\b/.exec(String(text)); if (m) window.__sectorNames[m[1]] = String(text); return fill.call(this, text, ...rest); }; return 'ok'; })()`)
 			p.read(`String(__browserClick(document.querySelector('[data-view=radar]')))`)
 			p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.fonts.status === 'loaded' && document.querySelectorAll('.radar-attention > .radar-attention-owner').length >= 1`)
 			p.waitFor(radarRuleHolds("sessions"))
