@@ -406,6 +406,9 @@ func (h *hub) read(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if f := h.m.opts.afterRequests; f != nil {
+		f()
+	}
 	machines, err := h.m.st.ListMachines(ctx, true)
 	if err != nil {
 		return err

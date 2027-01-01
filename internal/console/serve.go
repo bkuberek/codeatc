@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -196,10 +197,24 @@ func (c *Console) every(ctx context.Context, name string, interval time.Duration
 }
 
 // guard runs a job and turns its panic into an error, so a bug in a job does not take the console down.
-func (c *Console) guard(ctx context.Context, job func(context.Context) error) (err error) {
+func (c *Console) guard(ctx context.Context, job func(context.Context) error) error {
+	return Guard(ctx, job)
+}
+
+// PanicError is the error Guard returns for a job that panicked. Stack is the goroutine's stack at the panic.
+type PanicError struct {
+	Value any
+	Stack []byte
+}
+
+func (e *PanicError) Error() string { return fmt.Sprintf("panic: %v", e.Value) }
+
+// Guard runs a job and turns its panic into a *PanicError, so a bug in a job does not take the console down. The
+// modules use it for the stages of their own loops.
+func Guard(ctx context.Context, job func(context.Context) error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("panic: %v", v)
+			err = &PanicError{Value: v, Stack: debug.Stack()}
 		}
 	}()
 	return job(ctx)

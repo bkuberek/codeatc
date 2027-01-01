@@ -412,6 +412,19 @@ func (q *Queries) storedSettings(ctx context.Context, keys []string) (map[string
 	return out, mapErr(rows.Err())
 }
 
+// TimeZoneNow is the time_zone setting as the database holds it, for a transaction that must see a change a
+// concurrent PATCH /v1/settings committed: the memory copy changes only after that commit returns, so it can lag
+// a transaction that took the events lock after it. Every settings write holds the events lock, so inside a
+// transaction the row cannot change under the caller. A console with no stored row has the memory copy's zone.
+func (q *Queries) TimeZoneNow(ctx context.Context) (string, error) {
+	zone, err := q.storedTimeZone(ctx)
+	if errors.Is(err, ErrNoTimeZone) {
+		s, err := q.GetSettings(ctx)
+		return s.TimeZone, err
+	}
+	return zone, err
+}
+
 // CheckTimeZone checks a zone for time_zone: time.LoadLocation loads it from the embedded zone data and it is not ""
 // or "Local". That is all the rollup needs, because it computes the days in Go (data-model.md, Storage); it reads
 // nothing. It returns ErrInvalid for a zone that fails.

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
 			condition := conditions[phase]
 			// Retain the value and exception in the page, so a failure explains what
 			// happened without evaluating a potentially side-effecting predicate twice.
-			script := `(() => { ` + buttonRuntimeJS + ` const state = (window.__browserPollValues ||= {})["` + key + `"] ||= {}; if (state.done) return true; try { const value = (` + condition + `); state.last = String(value); return Boolean(value); } catch (error) { state.last = String(error); throw error; } })()`
+			script := `(() => { ` + buttonRuntimeJS + ` const state = (window.__browserPollValues ||= {})["` + key + `"] ||= {}; if (state.done) return true; try { const value = (` + condition + `); state.last = String(value); return Boolean(value); } catch (error) { state.last = String(error); if (document.readyState !== 'complete') return false; throw error; } })()`
 			attempt, stopAttempt := context.WithCancel(ctx)
 			var navigated atomic.Bool
 			if err := chromedp.Listen(attempt, func(event any) {
@@ -190,5 +191,54 @@ func TestBrowserWaitAcrossNavigation(t *testing.T) {
 	// The target must not run before its signal, even if the target is truthy.
 	if err := chromedp.Do(ctx, poll(`window.signalWasRead === true`, `(window.signalWasRead = true)`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A predicate that reads document.body while a replacement document is still loading throws a TypeError that says
+// nothing about the page: the wait polls again. The same error in a loaded document, and a script error in any
+// document, still fail with their message.
+func TestBrowserWaitWhileTheDocumentLoads(t *testing.T) {
+	seen := make(chan struct{})
+	var seenOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/seen":
+			seenOnce.Do(func() { close(seen) })
+		case "/after":
+			// The head is sent and flushed; the body follows once the predicate has run against the empty document.
+			_, _ = w.Write([]byte(`<!doctype html><title>Loading</title>`))
+			w.(http.Flusher).Flush()
+			select {
+			case <-seen:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(`<p>Ready</p>`))
+		default:
+			_, _ = w.Write([]byte(`<!doctype html><title>Before</title><p>Before</p>`))
+		}
+	}))
+	defer server.Close()
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(chromium(t)), chromedp.NoSandbox)
+	alloc, stopAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+	defer stopAlloc()
+	ctx, stop := chromedp.NewContext(alloc)
+	defer stop()
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/before")); err != nil {
+		t.Fatal(err)
+	}
+	// In /after the body is null until /seen is answered; the request marks that the predicate ran in that state.
+	if err := chromedp.Do(ctx, poll(`location.pathname === '/after' ? (document.body ?? (fetch('/seen'), null)).textContent.includes('Ready') : (window.navigationStarted || (window.navigationStarted = true, location.replace('/after')), false)`)); err != nil {
+		t.Fatalf("wait during a load: %v", err)
+	}
+	select {
+	case <-seen:
+	default:
+		t.Fatal("the predicate never ran against the loading document")
+	}
+	// A loaded document has no excuse: a missing element fails at once, with its message.
+	err := chromedp.Do(ctx, poll(`document.querySelector('.missing').textContent`))
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("loaded document: %v", err)
 	}
 }

@@ -71,7 +71,7 @@ const launchClear = `(() => {
 // immersive: the page's top bar scrolls away once and the square takes the window's height less 8 px, following the browser's
 // bars as the window's height changes, without scrolling the page again; the rail has two columns and every count shows, and
 // the sector names are whole. At 844x390 the rail keeps one column and the more cue names the counts out of view and scrolls
-// to them. Upright the frame is Below with every count on the row's readout line, the page head leaves its title to the top
+// to them. Upright the frame is Below with the counts and the controls on one row (where the counts do not all fit, the more cue names those out of view), the page head leaves its title to the top
 // bar, and the panel's last rows scroll clear of the floating Launch. Two more windows on their side are immersive: a desk's
 // at 1280x480 with a fine pointer, and a phone's at 667x375, where the tab bar shows and the frame ends above it with the
 // panel's last rows clear of the Launch. Showing List and then Radar again scrolls the page for the frame anew.
@@ -171,7 +171,8 @@ func TestRadarOnAndroidViewports(t *testing.T) {
 				p.waitFor(radarRuleHolds("sessions"))
 			} else {
 				p.waitFor(`document.querySelector('.radar-below.radar-dock-top') && !document.querySelector('.radar-immersive') && getComputedStyle(document.querySelector('.topbar')).position === 'sticky'`)
-				p.waitFor(`(` + readoutInView + `).out === 0`)
+				// One row holds the counts and the controls; where the counts do not all fit, the readout scrolls with the more cue.
+				p.waitFor(`(` + readoutInView + `).ok`)
 				// The top bar names the page; the page head keeps its heading for screen readers only.
 				p.waitFor(`(() => { const h = document.querySelector('.page-head h1'), r = h.getBoundingClientRect(), bar = document.querySelector('.bar-title');
 					return h.textContent === 'Sessions' && r.width <= 1 && r.height <= 1 && bar.textContent === 'Sessions' && bar.getBoundingClientRect().width > 40 &&

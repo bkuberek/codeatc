@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestTheReportCarriesTheSamplesReadings(t *testing.T) {
 	m := newTestMachine(t, &staticSampler{sample}, &now)
 	m.Measure(context.Background(), 10*time.Second, 1)
 	report, _ := m.PendingReport()
-	if report == nil || report.Machine.MachineReadings != sample.Readings {
+	if report == nil || !reflect.DeepEqual(report.Machine.MachineReadings, sample.Readings) {
 		t.Fatalf("report = %+v, want the sample's readings %+v", report, sample.Readings)
 	}
 	if err := report.Validate(); err != nil {

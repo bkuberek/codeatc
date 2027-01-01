@@ -96,6 +96,8 @@ type record struct {
 	usageSentSet bool
 	// retired holds the last counters of the generations that ended since the last cycle.
 	retired []retiredUsage
+	// reported is the newest usage.session payload emitted or held for the session, cost included.
+	reported *protocol.UsageSession
 
 	pending       []pendingFact
 	unboundSig    string
@@ -115,6 +117,7 @@ func (r *record) laneThread() string {
 func (r *record) startOver() {
 	r.rowSent = false
 	r.pending, r.retired = nil, nil
+	r.reported = nil
 	r.usageSent, r.usageSentSet = usageSnap{}, false
 	if r.psid != "" {
 		if r.method == "" {
@@ -164,6 +167,7 @@ func (r *record) known() bool {
 
 // fact emits a fact about a session, or holds it until the console knows the session's lane.
 func (e *Engine) fact(r *record, eventType string, atMs int64, generation int, payload any) {
+	r.noteReported(eventType, payload)
 	if !r.known() {
 		r.hold(pendingFact{eventType, atMs, generation, payload})
 		return
@@ -434,6 +438,7 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 
 	e.emitRow(r, row)
 	e.flush(r, false)
+	e.deferRetired(r)
 	e.emitRetired(r)
 	e.emitBinding(r)
 	e.emitUnbound(r, s)
@@ -795,7 +800,14 @@ func (e *Engine) end(r *record, evidence string) {
 	e.log.Info("session ended", "lane", r.laneID, "kind", r.kind, "provider", r.provider, "pid", r.proc.PID,
 		"process_started_at", r.proc.StartedAt(), "end_reason", reason, "evidence", evidence)
 	e.flush(r, true)
-	e.emitUsage(r, true)
+	r.usageNow = e.usageOf(r)
+	e.deferRetired(r)
+	e.emitRetired(r)
+	if r.provider == protocol.ProviderClaude && r.psid != "" && e.usageScanPending(r.psid) {
+		e.deferUsage(r, r.generation, r.psid, r.usageSent, r.usageSentSet)
+	} else {
+		e.emitUsage(r, true)
+	}
 	row := r.cur
 	row.LaneID = protocol.NullString(r.laneID)
 	row.ReplacesProcess = nil

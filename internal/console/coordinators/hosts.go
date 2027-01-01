@@ -67,7 +67,7 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 				}
 			}
 			h.Providers = append(h.Providers, protocol.HostCLI{
-				SubscriptionID: subID, SubscriptionName: subName, Provider: cli.Provider, Present: cli.Present, Version: cli.Version, SignIn: cli.SignIn,
+				SubscriptionID: subID, SubscriptionName: subName, Provider: cli.Provider, Present: cli.Present, Version: protocol.CLIVersion(cli.Version), SignIn: cli.SignIn,
 				Windows: hostWindows(windows, machine.ID, cli.Provider, now),
 			})
 		}

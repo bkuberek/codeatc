@@ -334,34 +334,80 @@
   // a banner is tall, so that one banner appearing and going does not move the bar back and forth).
   var BAR_OVER = 640, BAR_EDGE = 10, CLEAR = 8, BAR_RETURN = 64, PANEL_REM = 22, FRAME_GAP = 16;
 
-  // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
-  function barThickness(coarse) { return coarse ? 56 : 48; }
-
-  // readoutLine is the height of a row's readout line, which lies above its controls' line: a count and 8 px, so 36 px,
-  // or 44 px for a coarse pointer.
-  function readoutLine(coarse) { return coarse ? 44 : 36; }
+  // barThickness is B, the bar's thickness as a row or a rail: 44 px, or 48 px for a coarse pointer.
+  function barThickness(coarse) { return coarse ? 48 : 44; }
 
   // rimOf is the circle's radius on a square of a side: half of it less 26 px, or 20 px on a square under 420 px. No
   // control bounds it.
   function rimOf(side) { return side / 2 - (side < 420 ? 20 : 26); }
 
-  // barModel is the bar's two groups at their widest: the readout with every state of the page present, each count with
-  // three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
+  // --- zoom and pan ---
+
+  // The view ("Zoom and pan") is a transform of the drawing, never a layout of its own: the blips keep the places of the
+  // scope at 1x (its own coordinates), and a point (x, y) of the scope is drawn at (c + view.x + (x − c) × view.z, …), c
+  // the square's centre. view.z runs from 1 to ZOOM_MAX; the + and − controls and the keys step through ZOOM_STEPS, and a
+  // pinch or Ctrl/Cmd and the wheel zoom smoothly between them. view.x and view.y are the pan, clamped so that the zoomed
+  // square always covers the square: the scope never leaves its frame.
+  var ZOOM_STEPS = [1, 1.5, 2, 3, 4], ZOOM_MAX = 4;
+  // clampView is a view kept inside its bounds on a square of a side.
+  function clampView(view, side) {
+    var z = Math.max(1, Math.min(ZOOM_MAX, Number(view && view.z) || 1)), room = side / 2 * (z - 1);
+    function pan(v) { return Math.max(-room, Math.min(room, Number(v) || 0)); }
+    return { z: z, x: pan(view && view.x), y: pan(view && view.y) };
+  }
+  // zoomStep is the next step of ZOOM_STEPS above a zoom (dir 1) or below it (dir −1), or the zoom itself at either end.
+  function zoomStep(z, dir) {
+    var e = 1e-6;
+    if (dir > 0) { for (var i = 0; i < ZOOM_STEPS.length; i++) if (ZOOM_STEPS[i] > z + e) return ZOOM_STEPS[i]; return ZOOM_MAX; }
+    for (var j = ZOOM_STEPS.length - 1; j >= 0; j--) if (ZOOM_STEPS[j] < z - e) return ZOOM_STEPS[j];
+    return 1;
+  }
+  // zoomAbout is the view zoomed to z about a point of the square (px, py), which stays where it is on the screen
+  // (the cursor of a wheel, the middle of a pinch, the square's centre for the controls and the keys), clamped.
+  function zoomAbout(view, side, z, px, py) {
+    var c = side / 2, nz = Math.max(1, Math.min(ZOOM_MAX, z));
+    var wx = (px - c - view.x) / view.z + c, wy = (py - c - view.y) / view.z + c;
+    return clampView({ z: nz, x: px - c - (wx - c) * nz, y: py - c - (wy - c) * nz }, side);
+  }
+  // viewPoint is where a point of the scope is drawn under a view; scopePoint is the point of the scope drawn at a point
+  // of the square.
+  function viewPoint(view, side, x, y) { var c = side / 2; return { x: c + view.x + (x - c) * view.z, y: c + view.y + (y - c) * view.z }; }
+  function scopePoint(view, side, x, y) { var c = side / 2; return { x: (x - c - view.x) / view.z + c, y: (y - c - view.y) / view.z + c }; }
+  // zoomModel is the zoom controls' group in the square's bottom-left corner, ZOOM_EDGE px in from its left and bottom
+  // edges: a column of its buttons (zoom in, zoom out, and fit while the view is zoomed: n is 2 or 3), each 28 px square
+  // with 4 px between them (36 px with 8 px for a coarse pointer), so that each one's hit area (32 px, or 44 px) meets the next one's,
+  // in a group with 3 px of padding and a 1 px border. The sector
+  // names and the labels keep clear of it.
+  var ZOOM_EDGE = 10;
+  function zoomModel(coarse, n) { var b = coarse ? 36 : 28, gap = coarse ? 8 : 4, k = n || 3; return { w: b + 8, h: k * b + (k - 1) * gap + 8 }; }
+  function zoomRect(side, coarse, n) { var m = zoomModel(coarse, n); return { x: ZOOM_EDGE, y: side - ZOOM_EDGE - m.h, w: m.w, h: m.h }; }
+
+  // barModel is the bar's two groups at their widest: the readout with the attention count and every state of the page
+  // present, each count with three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
   // counts at the time, so that it does not change when a state appears or disappears. A count is at least 28 px high
-  // (36 px for a coarse pointer), as a control is 36 px wide and high (44 px); the sizes of the stylesheet are these.
+  // (36 px for a coarse pointer), as a control is 32 px wide and high, 2 px from the next (40 px, 4 px apart, for a coarse
+  // pointer, whose 44 px hit areas then meet); the sizes of the stylesheet are these.
   // words are the readout's words, controls the number of controls. On a rail a count is its dot above its number: 9 px,
   // a 3 px gap, a 13 px number, 4 px of padding above and below and a 1 px border, so 35 px, or 36 px for a coarse
-  // pointer; the model's rail is the column of every state's count.
-  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2;
+  // pointer; the model's rail is the column of the attention count and every state's count. The attention count leads the
+  // readout: its glyph (the waiting blip's dot with its ping rings, 16 px) and its number, with no word, so it is narrower
+  // than a state's count, and on a rail its glyph above its number makes it 16 + 3 + 13 + 8 + 2 = 42 px high. A readout
+  // that scrolls (a row's or a rail's) has hudPad px of padding round its counts (3 px, or 4 px for a coarse pointer, half the
+  // gap between counts), which holds their focus outlines and the edge counts' hit areas whole.
+  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2, RAIL_ATTENTION = 16 + 3 + 13 + 8 + 2;
+  function hudPad(coarse) { return coarse ? 4 : 3; }
+  // countHit is a count's hit area, 32 px or 44 px for a coarse pointer: the counts lie its height less theirs apart (4 px,
+  // or 8 px), so that the hit areas of neighbouring counts meet and never overlap.
+  function countHit(coarse) { return coarse ? 44 : 32; }
   function barModel(coarse, words, controls) {
-    var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0, n = (words || []).length;
+    var count = coarse ? 36 : 28, button = coarse ? 40 : 32, gap = coarse ? 4 : 2, between = countHit(coarse) - count, longest = 0, n = (words || []).length;
     (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
     return {
       // dot, number and word with their gaps and padding, one above another with no gap
-      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: n * count },
-      // the buttons with a 2 px gap, 3 px of padding and a 1 px border
-      controls: { w: controls * button + Math.max(0, controls - 1) * 2 + 8, h: button + 8 },
-      rail: n * Math.max(count, RAIL_COUNT),
+      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (n + 1) * count + n * between },
+      // the buttons with their gap, 3 px of padding and a 1 px border
+      controls: { w: controls * button + Math.max(0, controls - 1) * gap + 8, h: button + 8 },
+      rail: n * Math.max(count, RAIL_COUNT) + Math.max(count, RAIL_ATTENTION) + n * between + 2 * hudPad(coarse),
     };
   }
 
@@ -398,7 +444,7 @@
   // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
   // it on a square BAR_RETURN px smaller.
   // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
-  // bar (the row above the square, 0 unless the bar is a row: B and the readout's line), rail (the rail at its left, 0
+  // bar (the row above the square, 0 unless the bar is a row: B), rail (the rail at its left, 0
   // unless a rail: B, or 2 B with two columns), columns (a rail's columns, 0 unless a rail), thickness (B), height (the
   // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
   function layoutFrame(m) {
@@ -413,7 +459,7 @@
     // An upright frame is never a drawer: an upright window is Below whatever room is left under the frame's top.
     if (H >= 0.85 * W || m.upright) {
       out.size = squareOf(W);
-      if (!corners(out.size)) { out.dock = 'top'; out.bar = B + readoutLine(m.coarse); }
+      if (!corners(out.size)) { out.dock = 'top'; out.bar = B; }
       out.panelShown = shown === null ? true : shown;
       out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
       out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
@@ -670,12 +716,15 @@
       }
       reach = br + 1;
     }
-    // The provider: a small dot of its brand's colour on the ring, at the top right.
+    // The provider: a small mark of its brand's colour on the ring, at the top right: a dot for Claude Code, a square for
+    // Codex, so that the two differ without their colours.
     (own && b.marks || []).slice(0, 3).forEach(function (mark, i) {
-      var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5);
+      var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5), mx = x + Math.cos(a) * r, my = y + Math.sin(a) * r;
       g.globalAlpha = alpha; g.fillStyle = '#070b14';
-      g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
-      g.fillStyle = mark; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0, TAU); g.fill();
+      g.beginPath(); g.arc(mx, my, 3, 0, TAU); g.fill();
+      g.fillStyle = mark;
+      if (markIsSquare(mark)) g.fillRect(mx - 2, my - 2, 4, 4);
+      else { g.beginPath(); g.arc(mx, my, 2, 0, TAU); g.fill(); }
     });
     // The moons: the session's active subagents, small dots of its colour round its disc.
     var moons = moonPoints(b, env.many, now, env.moving);
@@ -937,6 +986,20 @@
     var v = root.getComputedStyle ? root.getComputedStyle(root.document.documentElement).getPropertyValue(name).trim() : '';
     return v || fallback;
   }
+
+  // providerMark is the colour of a provider's dot: the --claude or --codex token of usage.css (read once it is found,
+  // the same in both schemes), or its value there where the page has no stylesheet (a node test). A mark is a colour,
+  // and the Codex colour is also drawn as a square, so that the provider shows without its colour (console-api.md,
+  // "Providers in the UI").
+  var PROVIDER_FALLBACK = { claude: '#d97757', codex: '#a463f2' }, providerSeen = {};
+  function providerMark(provider) {
+    var name = provider === 'codex' ? 'codex' : 'claude';
+    if (providerSeen[name]) return providerSeen[name];
+    var v = root.getComputedStyle ? cssVar('--' + name, '').toLowerCase() : '';
+    if (v) providerSeen[name] = v;
+    return v || PROVIDER_FALLBACK[name];
+  }
+  function markIsSquare(color) { return String(color).toLowerCase() === providerMark('codex'); }
 
   // fitLabel reuses fitted text and its width until the source, canvas font, or available width changes.
   function fitLabel(ctx, text, limit, cached) {
@@ -1203,15 +1266,17 @@
     var panelChosen = panelInitialized;
     display.panel = panelVisible;
     panel.open = panelVisible;
-    // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
-    // when nothing waits, the count in the controls' own style while a row is on screen, and the count in amber while
-    // the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab bar). It is
-    // built once and changes its text, class and labels in place, so a press on it across an update still clicks.
-    // Details stays a plain toggle.
+    // The attention count, the readout's first count, shows how many rows Needs attention lists while any does: the
+    // waiting blip's glyph with its ping rings and the number, in the readout's own style while a row is on screen, and
+    // in amber while the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab
+    // bar). At 0 it goes, as a state's count with no blip does; the bar's place reserves its room, so nothing moves. It
+    // is built once and changes its text, class and labels in place, so a press on it across an update still clicks.
+    // Details stays a plain toggle, and reaches Needs attention when nothing waits.
     var attentionTotal = 0;
-    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true', text: '0' });
-    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0),
-      onclick: showAttention }, attentionCount);
+    var attentionCount = h('span', { class: 'radar-hud-n radar-attention-count', 'aria-hidden': 'true', text: '0' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-hud-attention radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0), hidden: true,
+      onclick: showAttention }, h('span', { class: 'radar-hud-ping', 'aria-hidden': 'true' }), attentionCount);
+    hud.appendChild(attentionButton);
     // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
     // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
     // whenever the panel shows.
@@ -1239,6 +1304,13 @@
     function syncDetails() {
       var n = attentionTotal, state = attentionState(n, panelVisible && attentionOnScreen());
       setCount(attentionCount, n);
+      if (attentionButton.hidden !== !n) {
+        var had = root.document.activeElement === attentionButton;
+        attentionButton.hidden = !n;
+        // The attention count that goes with the focus hands it to the first count left, or to the bar's first control.
+        if (had && !n) { var next = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button'); if (next) next.focus({ preventScroll: true }); }
+        syncMore();
+      }
       attentionButton.classList.toggle('radar-attention-none', state === 'none');
       attentionButton.classList.toggle('radar-attention-waiting', state === 'waiting');
       var label = attentionLabel(n);
@@ -1295,7 +1367,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton); actions.appendChild(attentionButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -1448,6 +1520,85 @@
     root.document.addEventListener('fullscreenchange', onFullscreenChange);
     root.document.addEventListener('keydown', onDocKey);
     labelFull();
+
+    // --- zoom and pan ("Zoom and pan") ---
+
+    // The zoom controls, a column in the square's bottom-left corner: zoom in, zoom out, and fit while the view is zoomed.
+    // A control at its end says so with aria-disabled rather than disabled, so that it keeps the focus and a press on it
+    // does nothing; fit, pressed, hands the focus to zoom in as it goes.
+    function zoomButton(cls, label, title, iconName, glyph, onclick) {
+      var b = h('button', { type: 'button', class: cls, 'data-focus-key': cls, 'aria-label': label, title: title, onclick: onclick });
+      b.appendChild(root.LabUI && root.LabUI.icon ? root.LabUI.icon(iconName) : h('span', { 'aria-hidden': 'true', text: glyph }));
+      return b;
+    }
+    var zoomInButton = zoomButton('radar-zoom-in', 'Zoom in', 'Zoom in (+)', 'add', '+', function () { zoomBy(1); });
+    var zoomOutButton = zoomButton('radar-zoom-out', 'Zoom out', 'Zoom out (\u2212)', 'minus', '\u2212', function () { zoomBy(-1); });
+    var zoomFitButton = zoomButton('radar-zoom-fit', 'Fit the radar', 'Fit (0)', 'fit', '\u25CB', function () { var had = root.document.activeElement === zoomFitButton; setView({ z: 1, x: 0, y: 0 }); if (had) zoomInButton.focus({ preventScroll: true }); });
+    var zoomGroup = h('div', { class: 'radar-zoom', role: 'group', 'aria-label': 'Zoom' }, zoomInButton, zoomOutButton, zoomFitButton);
+    stage.appendChild(zoomGroup);
+    // view is the transform of the drawing (clampView), viewSide the square's side it was set for. staticDirty asks the
+    // next frame to draw the static picture again under the view, so that a drag draws it once a frame at most.
+    var view = { z: 1, x: 0, y: 0 }, viewSide = 0, staticDirty = false;
+    var zoomKey = toolbarConfig.storageKey ? toolbarConfig.storageKey + ':zoom' : '';
+    function vx(x) { return C + view.x + (x - C) * view.z; }
+    function vy(y) { return C + view.y + (y - C) * view.z; }
+    function zoomed() { return view.z > 1 + 1e-6; }
+    function syncZoom() {
+      zoomInButton.setAttribute('aria-disabled', String(view.z >= ZOOM_MAX - 1e-6));
+      zoomOutButton.setAttribute('aria-disabled', String(!zoomed()));
+      if (zoomFitButton.hidden === zoomed()) { zoomFitButton.hidden = !zoomed(); placeZoom(); }
+      box.classList.toggle('radar-zoomed', zoomed());
+      box.dataset.zoom = String(Math.round(view.z * 1000) / 1000);
+    }
+    // The view is kept per page for the session, with the side of the square it was set for: a page shown again on a
+    // square of that side takes it back, any other starts at 1x.
+    function saveView() {
+      if (!zoomKey || !W) return;
+      try { root.sessionStorage.setItem(zoomKey, JSON.stringify({ z: view.z, x: view.x / W, y: view.y / W, side: W })); } catch (e) { /* private mode */ }
+    }
+    function savedView(side) {
+      var saved = null;
+      try { saved = zoomKey ? JSON.parse(root.sessionStorage.getItem(zoomKey) || 'null') : null; } catch (e) { /* none */ }
+      return saved && saved.side === side ? clampView({ z: saved.z, x: saved.x * side, y: saved.y * side }, side) : { z: 1, x: 0, y: 0 };
+    }
+    // fitView is called with each new side of the square: the first takes the kept view, a later one (a layout that
+    // changes the square: full screen, a rotation, a resize) starts again at 1x.
+    function fitView(side) {
+      if (side === viewSide) return;
+      view = viewSide ? { z: 1, x: 0, y: 0 } : savedView(side);
+      viewSide = side; listAt = '';
+      syncZoom();
+      if (view.z === 1) saveView();
+    }
+    // setView takes a view, clamped, and redraws; keep false leaves it unsaved (a drag or a pinch saves at its end).
+    function setView(next, keep) {
+      next = clampView(next, W || 1);
+      if (next.z === view.z && next.x === view.x && next.y === view.y) return;
+      view = next; staticDirty = true; listAt = '';
+      syncZoom();
+      if (keep !== false) saveView();
+      redraw();
+    }
+    // placeZoom puts the zoom controls, as many as show, in controlBounds with the bar's groups over the corners
+    // (cornerBounds), each with a four-pixel margin.
+    var cornerBounds = [], zoomCoarse = false;
+    function placeZoom() {
+      if (!W) return;
+      var z = zoomRect(W, zoomCoarse, zoomFitButton.hidden ? 2 : 3);
+      controlBounds = cornerBounds.concat([{ x: z.x - 4, y: z.y - 4, w: z.w + 8, h: z.h + 8 }]);
+      staticDirty = true;
+    }
+    function zoomBy(dir) { if (W) setView(zoomAbout(view, W, zoomStep(view.z, dir), C, C)); }
+    // reveal pans a zoomed view the least that brings a pinned blip (its group, for a member) 32 px inside the square.
+    function reveal(id) {
+      if (!zoomed() || !W) return;
+      var st = groupOf[id] ? gstate[groupOf[id].id] : state[id];
+      if (!st || st.x === undefined) return;
+      var m = Math.min(32, W / 4), x = vx(st.x), y = vy(st.y);
+      var dx = x < m ? m - x : x > W - m ? W - m - x : 0, dy = y < m ? m - y : y > W - m ? W - m - y : 0;
+      if (dx || dy) setView({ z: view.z, x: view.x + dx, y: view.y + dy });
+    }
+    syncZoom();
     var ctx = canvas.getContext('2d');
     var bg = root.document.createElement('canvas');
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
@@ -1590,9 +1741,13 @@
       frameEl.style.setProperty('--radar-drawer-top', top + drawer.top + 'px');
       frameEl.style.setProperty('--radar-drawer-height', drawer.height + 'px');
       scopeAt = { x: square.left - rect.left, y: square.top - rect.top };
-      controlBounds = fit.dock !== 'over' ? [] : cornerRects(side, model).map(function (r) {
+      cornerBounds = fit.dock !== 'over' ? [] : cornerRects(side, model).map(function (r) {
         return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 };
       });
+      // The zoom controls lie in the square's bottom-left corner in every place of the bar.
+      zoomCoarse = coarse;
+      var zr = zoomRect(side, coarse, zoomFitButton.hidden ? 2 : 3);
+      controlBounds = cornerBounds.concat([{ x: zr.x - 4, y: zr.y - 4, w: zr.w + 8, h: zr.h + 8 }]);
       pageTop = atTop;
       watchAttention();
       // The page scrolls for an immersive frame once, after the layout has given it its height; leaving the immersive
@@ -1638,6 +1793,7 @@
         // The circle is half the square less its margin for the sector names, wherever the bar is: no control bounds it.
         C = W / 2; R = Math.max(rimOf(W), 60);
         T = Math.max(10, R * 0.05);
+        fitView(W);
       }
       drawStatic();
       if (!sameSize) arrange(Date.now());
@@ -1651,46 +1807,50 @@
       var g = bg.getContext('2d');
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, W);
-      var grad = g.createRadialGradient(C, C, 0, C, C, R);
+      // Under a zoom the picture is the same, drawn about the view's centre at view.z ("Zoom and pan"): the lines keep
+      // their widths and the ticks their lengths, as the labels keep their size.
+      staticDirty = false;
+      var cx = vx(C), cy = vy(C), RR = R * view.z, TT = T * view.z;
+      var grad = g.createRadialGradient(cx, cy, 0, cx, cy, RR);
       grad.addColorStop(0, '#0f1d31'); grad.addColorStop(0.7, '#0a1322'); grad.addColorStop(1, '#070b14');
-      g.fillStyle = grad; g.beginPath(); g.arc(C, C, R, 0, TAU); g.fill();
+      g.fillStyle = grad; g.beginPath(); g.arc(cx, cy, RR, 0, TAU); g.fill();
       if (secs.length > 1) {
         g.fillStyle = 'rgba(122,162,255,.035)';
         secs.forEach(function (s, i) {
           if (i % 2) return;
-          g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, s.start, s.start + s.width); g.closePath(); g.fill();
+          g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, RR, s.start, s.start + s.width); g.closePath(); g.fill();
         });
         g.strokeStyle = scopeInk(SCOPE_LINES.spoke); g.lineWidth = 1;
         secs.forEach(function (s) {
-          g.beginPath(); g.moveTo(C + Math.cos(s.start) * T, C + Math.sin(s.start) * T);
-          g.lineTo(C + Math.cos(s.start) * R, C + Math.sin(s.start) * R); g.stroke();
+          g.beginPath(); g.moveTo(cx + Math.cos(s.start) * TT, cy + Math.sin(s.start) * TT);
+          g.lineTo(cx + Math.cos(s.start) * RR, cy + Math.sin(s.start) * RR); g.stroke();
         });
       }
       g.lineWidth = 1;
       [RING.inner, RING.idle, RING.outer].forEach(function (r) {
         g.strokeStyle = scopeInk(r === RING.idle ? SCOPE_LINES.idle : SCOPE_LINES.dotted);
         g.setLineDash(r === RING.idle ? [] : [2, 4]);
-        g.beginPath(); g.arc(C, C, px(r), 0, TAU); g.stroke();
+        g.beginPath(); g.arc(cx, cy, px(r) * view.z, 0, TAU); g.stroke();
       });
       g.setLineDash([]);
       g.strokeStyle = scopeInk(SCOPE_LINES.rim); g.lineWidth = 1.25;
-      g.beginPath(); g.arc(C, C, R, 0, TAU); g.stroke();
+      g.beginPath(); g.arc(cx, cy, RR, 0, TAU); g.stroke();
       for (var d = 0; d < 360; d += 5) {
         var tick = SCOPE_LINES.ticks.find(function (t) { return d % t.every === 0; }), a = d * Math.PI / 180;
         g.strokeStyle = scopeInk(tick.alpha); g.lineWidth = tick.width;
-        g.beginPath(); g.moveTo(C + Math.cos(a) * R, C + Math.sin(a) * R);
-        g.lineTo(C + Math.cos(a) * (R - tick.length), C + Math.sin(a) * (R - tick.length)); g.stroke();
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * RR, cy + Math.sin(a) * RR);
+        g.lineTo(cx + Math.cos(a) * (RR - tick.length), cy + Math.sin(a) * (RR - tick.length)); g.stroke();
       }
       g.lineWidth = 1;
       g.lineCap = 'round'; g.lineWidth = 3;
       secs.forEach(function (sector) {
         if (!sector.runway) return;
         var runway = sector.runway, pad = Math.min(0.05, sector.width / 10);
-        var start = sector.start + pad, end = sector.start + sector.width - pad, r = R + RUNWAY_GAP;
+        var start = sector.start + pad, end = sector.start + sector.width - pad, r = RR + RUNWAY_GAP;
         g.globalAlpha = 1; g.strokeStyle = scopeInk(SCOPE_LINES.track);
-        g.beginPath(); g.arc(C, C, r, start, end); g.stroke();
+        g.beginPath(); g.arc(cx, cy, r, start, end); g.stroke();
         g.strokeStyle = runway.blocked ? col.bad : runway.over ? col.warn : col.ok; g.globalAlpha = 0.85;
-        g.beginPath(); g.arc(C, C, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
+        g.beginPath(); g.arc(cx, cy, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
       });
       g.globalAlpha = 1; g.lineCap = 'butt'; g.lineWidth = 1;
       // Each sector's name curves along the ring outside the runway, centred on its middle, as a bearing is: each glyph
@@ -1703,7 +1863,7 @@
       var spaced = 'letterSpacing' in g, gap = W < 420 ? 0.5 : 1;
       if (spaced) g.letterSpacing = '0px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
-      var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16), DOT = 10;
+      var textHeight = W < 420 ? 12 : 14, at = RR + (W < 420 ? 13 : 16), DOT = 10;
       // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.01 px allows the
       // rounding of its turned glyphs, which would otherwise cut the name short for an edge it already keeps.
       function inside(box) { var e = 0.01; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
@@ -1716,9 +1876,12 @@
       // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until each glyph
       // is clear of the controls and inside the square; null when no place is.
       function placeName(s, name, run) {
-        for (var attempt = 0; attempt <= 8; attempt++) {
-          var mid = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
-          var arc = arcGlyphs(run.widths, gap, mid, at, C, C);
+        // Zoomed, a sector's middle can lie out of the square: its name looks along the part of its arc in view in finer
+        // steps.
+        var tries = zoomed() ? 32 : 8, stride = zoomed() ? s.width / 34 : s.width / 10;
+        for (var attempt = 0; attempt <= tries; attempt++) {
+          var mid = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * stride;
+          var arc = arcGlyphs(run.widths, gap, mid, at, cx, cy);
           var clear = arc.glyphs.every(function (q, i) {
             var rect = glyphBox(q.x, q.y, run.widths[i], textHeight, q.turn);
             return inside(rect) && !overlapsControls(rect);
@@ -1985,30 +2148,34 @@
     }
 
     function draw(now, sweep) {
+      if (staticDirty) drawStatic();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(bg, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // The view's centre and radius ("Zoom and pan"): the sweep and the tower follow the zoom, the blips and labels are
+      // drawn where it puts their places at their own size.
+      var cx = vx(C), cy = vy(C), RR = R * view.z;
       var moving = !reduce.matches;
       var sweeping = moving && display.sweep;
       if (sweeping && ctx.createConicGradient) {
         var trail = 1.1;
-        var g = ctx.createConicGradient(sweep - trail, C, C);
+        var g = ctx.createConicGradient(sweep - trail, cx, cy);
         g.addColorStop(0, 'rgba(77,227,193,0)');
         g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.16)' : 'rgba(77,227,193,.13)');
         g.addColorStop(trail / TAU + 0.0001, 'rgba(77,227,193,0)');
         ctx.fillStyle = g;
-        ctx.beginPath(); ctx.moveTo(C, C); ctx.arc(C, C, R, sweep - trail, sweep); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, RR, sweep - trail, sweep); ctx.closePath(); ctx.fill();
         ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.25;
-        ctx.beginPath(); ctx.moveTo(C, C); ctx.lineTo(C + Math.cos(sweep) * R, C + Math.sin(sweep) * R); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(sweep) * RR, cy + Math.sin(sweep) * RR); ctx.stroke();
         ctx.globalAlpha = 1;
       }
       // The tower, the console, at the centre: a Beacon light in a faint ring, red while hands-off holds the fleet.
       var tower = handsOff ? col.bad : col.tower;
-      ctx.strokeStyle = tower; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(C, C, T, 0, TAU); ctx.stroke();
-      ctx.globalAlpha = 0.18; ctx.fillStyle = tower; ctx.beginPath(); ctx.arc(C, C, 8, 0, TAU); ctx.fill();
-      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(C, C, 3.5, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#070b14'; ctx.beginPath(); ctx.arc(C, C, 1.25, 0, TAU); ctx.fill();
+      ctx.strokeStyle = tower; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, T * view.z, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 0.18; ctx.fillStyle = tower; ctx.beginPath(); ctx.arc(cx, cy, 8, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#070b14'; ctx.beginPath(); ctx.arc(cx, cy, 1.25, 0, TAU); ctx.fill();
 
       var many = blips.length > 300;
       var lit = activeId();
@@ -2028,10 +2195,11 @@
         if (parent) {
           // A satellite's tether to its parent.
           ctx.globalAlpha = st.al * dim * 0.5; ctx.strokeStyle = col.label; ctx.lineWidth = 0.75;
-          var len = Math.hypot(st.x - parent.x, st.y - parent.y) || 1, from = Math.min(len, blipReach(byId[place.parent], many));
-          ctx.beginPath(); ctx.moveTo(parent.x + (st.x - parent.x) * from / len, parent.y + (st.y - parent.y) * from / len); ctx.lineTo(st.x, st.y); ctx.stroke();
+          var px0 = vx(parent.x), py0 = vy(parent.y), sx0 = vx(st.x), sy0 = vy(st.y);
+          var len = Math.hypot(sx0 - px0, sy0 - py0) || 1, from = Math.min(len, blipReach(byId[place.parent], many));
+          ctx.beginPath(); ctx.moveTo(px0 + (sx0 - px0) * from / len, py0 + (sy0 - py0) * from / len); ctx.lineTo(sx0, sy0); ctx.stroke();
         }
-        st.reach = drawBlip(ctx, b, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
+        st.reach = drawBlip(ctx, b, vx(st.x), vy(st.y), { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
           lit: b.id === lit, marked: chosen.has(b.id) || previewed.has(b.id) });
       });
       // The groups: lit while one of their members is, or the pointer is over one; chosen while one of them is.
@@ -2040,7 +2208,7 @@
         if (!st) return;
         // A group stays lit while one of its members is.
         var dim = g.ids.some(function (id) { return byId[id] && spotlit(byId[id], spot, focus); }) ? 1 : 0.2;
-        st.reach = drawBlip(ctx, g.blip, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
+        st.reach = drawBlip(ctx, g.blip, vx(st.x), vy(st.y), { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
           lit: hoverGroup === g.id || g.ids.indexOf(lit) >= 0, marked: g.ids.some(function (id) { return chosen.has(id) || previewed.has(id); }) });
         g.ids.forEach(function (id) { if (state[id]) state[id].reach = st.reach; });
       });
@@ -2059,13 +2227,13 @@
         var light = sweepLight(sweep, Math.atan2(st.y - C, st.x - C));
         if (light <= 0) return;
         ctx.globalAlpha = st.al * 0.3 * light * dimOf(b); ctx.fillStyle = col[b.tone] || col.idle;
-        ctx.beginPath(); ctx.arc(st.x, st.y, blipSize(b, false) + 4, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(vx(st.x), vy(st.y), blipSize(b, false) + 4, 0, TAU); ctx.fill();
       });
       ctx.globalAlpha = 1;
     }
 
     function drawConnections(now, selected) {
-      function position(id) { return id ? state[id] : { x: C, y: C }; }
+      function position(id) { var st = id ? state[id] : { x: C, y: C }; return st && st.x !== undefined ? { x: vx(st.x), y: vy(st.y) } : null; }
       function line(connection, alpha, dashed, color) {
         var from = position(connection.from), to = position(connection.to);
         if (!from || !to) return null;
@@ -2122,7 +2290,9 @@
     var MONO = '"JetBrains Mono Variable", ui-monospace, monospace';
     function clip(text, n) { return text.length > n ? text.slice(0, n - 1) + '\u2026' : text; }
     function drawLabels(lit, focus) {
-      var cap = W < 420 ? 3 : W < 720 ? 8 : blips.length > 300 ? 12 : 18;
+      // Zoomed in, the blips stand further apart at their own size, and the cap grows with the zoom: more are named.
+      var cap = Math.round((W < 420 ? 3 : W < 720 ? 8 : blips.length > 300 ? 12 : 18) * view.z);
+      var cx = vx(C), cy = vy(C), RR = R * view.z;
       var big = W < 420 ? 10 : 11, small = W < 520;
       // A satellite, a member of a group, and a done or ended blip are named only when selected; the selected blip is
       // named with Titles on or off.
@@ -2143,7 +2313,7 @@
       var CELL = 32, grid = new Map();
       function disc(id, st) {
         if (!st) return;
-        var r = Math.max(3, (st.reach || 6) - 1), o = { id: id, x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r };
+        var r = Math.max(3, (st.reach || 6) - 1), o = { id: id, x: vx(st.x) - r, y: vy(st.y) - r, w: 2 * r, h: 2 * r };
         for (var cx = Math.floor(o.x / CELL); cx <= Math.floor((o.x + o.w) / CELL); cx++) {
           for (var cy = Math.floor(o.y / CELL); cy <= Math.floor((o.y + o.h) / CELL); cy++) {
             var key = (cx + 1024) * 4096 + cy + 1024, cell = grid.get(key);
@@ -2165,14 +2335,16 @@
       }
       // The band outside the rim holds the sectors' names: a label stays inside the circle.
       function outsideRim(rect) {
-        return [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]].some(function (p) { return Math.hypot(p[0] - C, p[1] - C) > R - 2; });
+        return [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]].some(function (p) { return Math.hypot(p[0] - cx, p[1] - cy) > RR - 2; });
       }
       function occupied(rect, id) {
         return rect.x < 2 || rect.x + rect.w > W - 2 || rect.y < 2 || rect.y + rect.h > W - 2 || overlapsControls(rect) || outsideRim(rect) ||
           boxes.some(function (o) { return hits(rect, o, 4, 2); }) || coversDisc(rect, id);
       }
       ranked.forEach(function (b) {
-        var st = state[b.id], station = blipKind(b) === 'station', selected = b.id === lit;
+        var st = state[b.id], station = blipKind(b) === 'station', selected = b.id === lit, X = vx(st.x), Y = vy(st.y);
+        // A blip that the view leaves out of the square is not named, unless selected.
+        if (!selected && (X < 0 || X > W || Y < 0 || Y > W)) return;
         // An ordinary label is tried a bounded number of times: on a crowded scope most find no room.
         if (!station && !selected && (ordinary >= cap || ++tries > cap * 4)) return;
         if (st.al < 0.3 && !selected && !station) return;
@@ -2192,9 +2364,9 @@
         var padX = station ? (small ? 6 : 8) : 0, padY = station ? (small ? 2 : 4) : 0;
         var w = Math.max(tw, sw) + padX * 2 + (station ? 3 : 0), hgt = (sub ? 26 : 14) + padY * 2;
         var gap = (st.reach || 8) + 5;
-        var right = st.x + gap + w <= W - 4;
-        var bx = { x: right ? st.x + gap : st.x - gap - w, y: st.y - hgt / 2, w: w, h: hgt };
-        var flipped = { x: right ? st.x - gap - w : st.x + gap, y: bx.y, w: w, h: hgt };
+        var right = X + gap + w <= W - 4;
+        var bx = { x: right ? X + gap : X - gap - w, y: Y - hgt / 2, w: w, h: hgt };
+        var flipped = { x: right ? X - gap - w : X + gap, y: bx.y, w: w, h: hgt };
         var sides = [{ x: bx.x, right: right }, { x: flipped.x, right: !right }];
         if (occupied(bx, b.id) && !occupied(flipped, b.id)) { bx = flipped; right = !right; }
         var moved = false;
@@ -2221,7 +2393,7 @@
         ctx.globalAlpha = Math.max(0.8, st.al);
         if (moved) {
           ctx.strokeStyle = b.ring || col.label; ctx.lineWidth = 1; ctx.globalAlpha = 0.6;
-          ctx.beginPath(); ctx.moveTo(st.x, st.y); ctx.lineTo(right ? bx.x : bx.x + bx.w, bx.y + bx.h / 2); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(right ? bx.x : bx.x + bx.w, bx.y + bx.h / 2); ctx.stroke();
           ctx.globalAlpha = Math.max(0.8, st.al);
         }
         var tx = bx.x + padX + (station ? 3 : 0);
@@ -2305,6 +2477,7 @@
         box.removeAttribute('aria-activedescendant');
       }
       if (pin) hover = '';
+      if (pin && b && !focusing) reveal(b.id);
       showCard();
       syncConversation();
       syncGroupList();
@@ -2361,8 +2534,8 @@
     function placeGroupList() {
       var st = !groupList.hidden && gstate[listedGroup];
       if (!st || st.x === undefined) return;
-      var gap = (st.reach || 10) + 8, right = st.x + gap + listSize.w <= W - 4;
-      var x = right ? st.x + gap : Math.max(4, st.x - gap - listSize.w), y = Math.max(4, Math.min(W - listSize.h - 4, st.y - 18));
+      var gx = vx(st.x), gy = vy(st.y), gap = (st.reach || 10) + 8, right = gx + gap + listSize.w <= W - 4;
+      var x = right ? gx + gap : Math.max(4, gx - gap - listSize.w), y = Math.max(4, Math.min(W - listSize.h - 4, gy - 18));
       var at = Math.round(scopeAt.x + x) + ',' + Math.round(scopeAt.y + y);
       if (at === listAt) return;
       listAt = at;
@@ -2587,7 +2760,9 @@
         h('span', { class: 'radar-item-sessions' }, (b.marks || []).map(function (color, i) {
           var label = (b.markLabels || [])[i] || 'Session';
           var dot = h('span', { class: 'radar-item-session', role: 'img', 'aria-label': label, title: label });
-          dot.style.backgroundColor = color; return dot;
+          dot.style.backgroundColor = color;
+          if (markIsSquare(color)) dot.classList.add('radar-item-session-square');
+          return dot;
         })));
       if (old) old.replaceWith(row);
       itemRows[b.id] = row;
@@ -2644,13 +2819,14 @@
       spot = tone;
       syncHud(); redraw();
     }
-    // outOfView are the shown counts that the readout's box does not hold whole, along its length: across on a row, down
-    // on a rail. Over the corners every count is in view.
+    // outOfView are the shown state counts that the readout's box does not hold whole, along its length: across on a row,
+    // down on a rail. Over the corners every count is in view. The attention count leads the readout, so it is in view
+    // unless the owner scrolled past it, and the more cue counts states.
     function outOfView() {
       if (frameEl.classList.contains('radar-dock-over')) return [];
       var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
       return Array.prototype.filter.call(hud.children, function (item) {
-        if (item.hidden) return false;
+        if (item.hidden || !item.classList.contains('radar-hud-item')) return false;
         var r = item.getBoundingClientRect();
         return down ? r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5 : r.left < box.left - 0.5 || r.right > box.right + 0.5;
       });
@@ -2686,6 +2862,20 @@
       syncMore();
     }
     hud.addEventListener('scroll', function () { syncMore(); }, { passive: true });
+    // A count the focus reaches comes wholly into view with its focus outline, the readout's padding inside its scroll box: the
+    // browser scrolls a count that is partly in view no further than its edge, or not at all.
+    hud.addEventListener('focusin', function (e) {
+      var item = e.target;
+      if (item.parentNode !== hud || frameEl.classList.contains('radar-dock-over')) return;
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect(), r = item.getBoundingClientRect();
+      var pad = parseFloat(root.getComputedStyle(hud).paddingTop) || 0;
+      if (down) {
+        if (r.top < box.top + pad) hud.scrollTop -= box.top + pad - r.top;
+        else if (r.bottom > box.bottom - pad) hud.scrollTop += r.bottom - box.bottom + pad;
+      } else if (r.left < box.left + pad) hud.scrollLeft -= box.left + pad - r.left;
+      else if (r.right > box.right - pad) hud.scrollLeft += r.right - box.right + pad;
+      syncMore();
+    });
 
     // --- chosen sessions and the composer's recipients ---
 
@@ -2825,13 +3015,14 @@
     root.addEventListener('pointerup', endRowPress, true);
     root.addEventListener('pointercancel', endRowPress, true);
 
-    // nearest is the blip or group drawn nearest a point within reach: {blip} or {group}, or null. A member of a group is
-    // reached through its group.
+    // nearest is the blip or group drawn nearest a point of the square within reach: {blip} or {group}, or null. A member
+    // of a group is reached through its group. The points are where the view draws them, and the reach is on the screen.
     function nearest(x, y, reach) {
       var best = null, bestD = reach * reach;
       function at(st, found) {
         if (!st) return;
-        var d = (st.x - x) * (st.x - x) + (st.y - y) * (st.y - y);
+        if (st.x === undefined) return;
+        var dx = vx(st.x) - x, dy = vy(st.y) - y, d = dx * dx + dy * dy;
         if (d <= bestD) { bestD = d; best = found; }
       }
       blips.forEach(function (b) { if (!groupOf[b.id]) at(state[b.id], { blip: b }); });
@@ -2848,9 +3039,9 @@
 
     // Hovering over a group with a mouse lists its members, whether or not a blip is pinned.
     canvas.addEventListener('pointermove', function (e) {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || (drag && drag.moved)) return;
       var p = local(e), hit = nearest(p.x, p.y, 14), gid = hit && hit.group ? hit.group.id : '';
-      canvas.style.cursor = hit ? 'pointer' : '';
+      canvas.style.cursor = hit ? 'pointer' : zoomed() ? 'grab' : '';
       if (gid !== hoverGroup) { hoverGroup = gid; syncGroupList(); redraw(); }
       if (pinned) return;
       var id = hit && hit.blip ? hit.blip.id : '';
@@ -2865,6 +3056,8 @@
     // A click pins the card on mouse and touch alike. Only Open or Enter opens the selected blip. A click or tap on a group
     // opens its list.
     canvas.addEventListener('click', function (e) {
+      // The click that ends a drag or a pinch selects nothing, and takes back the blip the press's focus selected.
+      if (dragged) { dragged = false; if (focusPick && active === focusPick) select('', true); return; }
       var p = local(e);
       var touch = touchMode;
       var hit = nearest(p.x, p.y, touch ? 24 : 14), b = hit && hit.blip;
@@ -2880,11 +3073,70 @@
     });
     canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; focusPick = ''; });
 
+    // Pan and pinch ("Zoom and pan"). A press that moves more than 4 px (8 px for a touch) on a zoomed scope drags it, the
+    // mouse or one finger, and the click that ends it selects nothing; a press that does not move selects as ever. Two
+    // fingers pinch: the zoom follows the fingers' spread about their middle, which pans with them. The view is kept when
+    // the gesture ends. pointers holds the presses on the canvas, drag the one press that may drag, pinch the two-finger
+    // gesture, and dragged says that the press that ends has moved the view.
+    var pointers = new Map(), drag = null, pinch = null, dragged = false;
+    function pinchOf() {
+      var ps = Array.from(pointers.values()), a = ps[0], b = ps[1];
+      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+    canvas.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      var p = local(e);
+      pointers.set(e.pointerId, p);
+      if (pointers.size === 1) { dragged = false; drag = { id: e.pointerId, x: p.x, y: p.y, view: view, moved: false }; pinch = null; }
+      else if (pointers.size === 2) { drag = null; dragged = true; var q = pinchOf(); pinch = { d: q.d, x: q.x, y: q.y, view: view }; }
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!pointers.has(e.pointerId)) return;
+      var p = local(e);
+      pointers.set(e.pointerId, p);
+      if (pinch && pointers.size >= 2) {
+        var q = pinchOf(), v = zoomAbout(pinch.view, W, pinch.view.z * q.d / pinch.d, pinch.x, pinch.y);
+        setView({ z: v.z, x: v.x + q.x - pinch.x, y: v.y + q.y - pinch.y }, false);
+        return;
+      }
+      if (!drag || drag.id !== e.pointerId || !zoomed()) return;
+      var dx = p.x - drag.x, dy = p.y - drag.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 4 : 8)) return;
+        drag.moved = true; dragged = true;
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* gone */ }
+        canvas.style.cursor = 'grabbing';
+        if (hover && !pinned) { hover = ''; select('', false); }
+      }
+      setView({ z: drag.view.z, x: drag.view.x + dx, y: drag.view.y + dy }, false);
+    });
+    function endPress(e) {
+      if (!pointers.delete(e.pointerId)) return;
+      if (drag && drag.id === e.pointerId) { if (drag.moved) { saveView(); canvas.style.cursor = zoomed() ? 'grab' : ''; } drag = null; }
+      if (pinch && pointers.size < 2) { pinch = null; saveView(); }
+      if (e.type === 'pointercancel') dragged = false;
+    }
+    canvas.addEventListener('pointerup', endPress);
+    canvas.addEventListener('pointercancel', endPress);
+    // The wheel zooms only with Ctrl or Cmd (a trackpad's pinch sends that), about the pointer; without them it scrolls
+    // the page as ever.
+    canvas.addEventListener('wheel', function (e) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (!W) return;
+      var p = local(e), dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * W : e.deltaY;
+      setView(zoomAbout(view, W, view.z * Math.exp(-dy / 200), p.x, p.y));
+    }, { passive: false });
+
     box.addEventListener('keydown', function (e) {
       if (!e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.toLowerCase() === 't') { e.preventDefault(); toggleToolbar(); return; }
         if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFull(); return; }
         if (command && e.key.toLowerCase() === 'm') { e.preventDefault(); command.onMessage(); return; }
+        // + (or =) and − zoom a step about the centre, 0 fits the radar.
+        if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(1); return; }
+        if (e.key === '-' || e.key === '_' || e.key === '\u2212') { e.preventDefault(); zoomBy(-1); return; }
+        if (e.key === '0') { e.preventDefault(); setView({ z: 1, x: 0, y: 0 }); return; }
       }
       if (!order.length) return;
       var i = order.indexOf(byId[active]);
@@ -2915,7 +3167,9 @@
     });
     // focusPick is the blip the focus selected, when it came to the scope with nothing selected.
     var focusPick = '';
-    box.addEventListener('focus', function () { if (!active && order.length && !touchMode) { select(order[0].id, true); focusPick = active; } });
+    // The blip the focus selects does not pan a zoomed view: the press that focused the scope may start a drag.
+    var focusing = false;
+    box.addEventListener('focus', function () { if (!active && order.length && !touchMode) { focusing = true; select(order[0].id, true); focusing = false; focusPick = active; } });
     box.addEventListener('blur', function () { hover = ''; });
 
     // --- updates ---
@@ -3065,15 +3319,17 @@
       suspend: function () { suspended = true; syncConversation(); },
       setOwnerItems: setOwnerItems,
       setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
-      // position answers where a blip is drawn: {x, y, reach} in CSS pixels of the canvas, or null.
+      // position answers where a blip is drawn: {x, y, reach} in CSS pixels of the canvas, under the view, or null.
       position: function (id) {
         var st = state[id];
-        return st && W && byId[id] ? { x: st.x, y: st.y, reach: st.reach || blipReach(byId[id], blips.length > 300), group: groupOf[id] ? groupOf[id].id : '' } : null;
+        return st && W && byId[id] ? { x: vx(st.x), y: vy(st.y), reach: st.reach || blipReach(byId[id], blips.length > 300), group: groupOf[id] ? groupOf[id].id : '' } : null;
       },
       // groups answers the groups drawn: {id, x, y, reach, ids (its members), name, tone} in CSS pixels of the canvas.
       groups: function () {
-        return groups.map(function (g) { var st = gstate[g.id] || {}; return { id: g.id, x: st.x, y: st.y, reach: st.reach || g.size, ids: g.ids.slice(), name: g.name, tone: g.blip.tone }; });
+        return groups.map(function (g) { var st = gstate[g.id] || {}; return { id: g.id, x: st.x === undefined ? st.x : vx(st.x), y: st.y === undefined ? st.y : vy(st.y), reach: st.reach || g.size, ids: g.ids.slice(), name: g.name, tone: g.blip.tone }; });
       },
+      // view answers the view: {z, x, y} ("Zoom and pan").
+      view: function () { return { z: view.z, x: view.x, y: view.y }; },
       // placements answers how many times the places have been worked out.
       placements: function () { return placements; },
       // focusMessageControl puts the focus on the Message sessions control, where a composer that closes sends it back to a page that has no other opener.
@@ -3108,12 +3364,13 @@
   }
 
   var Radar = {
-    itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
+    providerMark: providerMark, itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
+    ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

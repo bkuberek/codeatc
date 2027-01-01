@@ -182,10 +182,45 @@ test('PROJECT_COLORS are about ten distinct colours, each at least 3:1 against t
   }
 });
 
-test('the providers\' brand colours are Anthropic orange and OpenAI green, the same in both schemes', () => {
+test('the providers\' brand colours are Anthropic orange and a violet for Codex, the same in both schemes', () => {
   for (const theme of THEMES) {
     assert.strictEqual(tok(theme, 'claude'), '#d97757');
-    assert.strictEqual(tok(theme, 'codex'), '#10a37f');
+    assert.strictEqual(tok(theme, 'codex'), '#a463f2');
+    for (const s of ['panel', 'bg']) check(theme, 'the codex dot', tok(theme, 'codex'), tok(theme, s), 3);
+  }
+});
+
+// cvd simulates colour vision deficiency on a colour (Machado, Oliveira and Fernandes 2009, severity 1: the matrices
+// act on linear RGB) and answers it in linear RGB; difference is the distance of two colours in Oklab, times 100.
+const CVD = {
+  protanopia: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deuteranopia: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+  tritanopia: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+};
+function linear(hex) { return hexToRgb(hex).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); }
+function oklab([r, g, b]) {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), sv = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * sv, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * sv, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * sv];
+}
+function difference(a, b, deficiency) {
+  const seen = (hex) => { const lin = linear(hex); return deficiency ? CVD[deficiency].map((row) => row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]) : lin; };
+  const x = oklab(seen(a)), y = oklab(seen(b));
+  return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+test('Codex\'s colour is told from Claude Code\'s and from the states it sits beside under protanopia, deuteranopia and tritanopia', () => {
+  // The states a provider's dot sits beside: Radar (working), Beacon (waiting), Ground stop (errors), at both shades of
+  // each. Sky (starting) is blue like violet, so it is held to less and the dot's shape and the labels carry the rest.
+  const near = { 'Claude Code': ['claude'], Radar: ['radar-400', 'radar-600'], Beacon: ['beacon-400', 'beacon-600'], 'Ground stop': ['red-400', 'red-700'] };
+  const sky = ['sky-400', 'sky-700'];
+  for (const theme of THEMES) {
+    const codex = tok(theme, 'codex');
+    for (const deficiency of [null, 'protanopia', 'deuteranopia', 'tritanopia']) {
+      for (const [name, tokensOf] of Object.entries(near)) {
+        for (const t of tokensOf) assert.ok(difference(codex, tok(theme, t), deficiency) >= 12, 'Codex and ' + name + ' (' + t + ') under ' + (deficiency || 'normal vision') + ': ' + difference(codex, tok(theme, t), deficiency).toFixed(1));
+      }
+      for (const t of sky) assert.ok(difference(codex, tok(theme, t), deficiency) >= 7, 'Codex and Sky (' + t + ') under ' + (deficiency || 'normal vision') + ': ' + difference(codex, tok(theme, t), deficiency).toFixed(1));
+    }
   }
 });
 

@@ -275,7 +275,7 @@
   function radarBlip(s, ctx) {
     var R = root.LabRadar, context = R.contextFill(s);
     return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context, compacting: compacting(s),
-      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'] };
+      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [root.LabRadar.providerMark(s.provider)] };
   }
 
   // compacting says a working session compacts its context (session-discovery.md, "Visible prompt fallback").
@@ -426,7 +426,7 @@
   // and the owner's own marks (paused, selected, chosen). Each group is a disclosure, open at the desk and closed on a
   // phone, where the key would otherwise push the radar's lists far down.
   function radarLegend(projects) {
-    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = '#d97757';
+    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = root.LabRadar.providerMark('claude');
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     // owned draws a key with the owner's marks (LabRadar.glyph's lit and marked).
     function owned(blip, text, opts) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28, opts), h('span', { text: text })); }
@@ -461,7 +461,8 @@
       group('Whose', [
         key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
         key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
-        key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')
+        key({ tone: 'ok', marks: [claude] }, 'Round dot on the ring: Claude Code'),
+        key({ tone: 'ok', marks: [root.LabRadar.providerMark('codex')] }, 'Square dot on the ring: Codex')
       ]),
       group('Your marks', [
         key({ tone: 'ok', paused: true }, 'Two bars: its project is paused'),
