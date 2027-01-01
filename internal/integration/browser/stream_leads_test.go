@@ -4,9 +4,12 @@ package browser
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -45,14 +48,15 @@ func TestStreamSettingsShowLeads(t *testing.T) {
 		t.Fatal(err)
 	}
 	cookie := w.signIn()
-	for _, size := range []string{"desk", "phone"} {
-		t.Run(size, func(t *testing.T) {
+	for _, view := range []struct{ size, scheme string }{{"desk", "light"}, {"phone", "light"}, {"phone", "dark"}} {
+		size := view.size
+		t.Run(size+"-"+view.scheme, func(t *testing.T) {
 			off := false
 			if _, err := w.st.UpdateProject(ctx, harbor.ID, store.ProjectUpdate{LeadsAllowed: &off}, "owner"); err != nil {
 				t.Fatal(err)
 			}
-			p := (&terminalWorld{world: w}).openTerminalPage(t, path, size, "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
-			p.prefix = "w4a-leads-" + size
+			p := (&terminalWorld{world: w}).openTerminalPage(t, path, size, view.scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+			p.prefix = "w4a-leads-" + size + "-" + view.scheme
 
 			p.navigate(w.base + "/#/projects/" + harbor.ID + "/settings?section=streams")
 			p.waitFor(`(()=>{const s=document.querySelector('#settings-streams');return s && !s.querySelector('#leads-allowed').checked &&
@@ -70,6 +74,21 @@ func TestStreamSettingsShowLeads(t *testing.T) {
 			p.waitFor(`document.querySelector('[data-stream="billing"]') && !document.querySelector('[data-stream="billing"] .leads-off') && document.querySelector('#leads-allowed').checked`)
 			if got, err := w.st.GetProject(ctx, harbor.ID); err != nil || !got.LeadsAllowed {
 				t.Fatalf("leads_allowed after Save = %v, %v", got.LeadsAllowed, err)
+			}
+			// The checkbox's label stays on one line beside the box, and its help sits under it, not in a narrow column
+			// beside it (the phone wrapped the label one word a line).
+			p.waitFor(`(()=>{const f=document.querySelector('#leads-allowed').closest('.field'), label=f.querySelector('label'), help=f.querySelector('.help');
+				label.scrollIntoView({block:'center',behavior:'instant'});const r=document.createRange();r.selectNodeContents(label);
+				return r.getClientRects().length===1 && help.getBoundingClientRect().top>=label.getBoundingClientRect().bottom-1 && document.documentElement.scrollWidth<=innerWidth})()`)
+			if dir := os.Getenv(EnvShots); dir != "" && size == "phone" {
+				p.waitFor(`document.fonts.status==='loaded' && !document.getAnimations().some(a=>a.playState==='running' && a.effect?.getComputedTiming().iterations!==Infinity)`)
+				shot, err := chromedp.Run(p.ctx, chromedp.CaptureScreenshot())
+				if err == nil {
+					err = os.WriteFile(filepath.Join(dir, "i15-phone-"+view.scheme+"-leads-settings.png"), shot, 0o644)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			p.shoot("settings-on")
 

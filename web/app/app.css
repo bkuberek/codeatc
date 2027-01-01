@@ -345,7 +345,7 @@ dialog.modal::backdrop { background: rgba(7, 11, 20, .5); -webkit-backdrop-filte
 .settings-form .field.setting input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
 input.narrow { width: 5.5rem; }
 .help { font-size: 12px; color: var(--muted); }
-/* The Economy panel of project Settings (proposal 0011): each setting with its default beside it. */
+/* The Models and tiers panel of project Settings (proposal 0011): each setting with its default beside it. */
 .economy-field { display: flex; flex-direction: column; gap: 14px; }
 .economy-field h4 { margin: 0; font-size: 14px; }
 .economy-field input[type="number"] { max-width: 10rem; }
@@ -1221,7 +1221,11 @@ a.version:hover { color: var(--ink); }
   .settings-phone-crumb { display: block; margin: 0 0 4px; }
 }
 
-.project-settings-form .field.check .help { grid-column: 2 / -1; }
+/* A settings checkbox keeps its label on one line beside the box, and its help under the label, not in a narrow
+   column beside it. */
+.project-settings-form .field.check { flex-wrap: wrap; }
+.project-settings-form .field.check input { flex: none; margin: 0; }
+.project-settings-form .field.check .help { flex-basis: 100%; padding-left: 28px; }
 
 .session-view-controls { margin-bottom: 10px; }
 .session-view-controls:empty { display: none; }

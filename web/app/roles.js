@@ -254,8 +254,8 @@
       root.LabLaunch.modelField(providerChoice(v), v.model),
       root.LabLaunch.effortField(providerChoice(v), v.effort),
       { name: 'tier', label: 'Tier', type: 'select', value: v.tier || '', options: [['', 'None: its own model and effort'], ['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']],
-        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Economy); a model or effort above wins.' +
-          (p.economy && p.economy.review_sizing ? ' The project\u2019s reviewer at a tier, or one the coordinator chooses for, runs at the tier of the work it reviews instead (Settings, Economy, Reviews), unless its launch names one.' : '') },
+        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Models and tiers); a model or effort above wins.' +
+          (p.economy && p.economy.review_sizing ? ' The project\u2019s reviewer at a tier, or one the coordinator chooses for, runs at the tier of the work it reviews instead (Settings, Models and tiers, Reviews), unless its launch names one.' : '') },
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_choice === 'choose' ? 'choose' : (v.machine_id || ''), options: [['', 'The coordinator’s machine'], ['choose', 'Coordinator chooses']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },

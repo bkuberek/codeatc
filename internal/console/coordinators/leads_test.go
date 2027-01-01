@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -325,4 +327,24 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// A lead is launched now or not at all, so the budget guard never queues one: a lead it holds is refused
+// 429 limit_reached with the hold's facts, as a relaunch is, and nothing is queued (coordinators.md, "Budget guard").
+func TestTheBudgetGuardRefusesAHeldLead(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureRoles)
+	p := roleProject(r, "shop", "autonomous", map[string]any{"max_workers": 5, "launches_per_hour": 0})
+	r.leadSettings(p.ID, map[string]any{"max_leads": 2, "economy": map[string]any{"budget_guard": true}})
+	r.stream("shop", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}, "lead": "on_demand"})
+	project := r.coordinator(alpha, p.ID)
+	r.reading(alpha.id, "claude", 95, 2*time.Hour)
+	reply, err := alpha.launch(project.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: "billing", Lead: true, Prompt: "Take the batch."})
+	if codeOf(err) != protocol.CodeLimitReached || reply.Queued || !strings.Contains(errString(err), "this launch is refused, not queued") ||
+		strings.Contains(errString(err), "waits") {
+		t.Fatalf("held lead = %+v, %v", reply, err)
+	}
+	if entries, _ := r.st.ListLaunchQueue(t.Context(), p.ID, ""); len(entries) != 0 {
+		t.Fatalf("a held lead queued %d entries", len(entries))
+	}
 }

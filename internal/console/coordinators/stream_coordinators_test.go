@@ -245,3 +245,26 @@ func TestAdoptAndReleaseAStreamCoordinator(t *testing.T) {
 		t.Errorf("ended adopted session = %s %s", s.Role, s.State)
 	}
 }
+
+// A standing stream's coordinator starts as the project's coordinator does: at the coordinator tier's model and
+// effort, recorded as the coordinator tier, when the project names no coordinator_model or coordinator_effort
+// (coordinators.md, "The coordinator's tier" and "Streams").
+func TestAStreamCoordinatorStartsAtTheCoordinatorTier(t *testing.T) {
+	r := newRig(t)
+	r.machine("alpha", protocol.FeatureLaunchEffort)
+	roleProject(r, "shop", "autonomous", nil)
+	r.stream("shop", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}, "lead": "standing"})
+	started := r.do(http.MethodPost, "/v1/projects/shop/streams/billing/start", map[string]any{})
+	if started.status != http.StatusCreated {
+		t.Fatalf("start = %d %s", started.status, started.body)
+	}
+	var lane startedLane
+	started.json(t, &lane)
+	s, err := r.st.GetSession(t.Context(), lane.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item := itemOf(t, s); s.Tier != protocol.TierCoordinator || item.Model != "sonnet" || item.Effort != "medium" {
+		t.Fatalf("stream coordinator: tier %q, item %s/%s, want coordinator at sonnet/medium", s.Tier, item.Model, item.Effort)
+	}
+}

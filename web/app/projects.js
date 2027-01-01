@@ -991,7 +991,7 @@
     sel.value = v;
   }
 
-  // economyField is the Economy group of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
+  // economyField is the Models and tiers panel of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
   // automatic economy behaviour with its default beside it. The defaults keep the behaviour from before economy mode.
   function economyField(p) {
     var e = p.economy || {}, d = p.economy_defaults || { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: DIGEST_CLASSES.map(function (c) { return c[0]; }), coordinator_compact_above_tokens: 0, reuse_below_tokens: 0 };
@@ -1040,7 +1040,7 @@
     };
   }
 
-  // tiersField is the Tiers group of the Economy section (coordinators.md, "Tiers" and "The order of work"): the
+  // tiersField is the Tiers group of the Models and tiers panel (coordinators.md, "Tiers" and "The order of work"): the
   // tiers as a table, how a launch's tier is chosen, the risk labels and the order of work, each with its default.
   function tiersField(p) {
     var e = p.economy || {}, d = p.economy_defaults || {};
@@ -1135,7 +1135,7 @@
     };
   }
 
-  // escalationField is the Escalation group of the Economy section (coordinators.md, "Escalation"): who picks the
+  // escalationField is the Escalation group of the Models and tiers panel (coordinators.md, "Escalation"): who picks the
   // higher tier of a failed attempt, and the review rounds that fail one, each with its default.
   function escalationField(p) {
     var e = p.economy || {}, d = p.economy_defaults || { escalation: 'coordinator', escalate_after_review_rounds: 2 };
@@ -1163,7 +1163,7 @@
     };
   }
 
-  // reviewsField is the Reviews group of the Economy section (coordinators.md, "Review sizing"): review_sizing with its
+  // reviewsField is the Reviews group of the Models and tiers panel (coordinators.md, "Review sizing"): review_sizing with its
   // default, off.
   function reviewsField(p) {
     var e = p.economy || {};
@@ -1184,7 +1184,7 @@
     };
   }
 
-  // budgetGuardField is the Budget guard group of the Economy panel (coordinators.md, "Budget guard"): its switch, off
+  // budgetGuardField is the Budget guard group of the Models and tiers panel (coordinators.md, "Budget guard"): its switch, off
   // by default, and behind it the thresholds, pace, the provider choice and the daily cap, each with its default. Its
   // keys go into the same economy patch as the Quiet coordinator group's.
   function budgetGuardField(p) {
@@ -1318,7 +1318,6 @@
     return [presetsField(p, presets, function () { return members; }, idleOf)].concat(members);
   }
 
-  // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   // leadsAllowedField is whether the project's coordinator may start on-demand leads (coordinators.md, "Leads").
   function leadsAllowedField(p) {
     var allowed = p.leads_allowed !== false;
@@ -1332,6 +1331,7 @@
     };
   }
 
+  // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
     return {

@@ -72,6 +72,14 @@ After `36d6fe1e`:
 - `make lint` (golangci-lint 2.15.0, with and without the browser tag) finds no issue.
 - The two decisions above, with their spec text and tests.
 
+After the second review (2 MUST, 1 SHOULD, 2 NIT), at `123ab4cd`:
+
+- **A lead the budget guard holds is refused, not queued.** The guard queued any launch it held, a lead included, and the queue then started it as a plain worker with the lead's prompt. A lead is launched now or not at all, so a held lead is now refused `429 limit_reached` with the hold's facts, as a relaunch is. coordinators.md says so under "Paths that queue nothing". `TestTheBudgetGuardRefusesAHeldLead` failed before the fix.
+- **A standing stream coordinator starts at the coordinator tier.** It took `coordinator_model` and `coordinator_effort` as they were, empty by default, and so ran the CLI's default model with no tier recorded. It now starts as the project's coordinator does: the `coordinator` tier's model and effort, with the effort dropped on an `atcd` that lacks `launch_effort`, and the tier recorded. A restart keeps its last generation's settings, as the project coordinator's restart does. coordinators.md says so under "Streams". `TestAStreamCoordinatorStartsAtTheCoordinatorTier` failed before the fix.
+- The role form's tier help names the panel "Settings, Models and tiers" (and "..., Reviews"), not "Economy". The comments that named the old panel follow.
+- A project Settings checkbox keeps its label on one line, with its help below it, indented under the label. On the phone, "Allow on-demand leads" had wrapped one word a line beside its help. `TestStreamSettingsShowLeads` now checks the layout on the desk and on the phone in light and dark.
+- messaging.md now says what the resolver does when a stream's coordinator sends to its own stream's address. The message goes to the coordinator the stream names when that is another session. Failing that, it goes to the stream's only other live coordinator, and failing that, to the project's. With several others live and none named, the address is `ambiguous`. The code is unchanged.
+
 ## Tests
 
 All runs used Go 1.26.12 under a temporary HOME, and Postgres 16 with its data directory in tmpfs.
@@ -94,6 +102,12 @@ All runs used Go 1.26.12 under a temporary HOME, and Postgres 16 with its data d
   - `make lint` and `make hygiene` passed.
   - The stress gate passed 20 runs each for the two changed tests.
 - **The two fixes' tests:** `TestAStreamCoordinatorStartsRestartsAndIsReleased` failed on the W3b merge before the `stillRestarts` fix and passes after it. `TestTheSchemasOfBothBackendsMatch` failed on Postgres after the W4a merge until `smallint` was added to the type classes.
+- **After the second review's fixes:**
+  - `go test -race -count=1` on `internal/console/...` and `internal/integration` passed on SQLite and on Postgres 16.
+  - `node --test web/app/*.test.js` passed 565 tests.
+  - The browser tests matching Stream, Setting, Economy, Lead, BudgetGuard and Tier passed: 26 top-level tests, on headless Chromium.
+  - `make lint` found 0 issues.
+  - The stress gate passed 20 runs each for the three new or changed tests.
 
 ## Not done
 

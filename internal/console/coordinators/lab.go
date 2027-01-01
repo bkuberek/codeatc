@@ -135,8 +135,9 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 		reply, err = queued, qerr
 	} else {
 		reply, err = m.coordinatorLaunch(ctx, c, req.LabLaunch)
-		if hold := asGuardHold(err); hold != nil && !hold.refuse {
-			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard").
+		if hold := asGuardHold(err); hold != nil && !hold.refuse && !req.Lead {
+			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard"). A
+			// lead is launched now or not at all, so one the guard holds is refused with the hold's facts, as a relaunch is.
 			queued := req.LabLaunch
 			queued.Queue, queued.TTL = true, queueTTLFor(hold, m.nowMs()).String()
 			reply, err = m.queueLabLaunch(ctx, c, queued, true)

@@ -217,7 +217,13 @@ func (m *Module) launchStreamCoordinator(ctx context.Context, p store.Project, s
 		}
 	}
 	opts := body.options(protocol.LaunchOptions{})
-	model, effort := deref(p.CoordinatorModel), deref(p.CoordinatorEffort)
+	// A stream's coordinator starts as the project's does, at the coordinator tier (coordinators.md, "The coordinator's
+	// tier").
+	model, effort := coordinatorTier(p, *p.CoordinatorProvider)
+	var dropped bool
+	if deref(p.CoordinatorEffort) == "" && body.Effort == nil {
+		effort, dropped = terminal.TierEffort(machine, effort, "")
+	}
 	if body.Model != nil {
 		model = *body.Model
 	}
@@ -232,6 +238,8 @@ func (m *Module) launchStreamCoordinator(ctx context.Context, p store.Project, s
 	if err != nil {
 		return store.Session{}, err
 	}
+	prepared.Tier = protocol.TierCoordinator
+	prepared.TierEffortDropped = dropped
 	if prepared.Handle.Name == "" {
 		prepared.Handle.Prefix = protocol.HandlePrefix(p.Slug+"-"+s.Slug, machine.Name)
 	}
