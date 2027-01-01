@@ -107,7 +107,8 @@ func TestAStreamRefusesWhatTheSpecDoesNotTake(t *testing.T) {
 		"notes that are not markdown":  {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, NotesRoot: "demo", NotesPath: "notes.txt"}},
 		"notes as a glob":              {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, NotesRoot: "demo", NotesPath: "notes/*.md"}},
 		"notes in no root":             {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, NotesRoot: "nowhere", NotesPath: "notes.md"}},
-		"a cap past 20":                {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, MaxWorkers: ptr(21)}},
+		"a cap past the ceiling":       {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, MaxWorkers: ptr(21)}},
+		"a negative cap":               {p.ID, store.NewStream{Name: "X", Paths: []string{"a/"}, MaxWorkers: ptr(-1)}},
 	}
 	for what, c := range cases {
 		_, err := f.CreateStream(f.ctx, c.project, c.n, by)

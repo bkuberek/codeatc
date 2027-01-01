@@ -180,9 +180,18 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 				return err
 			}
 		}
-		maxWorkers := DefaultMaxWorkers
+		// A new project's cap fits the project_worker_cap_max setting, read in this transaction: a named one is checked,
+		// and the default is lowered to a ceiling below it (data-model.md, "Projects").
+		ceiling, err := q.projectWorkerCapMaxNow(ctx)
+		if err != nil {
+			return err
+		}
+		maxWorkers := min(DefaultMaxWorkers, ceiling)
 		if p.MaxWorkers != nil {
 			maxWorkers = *p.MaxWorkers
+			if err := checkWorkerCapCeiling(ceiling, "max_workers", maxWorkers); err != nil {
+				return err
+			}
 		}
 		launchesPerHour := DefaultLaunchesPerHour
 		if p.LaunchesPerHour != nil {
@@ -476,6 +485,17 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 			return fmt.Errorf("store: update project: %w", err)
 		}
 		out = cur
+		// Only a new cap must fit the ceiling: a stored one above a lowered setting stays, and a patch that names it as it
+		// is still saves its other fields (data-model.md, "Projects").
+		if u.MaxWorkers != nil && *u.MaxWorkers != cur.MaxWorkers {
+			ceiling, err := q.projectWorkerCapMaxNow(ctx)
+			if err != nil {
+				return err
+			}
+			if err := checkWorkerCapCeiling(ceiling, "max_workers", *u.MaxWorkers); err != nil {
+				return err
+			}
+		}
 		set := u.clause(cur)
 		if u.Economy != nil {
 			merged, err := MergeEconomy(cur.Economy, *u.Economy)
@@ -511,6 +531,35 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 		return q.emit(ctx, OwnerActor(by), "project.updated", Subject{SubjectProject, id}, set.changed)
 	})
 	return out, err
+}
+
+// projectWorkerCapMaxNow is the project_worker_cap_max setting as the database holds it, for a write that checks a cap
+// against it: the memory copy changes only after a settings write commits, so it can lag a transaction that took the
+// events lock after that write. Every settings write holds the events lock, so inside a transaction the row cannot
+// change under the caller. No stored row is the default.
+func (q *Queries) projectWorkerCapMaxNow(ctx context.Context) (int, error) {
+	raw, err := q.GetSetting(ctx, SettingProjectWorkerCapMax)
+	if errors.Is(err, ErrNotFound) {
+		return DefaultProjectWorkerCapMax, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, fmt.Errorf("store: the stored %s is not an integer: %w", SettingProjectWorkerCapMax, err)
+	}
+	return n, nil
+}
+
+// checkWorkerCapCeiling refuses a worker cap above the ceiling, naming the field and the project_worker_cap_max
+// setting (data-model.md, "Projects"). It is for a new value only: the caller leaves out a cap the row already holds.
+func checkWorkerCapCeiling(ceiling int, field string, n int) error {
+	if n > ceiling {
+		return protocol.Invalid("%s is at most %d, the %s setting (Most workers a project may allow, in Settings)",
+			field, ceiling, SettingProjectWorkerCapMax)
+	}
+	return nil
 }
 
 // SetCoordinatorLane records a coordinator session the console launched as the

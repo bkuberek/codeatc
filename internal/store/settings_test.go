@@ -19,7 +19,7 @@ func TestSettingsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true, AutoPlacement: true, NewProjectStopIdleMinutes: 30,
-		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: 10}
+		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: 10, ProjectWorkerCapMax: 20}
 	if s != want || len(set) != 0 {
 		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
 	}

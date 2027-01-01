@@ -167,6 +167,9 @@ type SettingsValues struct {
 	DialogOwnerGraceMinutes   int           `json:"dialog_owner_grace_minutes"`
 	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
+	// ProjectWorkerCapMax is the most workers a project may allow, the ceiling of a new max_workers (console-api.md,
+	// "Settings").
+	ProjectWorkerCapMax int `json:"project_worker_cap_max"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -188,6 +191,7 @@ type SettingDefaults struct {
 	DialogOwnerGraceMinutes   int           `json:"dialog_owner_grace_minutes"`
 	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
+	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -234,6 +238,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			NewProjectEconomy: store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)), NewProjectStopIdleMinutes: s.NewProjectStopIdleMinutes,
 			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
+			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -243,6 +248,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			NewProjectEconomy: store.ParseEconomy(nil), NewProjectStopIdleMinutes: def.NewProjectStopIdleMinutes,
 			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
+			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
 		},
 		EconomyPresets: presets,
 		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -355,6 +361,12 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		n, ok := jsonInt(raw, store.MaxCommandWaitNoticeMinutes)
 		if !ok {
 			return nil, protocol.Invalid("%s is a number of minutes from 0 (never) to %d", key, store.MaxCommandWaitNoticeMinutes)
+		}
+		return int(n), nil
+	case store.SettingProjectWorkerCapMax:
+		n, ok := jsonInt(raw, store.MaxProjectWorkerCapMax)
+		if !ok || n < 1 {
+			return nil, protocol.Invalid("%s is an integer from 1 to %d", key, store.MaxProjectWorkerCapMax)
 		}
 		return int(n), nil
 	case store.SettingMemoryFloorBytes:

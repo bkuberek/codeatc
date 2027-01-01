@@ -8,6 +8,25 @@
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var MAX_PATHS = 16;
   var MAX_STREAMS = 12;
+  // CEILING is the project_worker_cap_max setting's default, the ceiling of a worker cap when the page was not told one.
+  var CEILING = 20;
+
+  function ceilingOf(ceiling) { return typeof ceiling === 'number' && ceiling >= 1 ? ceiling : CEILING; }
+
+  // capAbove is true when a stream's cap is above the ceiling: the owner lowered project_worker_cap_max since. The cap
+  // stays until the owner changes it (data-model.md, "Workstreams").
+  function capAbove(s, ceiling) {
+    return !!s && typeof s.max_workers === 'number' && s.max_workers > ceilingOf(ceiling);
+  }
+
+  // capHelp is the worker cap field's help: what it does, the ceiling, and that a cap above it stays.
+  function capHelp(s, ceiling) {
+    var c = ceilingOf(ceiling);
+    var text = 'At most this many of the project’s workers for this stream, up to ' + c + ' (Settings: Most workers a project may allow). Blank: the project’s cap alone.';
+    if (capAbove(s, ceiling)) text += ' ' + s.max_workers + ' is above that ceiling: it stays until you change it, and a new cap must be at most ' + c + '.';
+    return text;
+  }
+
 
   // scopeOptions are the scopes a project's tracker allows: a tracker project only with Linear, a label with any
   // tracker, and paths alone always.
@@ -32,8 +51,9 @@
   }
 
   // streamBody turns the dialog's values into a request: every field when adding (s null), and only the changed ones
-  // when editing. It throws an Error that names what is wrong, before anything is sent.
-  function streamBody(v, s) {
+  // when editing. It throws an Error that names what is wrong, before anything is sent. ceiling is the
+  // project_worker_cap_max setting: a new cap must fit it, while the cap the stream has already may stay above it.
+  function streamBody(v, s, ceiling) {
     var body = {};
     var name = String(v.name || '').trim();
     if (!name) throw new Error('A stream needs a name.');
@@ -46,7 +66,12 @@
     if (paths.length > MAX_PATHS) throw new Error('A stream owns at most ' + MAX_PATHS + ' paths.');
     var cap = String(v.max_workers === undefined || v.max_workers === null ? '' : v.max_workers).trim();
     var maxWorkers = cap === '' ? null : Number(cap);
-    if (maxWorkers !== null && (!Number.isInteger(maxWorkers) || maxWorkers < 0 || maxWorkers > 20)) throw new Error('The worker cap is 0 to 20, or blank.');
+    var c = ceilingOf(ceiling);
+    if (maxWorkers !== null && (!Number.isInteger(maxWorkers) || maxWorkers < 0)) throw new Error('The worker cap is a whole number from 0 to ' + c + ', or blank.');
+    var storedCap = s && typeof s.max_workers === 'number' ? s.max_workers : null;
+    if (maxWorkers !== null && maxWorkers !== storedCap && maxWorkers > c) {
+      throw new Error('The worker cap is at most ' + c + ', the project_worker_cap_max setting (Settings: Most workers a project may allow), or blank.');
+    }
     var notesPath = String(v.notes_path || '').trim();
     var notes = notesPath ? { root: String(v.notes_root || '').trim(), path: notesPath } : null;
     if (notes && !notes.root) throw new Error('Choose where the notes file is.');
@@ -74,7 +99,7 @@
   // proposalBody is the request of Make a stream: the tracker project's scope and name.
   function proposalBody(p) { return { name: p.name || p.id, scope: { kind: 'tracker_project', ref: p.id } }; }
 
-  var X = { scopeOptions: scopeOptions, scopeText: scopeText, parsePaths: parsePaths, streamBody: streamBody, proposalBody: proposalBody, MAX_STREAMS: MAX_STREAMS };
+  var X = { scopeOptions: scopeOptions, scopeText: scopeText, parsePaths: parsePaths, streamBody: streamBody, proposalBody: proposalBody, capAbove: capAbove, capHelp: capHelp, MAX_STREAMS: MAX_STREAMS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
@@ -86,7 +111,7 @@
       .concat((p.folders || []).map(function (f) { return [f.slug, f.name + ' (folder)']; }));
   }
 
-  function streamDialog(p, s) {
+  function streamDialog(p, s, ceiling) {
     var scope = (s && s.scope) || { kind: 'none', ref: '' };
     var fields = [{ name: 'name', label: 'Name', value: s ? s.name : '', required: true }];
     if (!s) fields.push({ name: 'slug', label: 'Slug', value: '', mono: true, placeholder: 'made from the name', help: 'Addresses name it; it never changes.' });
@@ -99,14 +124,14 @@
       { name: 'notes_root', label: 'Notes file in', type: 'select', value: s && s.notes ? s.notes.root : ((p.repositories || [])[0] || {}).slug || '', options: roots(p) },
       { name: 'notes_path', label: 'Notes file', value: s && s.notes ? s.notes.path : '', mono: true, placeholder: 'docs/streams/billing.md',
         help: 'A short markdown file the stream’s sessions read first. Blank: none. The console never reads it.' },
-      { name: 'max_workers', label: 'Worker cap', type: 'number', min: 0, max: 20, value: s && s.max_workers !== null && s.max_workers !== undefined ? s.max_workers : '',
-        help: 'At most this many of the project’s workers for this stream. Blank: the project’s cap alone.' });
+      { name: 'max_workers', label: 'Worker cap', type: 'number', min: 0, value: s && s.max_workers !== null && s.max_workers !== undefined ? s.max_workers : '',
+        help: capHelp(s, ceiling) });
     return UI.form({
       title: s ? 'Edit ' + s.slug : 'Add a stream to ' + p.name,
       submit: s ? 'Save' : 'Add',
       fields: fields,
       onSubmit: function (v) {
-        var body = streamBody(v, s);
+        var body = streamBody(v, s, ceiling);
         if (!s) return API.addStream(p.id, body);
         if (!Object.keys(body).length) return true;
         return API.updateStream(p.id, s.id, body);
@@ -125,26 +150,29 @@
     });
   }
 
-  function card(p, s, count, reload) {
+  function card(p, s, count, reload, ceiling) {
     function move(to) { return UI.run(API.updateStream(p.id, s.id, { position: to })).then(function (r) { if (r) reload(); }); }
     var unmatched = s.scope && s.scope.kind === 'tracker_project' && p.tracker_kind !== 'linear';
+    var capBadge = s.max_workers !== null && s.max_workers !== undefined
+      ? UI.badge('at most ' + s.max_workers + ' workers' + (capAbove(s, ceiling) ? ', above the ceiling of ' + ceilingOf(ceiling) : ''), capAbove(s, ceiling) ? 'warn' : 'accent') : null;
     return h('article', { class: 'folder-card stream-card', 'data-stream': s.slug },
       h('header', { class: 'folder-head' },
         h('div', { class: 'folder-title' }, h('strong', { text: s.name }), ' ', h('span', { class: 'sub mono', text: s.slug })),
-        h('div', { class: 'folder-badges' }, UI.badge(scopeText(s), 'muted'), s.max_workers !== null && s.max_workers !== undefined ? UI.badge('at most ' + s.max_workers + ' workers', 'accent') : null)),
+        h('div', { class: 'folder-badges' }, UI.badge(scopeText(s), 'muted'), capBadge)),
       unmatched ? h('p', { class: 'note warn', text: 'The project no longer reads Linear: this stream matches no item.' }) : null,
       h('p', { class: 'folder-meta', text: 'Paths: ' + ((s.paths || []).join(', ') || 'none') + ' · Notes: ' + (s.notes ? s.notes.root + ':' + s.notes.path : 'none') }),
       h('div', { class: 'btn-row wrap' },
         UI.action('button', { class: 'btn small', type: 'button', text: 'Up', 'aria-label': 'Move ' + s.name + ' up', disabled: s.position === 0, onclick: function () { return move(s.position - 1); } }),
         UI.action('button', { class: 'btn small', type: 'button', text: 'Down', 'aria-label': 'Move ' + s.name + ' down', disabled: s.position >= count - 1, onclick: function () { return move(s.position + 1); } }),
-        UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + s.name, onclick: function () { streamDialog(p, s).then(function (res) { if (res) reload(); }); } }),
+        UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + s.name, onclick: function () { streamDialog(p, s, ceiling).then(function (res) { if (res) reload(); }); } }),
         UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + s.name, onclick: function () { confirmRemove(p, s).then(function (res) { if (res) reload(); }); } })));
   }
 
-  // panel is the stream list of a project's Settings page: it reads the streams again after each change.
-  function panel(p) {
+  // panel is the stream list of a project's Settings page: it reads the streams again after each change. ceiling is the
+  // project_worker_cap_max setting, which a new worker cap must fit.
+  function panel(p, ceiling) {
     var list = h('div', { class: 'folder-cards stream-cards' });
-    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add stream', onclick: function () { streamDialog(p, null).then(function (res) { if (res) reload(); }); } });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add stream', onclick: function () { streamDialog(p, null, ceiling).then(function (res) { if (res) reload(); }); } });
     function draw(streams) {
       U.clear(list);
       add.disabled = streams.length >= MAX_STREAMS;
@@ -152,7 +180,7 @@
         list.appendChild(h('p', { class: 'note empty', text: 'No streams: the project’s work is one stream. A stream is a part of it, by Linear project, label or paths.' }));
         return;
       }
-      streams.forEach(function (s) { list.appendChild(card(p, s, streams.length, reload)); });
+      streams.forEach(function (s) { list.appendChild(card(p, s, streams.length, reload, ceiling)); });
     }
     function reload() { return UI.run(API.streams(p.id)).then(function (r) { if (r) draw(r.streams || []); }); }
     draw(p.streams || []);
