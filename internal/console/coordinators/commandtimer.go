@@ -7,10 +7,12 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// pendingDue is a pending command as the module keeps it in memory: which one the lane has, and when it expires.
+// pendingDue is a pending command as the module keeps it in memory: which one the lane has, and when it expires,
+// with what the wait notice needs (commandwait.go).
 type pendingDue struct {
-	id string
-	at int64
+	id   string
+	at   int64
+	wait commandWait
 }
 
 // The console is the only writer of pending_commands, so the module keeps each lane's pending command and its
@@ -35,11 +37,20 @@ func (m *Module) loadCommands(ctx context.Context) {
 		}
 		return
 	}
+	// The wait notice's bound is read with them, and kept in memory from then on (SettingsCommitted).
+	settings, err := m.st.GetSettings(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("the settings could not be read", "error", err)
+		}
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.commandsLoaded = true
+	m.waitNoticeMs = int64(settings.CommandWaitNoticeMinutes) * time.Minute.Milliseconds()
 	for _, pc := range pending {
-		m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt}
+		m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt, wait: newCommandWait(pc, m.waitNoticeMs, m.nowMs())}
 	}
 	m.armCommandTimerLocked()
 }
@@ -48,7 +59,7 @@ func (m *Module) loadCommands(ctx context.Context) {
 func (m *Module) scheduleCommand(pc store.PendingCommand) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt}
+	m.commandDue[pc.LaneID] = pendingDue{id: pc.ID, at: pc.ExpiresAt, wait: newCommandWait(pc, 0, 0)}
 	m.armCommandTimerLocked()
 }
 

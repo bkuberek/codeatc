@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -41,6 +42,9 @@ type waitingCommand struct {
 	typed       bool
 	nextTry     time.Time
 	lastFailure string
+	// waitingFor is the reason of the last session.command_waiting journaled for the command, with the state for
+	// not_at_prompt: a report goes only when it changes.
+	waitingFor protocol.CommandWaiting
 	// typedAt is when the Enter went to the pane; zero while it has not.
 	typedAt time.Time
 }
@@ -127,7 +131,13 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 		d.log.Info("a command's worker ended or moved on before its prompt", "command", item.ID, "lane", item.LaneID)
 		d.forgetCommand(item.ID)
 		return false
-	case !atPrompt(row) || row.TmuxSocket == "" || row.TmuxTarget == "" || now.Before(c.nextTry):
+	case !atPrompt(row):
+		d.reportCommandWaiting(ctx, c, protocol.CommandWaitingNotAtPrompt, row.State)
+		return true
+	case row.TmuxSocket == "" || row.TmuxTarget == "":
+		d.reportCommandWaiting(ctx, c, protocol.CommandWaitingNoPane, "")
+		return true
+	case now.Before(c.nextTry):
 		return true
 	}
 	attempted := false
@@ -156,6 +166,9 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			c.lastFailure = err.Error()
 			d.log.Warn("a command could not be typed yet", "command", item.ID, "lane", item.LaneID, "error", err)
 		}
+		if reason := waitingReason(err); reason != "" {
+			d.reportCommandWaiting(ctx, c, reason, "")
+		}
 		return true
 	}
 	c.typed, c.failed = true, err != nil
@@ -170,6 +183,41 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 	return false
 }
 
+// waitingReason is the reason of session.command_waiting for a refusal before the first key: what the screen
+// showed, or a pane that could not be found or read. Any other failure (the journal's) is no reason to report.
+func waitingReason(err error) string {
+	var notReady tmux.CommandNotReady
+	switch {
+	case errors.As(err, &notReady) && notReady.Code != tmux.CommandPromptEmpty:
+		return notReady.Code
+	case errors.Is(err, errNoPane):
+		return protocol.CommandWaitingNoPane
+	}
+	return ""
+}
+
+// errNoPane marks a command's pane that could not be found or read before anything was typed.
+var errNoPane = errors.New("the worker's pane cannot be found or read")
+
+// reportCommandWaiting journals session.command_waiting when the reason a command waits, and the state with it, changed
+// since the last one journaled (coordinators.md, "Commands when idle"). A report that cannot be journaled is tried
+// again on the next step.
+func (d *Delivery) reportCommandWaiting(ctx context.Context, c *waitingCommand, reason, state string) {
+	data := protocol.CommandWaiting{CommandID: c.item.ID, Reason: reason, State: state}
+	if c.waitingFor == data {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := d.host.Emit(ctx, daemon.EventSpec{
+		Type: protocol.EventSessionCommandWaiting, LaneID: c.item.LaneID, Generation: c.item.Generation, Data: data,
+	}); err != nil {
+		d.log.Warn("why a command waits could not be journaled", "command", c.item.ID, "error", err)
+		return
+	}
+	c.waitingFor = data
+}
+
 // atPrompt says a session waits at its prompt, where typed keys are a new prompt: idle, or waiting for input that
 // is not a permission, which the keys could answer.
 func atPrompt(row protocol.SessionRow) bool {
@@ -182,16 +230,22 @@ func atPrompt(row protocol.SessionRow) bool {
 func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, text string, beforeTyping func(context.Context) error, entered func()) error {
 	typer, err := d.cfg.Tmux(row.TmuxSocket)
 	if err != nil {
-		return err
+		return errors.Join(errNoPane, err)
 	}
 	// A managed session's pane is the one found by @lab_lane, by its pane ID, so a rename between the text and the
 	// Enter 700 milliseconds later changes nothing.
 	target, err := paneTarget(ctx, typer, row)
 	if err != nil {
-		return err
+		return errors.Join(errNoPane, err)
 	}
 	return tmux.SendCommand(ctx,
-		func(ctx context.Context) (string, error) { return typer.Screen(ctx, target) },
+		func(ctx context.Context) (string, error) {
+			view, err := typer.Screen(ctx, target)
+			if err != nil {
+				return "", errors.Join(errNoPane, err)
+			}
+			return view, nil
+		},
 		func(ctx context.Context, text string) error {
 			if err := beforeTyping(ctx); err != nil {
 				return err

@@ -68,7 +68,10 @@ func commandScrolledFrame(view string) bool {
 	return commandScrollRule(lines[upper]) || commandScrollRule(lines[lower])
 }
 
-var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
+// commandFinished is Claude Code's line after a finished turn: a glyph, a past-tense verb chosen at random, and the
+// turn's duration ("✻ Baked for 0s"). The verb's letters are any letters, accents and combining marks included:
+// 2.1.353 draws "✻ Sautéed for 40s", and an ASCII-only verb read that line as a live spinner (X165).
+var commandFinished = regexp.MustCompile(`^[^ ]+ [\p{L}\p{M}]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
 
 var commandNormalMode = regexp.MustCompile(`(?m)(?:^|[[:space:]])(?:-- NORMAL --|\[NORMAL\]|NORMAL)(?:$|[[:space:]])`)
 
@@ -292,7 +295,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		return err
 	}
 	if !EmptyCommandPrompt(view) {
-		return fmt.Errorf("%w (%s)", ErrCommandInput, CommandPromptState(view))
+		return CommandNotReady{Code: CommandPromptCode(view)}
 	}
 	idleSeen = commandIdleFooter(view)
 	// Give the CLI individual keystrokes for the command name. Some CLIs classify a
@@ -434,21 +437,57 @@ func submitCommand(ctx context.Context, screen func(context.Context) (string, er
 // at: a running turn, an open history search, unsent input, or a layout that is not recognized. A refusal carries
 // it, so a log says which it was.
 func CommandPromptState(screen string) string {
+	return commandPromptStates[CommandPromptCode(screen)]
+}
+
+// The codes of CommandPromptCode: what a screen shows where a command would be typed. They are the reasons of
+// session.command_waiting that come from the screen (protocol.CommandWaiting).
+const (
+	CommandPromptTurnRunning   = "turn_running"
+	CommandPromptHistorySearch = "history_search"
+	CommandPromptEmpty         = "prompt_empty"
+	CommandPromptInputNotEmpty = "input_not_empty"
+	CommandPromptUnrecognized  = "prompt_unrecognized"
+)
+
+var commandPromptStates = map[string]string{
+	CommandPromptTurnRunning:   "a turn is running",
+	CommandPromptHistorySearch: "history search is open",
+	CommandPromptEmpty:         "the prompt is empty",
+	CommandPromptInputNotEmpty: "the input holds text",
+	CommandPromptUnrecognized:  "the prompt is not recognized",
+}
+
+// CommandPromptCode is CommandPromptState as a code, for a report rather than a log.
+func CommandPromptCode(screen string) string {
 	switch {
 	case commandRunning(screen):
-		return "a turn is running"
+		return CommandPromptTurnRunning
 	case commandHistorySearch(screen):
-		return "history search is open"
+		return CommandPromptHistorySearch
 	case EmptyCommandPrompt(screen):
-		return "the prompt is empty"
+		return CommandPromptEmpty
 	case commandScrolledFrame(screen):
-		return "the input holds text"
+		return CommandPromptInputNotEmpty
 	}
 	if draft, ok := commandComposer(screen); ok && draft.text != "" {
-		return "the input holds text"
+		return CommandPromptInputNotEmpty
 	}
-	return "the prompt is not recognized"
+	return CommandPromptUnrecognized
 }
+
+// CommandNotReady is SendCommand's refusal before its first key: the screen was not an empty prompt, for the reason
+// its Code names (CommandPromptCode). It is an ErrCommandInput, and its text says the reason without quoting the
+// input.
+type CommandNotReady struct {
+	Code string
+}
+
+func (e CommandNotReady) Error() string {
+	return fmt.Sprintf("%v (%s)", ErrCommandInput, commandPromptStates[e.Code])
+}
+
+func (e CommandNotReady) Unwrap() error { return ErrCommandInput }
 
 // CommandScreenSubmitted says a screen shows what follows a submitted command: a running turn (compaction
 // included) or an empty recognized prompt. It is the check the daemon makes after its Enter.
