@@ -171,7 +171,7 @@ func TestProgressBodies(t *testing.T) {
 			t.Errorf("%+v: %v", b, err)
 		}
 	}
-	for _, b := range []protocol.ProgressBody{{}, {State: "todo"}, {Note: "two\nlines"}, {Note: "build \x00 green"}, {Note: "esc \x1b[0m"}, {Note: "bad \xff utf8"}, {Note: strings.Repeat("x", 201)}, {Item: "a\tb"},
+	for _, b := range []protocol.ProgressBody{{}, {State: "todo"}, {Note: "two\nlines"}, {Note: "build \x00 green"}, {Note: "tab\there"}, {Note: "esc \x1b[0m"}, {Note: "bad \xff utf8"}, {Note: "a\u2028b"}, {Note: "a\u2029b"}, {Note: strings.Repeat("x", 201)}, {Item: "a\tb"},
 		{Done: n(1)}, {Total: n(3)}, {Done: n(0), Total: n(0)}, {Done: n(-1), Total: n(3)}, {Done: n(4), Total: n(3)},
 		{Done: n(1), Total: n(protocol.MaxProgressSteps + 1)}} {
 		if err := b.Check(); err == nil {
