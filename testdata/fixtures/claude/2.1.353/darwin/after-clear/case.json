@@ -1,0 +1,16 @@
+{
+  "provider": "claude",
+  "version": "2.1.353",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 65,
+  "case": "after-clear",
+  "os": "darwin",
+  "note": "manual mode, /clear then one turn"
+}

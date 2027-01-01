@@ -1,0 +1,2 @@
+socket	pane_pid	session_name	window_id	pane_id	pane_tty	@lab_lane
+p339d14	3529373	p0bf3fe	@0	%0	/dev/pts/6	
