@@ -767,7 +767,7 @@ func (m *Module) startRole(w http.ResponseWriter, r *http.Request, owner console
 		if err != nil {
 			return err
 		}
-		reply, err := m.submitQueue(r.Context(), newQueueRequest(req, raw, in.TTL), store.OwnerActor(owner.Login), nil, "", "")
+		reply, err := m.submitQueue(r.Context(), newQueueRequest(req, raw, in.TTL), store.OwnerActor(owner.Login), nil, ownerDecision{})
 		if err != nil {
 			return err
 		}

@@ -56,7 +56,7 @@ func SubmitQueueWithoutApproval(ctx context.Context, m *Module, launch terminal.
 	}
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
-	return m.submitQueue(ctx, queueRequest{Launch: launch, Input: raw, TTL: "1m"}, by, nil, "", "")
+	return m.submitQueue(ctx, queueRequest{Launch: launch, Input: raw, TTL: "1m"}, by, nil, ownerDecision{})
 }
 
 // StopSupervisor cancels and joins the original loop before a simulated restart.

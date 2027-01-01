@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
@@ -294,13 +295,17 @@ func (m *Module) dispatchGroup(ctx context.Context, jobs []store.NotificationJob
 	if !d.Link || m.base == "" {
 		p.URL = ""
 	}
-	// The unread count is counted for this attempt, never frozen with the payload, and so is the inbox flag.
+	// The unread count is counted for this attempt, never frozen with the payload, and so are the inbox flag and what
+	// the alert's buttons answer.
 	if p.Unread, err = m.unreadFor(ctx, d.Provider); err != nil {
 		return err
 	}
 	p.Inbox = d.Provider == "webpush"
 	for _, j := range active {
 		p.Inbox = p.Inbox && j.AboutInbox()
+	}
+	if p.Answer, err = m.answerFor(ctx, d, active); err != nil {
+		return err
 	}
 	if err = m.st.BeginNotificationAttempt(ctx, active, now.UnixMilli()); err != nil {
 		return err
@@ -359,4 +364,49 @@ func (m *Module) unreadFor(ctx context.Context, provider string) (*int, error) {
 		return nil, err
 	}
 	return &n, nil
+}
+
+// answerFor is what the Approve and Deny buttons of a Web Push alert answer (notifications.md, "Answering from an
+// alert"), read for this attempt: answerOf with the owner's notification_actions setting and, for a request, its row.
+func (m *Module) answerFor(ctx context.Context, d store.NotificationDestination, active []store.NotificationJob) (*pushAnswer, error) {
+	if d.Provider != "webpush" || d.Private || len(active) != 1 || active[0].Kind != "approval" && active[0].Kind != "request" {
+		return nil, nil
+	}
+	s, err := m.st.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var request *store.Request
+	if active[0].Kind == "request" {
+		r, err := m.st.GetRequest(ctx, active[0].SourceID)
+		if err != nil {
+			return nil, err
+		}
+		request = &r
+	}
+	return answerOf(d, active, s.NotificationActions, request), nil
+}
+
+// answerOf is what an alert's buttons answer: its one source, when it is a pending approval or an owner request of kind
+// approval whose two options map to approve and deny (protocol.ApproveDenyOptions), while on (the notification_actions
+// setting) holds. A batch of more than one source, a private alert, any other provider and any other source carry none.
+// request is the source's row for a request, nil otherwise.
+func answerOf(d store.NotificationDestination, active []store.NotificationJob, on bool, request *store.Request) *pushAnswer {
+	if !on || d.Provider != "webpush" || d.Private || len(active) != 1 {
+		return nil
+	}
+	j := active[0]
+	switch j.Kind {
+	case "approval":
+	case "request":
+		if request == nil || request.Kind != protocol.RequestApproval {
+			return nil
+		}
+		if _, _, ok := protocol.ApproveDenyOptions(request.Options); !ok {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return &pushAnswer{Kind: j.Kind, ID: j.SourceID}
 }

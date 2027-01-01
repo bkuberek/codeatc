@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/bkuberek/codeatc/internal/console"
@@ -142,16 +143,21 @@ func (m *Module) postCancel(w http.ResponseWriter, r *http.Request, machine stor
 	return nil
 }
 
-// postOwnerAnswer is the owner's answer from the Approvals page: of a request at the owner, or of one still at a
-// coordinator, in its place.
+// postOwnerAnswer is the owner's answer from the Approvals page, or from an alert's button: of a request at the
+// owner, or of one still at a coordinator, in its place.
 func (m *Module) postOwnerAnswer(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
 	ctx := r.Context()
-	var in protocol.RequestAnswerBody
+	var in protocol.OwnerAnswerBody
 	if err := protocol.DecodeBody(w, r, &in); err != nil {
 		return err
 	}
 	if err := in.Check(); err != nil {
 		return err
+	}
+	if in.Source == protocol.AnswerSourceNotification {
+		if err := m.checkNotificationActions(ctx); err != nil {
+			return err
+		}
 	}
 	request, err := m.loadRequest(ctx, r.PathValue("id"))
 	if err != nil {
@@ -160,15 +166,15 @@ func (m *Module) postOwnerAnswer(w http.ResponseWriter, r *http.Request, _ conso
 	if !request.Open() {
 		return closedRefusal(request)
 	}
-	index, ok := protocol.MatchOption(request.Options, in.Option)
-	if !ok {
-		return protocol.NoSuchOption(request.Options, in.Option)
+	index, err := ownerAnswerIndex(request, in)
+	if err != nil {
+		return err
 	}
 	comment, err := redactText(in.Comment, protocol.CheckComment)
 	if err != nil {
 		return err
 	}
-	answered, err := m.st.AnswerRequest(ctx, request.ID, store.RequestAnswer{Index: index, Comment: comment, Owner: m.owner})
+	answered, err := m.st.AnswerRequest(ctx, request.ID, store.RequestAnswer{Index: index, Comment: comment, Owner: m.owner, Source: in.Source})
 	if err != nil {
 		return moveRefusal(answered, err)
 	}
@@ -178,6 +184,40 @@ func (m *Module) postOwnerAnswer(w http.ResponseWriter, r *http.Request, _ conso
 		return err
 	}
 	protocol.WriteJSON(w, http.StatusOK, map[string]any{"request": view[0]})
+	return nil
+}
+
+// ownerAnswerIndex is the option an owner's answer names: its label, or its choice for a request of kind approval whose
+// two options are an approving and a refusing label (notifications.md, "Answering from an alert"). A choice on any
+// other request is refused, so a button never answers an option nobody mapped.
+func ownerAnswerIndex(request store.Request, in protocol.OwnerAnswerBody) (int, error) {
+	if in.Choice == "" {
+		index, ok := protocol.MatchOption(request.Options, in.Option)
+		if !ok {
+			return 0, protocol.NoSuchOption(request.Options, in.Option)
+		}
+		return index, nil
+	}
+	approve, deny, ok := protocol.ApproveDenyOptions(request.Options)
+	if request.Kind != protocol.RequestApproval || !ok {
+		return 0, protocol.Invalid("request %s is not an approval whose options are approve and deny: answer with one of its options", request.ID)
+	}
+	if in.Choice == protocol.ChoiceApprove {
+		return approve, nil
+	}
+	return deny, nil
+}
+
+// checkNotificationActions refuses an answer from an alert's button while the owner's notification_actions setting is
+// off.
+func (m *Module) checkNotificationActions(ctx context.Context) error {
+	s, err := m.st.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.NotificationActions {
+		return protocol.NewError(protocol.CodeForbidden, "answering from notifications is off: turn on Answer from notifications in Settings")
+	}
 	return nil
 }
 

@@ -191,6 +191,8 @@ type Decision struct {
 	Approve bool
 	By      string // owner login
 	Note    string
+	// Source is where the owner decided, for approval.decided: empty, or protocol.AnswerSourceNotification.
+	Source string
 
 	// Launch describes the session that approval creates. The store sets its
 	// LaunchID to the approval's, its ApprovalID and its ProjectID. Required
@@ -258,7 +260,7 @@ func (q *Queries) DecideApproval(ctx context.Context, id string, d Decision) (Ap
 			}
 			launched = &relaunched
 			return q.emit(ctx, OwnerActor(d.By), "approval.decided", Subject{SubjectApproval, id},
-				map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "resulting_lane_id": relaunched.LaneID})
+				decidedData(d, map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "resulting_lane_id": relaunched.LaneID}))
 		}
 		if d.Approve && d.Queue != nil {
 			queued := *d.Queue
@@ -271,7 +273,7 @@ func (q *Queries) DecideApproval(ctx context.Context, id string, d Decision) (Ap
 				return err
 			}
 			return q.emit(ctx, OwnerActor(d.By), "approval.decided", Subject{SubjectApproval, id},
-				map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "queue_id": queued.ID})
+				decidedData(d, map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "queue_id": queued.ID}))
 		}
 		if d.Approve {
 			state = ApprovalApproved
@@ -292,7 +294,7 @@ func (q *Queries) DecideApproval(ctx context.Context, id string, d Decision) (Ap
 			return err
 		}
 		return q.emit(ctx, OwnerActor(d.By), "approval.decided", Subject{SubjectApproval, id},
-			map[string]any{"state": state, "note": nullString(d.Note), "resulting_lane_id": nullString(lane)})
+			decidedData(d, map[string]any{"state": state, "note": nullString(d.Note), "resulting_lane_id": nullString(lane)}))
 	})
 	if err != nil {
 		return out, nil, err
@@ -370,4 +372,12 @@ func (q *Queries) closePending(ctx context.Context, state, eventType, reason, wh
 		}
 	}
 	return len(ids), nil
+}
+
+// decidedData is the data of approval.decided with the decision's source when it has one.
+func decidedData(d Decision, data map[string]any) map[string]any {
+	if d.Source != "" {
+		data["source"] = d.Source
+	}
+	return data
 }

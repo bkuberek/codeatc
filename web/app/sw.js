@@ -1,10 +1,12 @@
 // The service worker of the web UI (console-api.md, "Web UI"): what makes the console installable as an app, and the
 // page it shows when the phone cannot reach the console. It keeps the static shell only: the scripts, styles and
 // icons under /ui/, network first, so a release takes effect on the next load and the cache serves only when the
-// network fails. It never touches the API, the event streams, the attachments, the terminal's socket or a page:
-// pages go to the network, and only a failure becomes the offline page. The console serves this file at /sw.js with
-// the build's ID in place of the mark below, so each build has a cache of its own and removes the ones before it, and
-// the access provider's name in place of the other, which picks what the offline page asks the owner to check.
+// network fails. It caches nothing of the API, the event streams, the attachments, the terminal's socket or a page:
+// pages go to the network, and only a failure becomes the offline page. Its one call of the API is the owner's answer
+// from an alert's Approve or Deny button (notifications.md, "Answering from an alert"). The console serves this file
+// at /sw.js with the build's ID in place of the mark below, so each build has a cache of its own and removes the ones
+// before it, and the access provider's name in place of the other, which picks what the offline page asks the owner
+// to check.
 'use strict';
 
 var BUILD = '__LAB_BUILD__';
@@ -106,16 +108,83 @@ self.addEventListener('push', function (event) {
   var data;
   try { data = event.data.json(); } catch (e) { return; }
   if (!data || typeof data.body !== 'string' || typeof data.id !== 'string') return;
-  var route = safeNotificationURL(data.url);
-  var shown = self.registration.showNotification('CodeATC', {
-    body: Array.from(data.body).slice(0, 240).join(''), tag: data.id,
-    icon: '/ui/brand/icon-192.png', badge: '/ui/brand/badge-96.png', data: { url: route, inbox: data.inbox === true, shown: Date.now() },
-  });
+  var body = Array.from(data.body).slice(0, 240).join('');
+  // An alert whose buttons answer an approval or a request opens the Approvals page when tapped.
+  var answer = alertAnswer(data.answer);
+  var actions = answerActions(answer, maxActions());
+  var route = safeNotificationURL(data.url || (answer ? '/#/approvals' : ''));
+  var options = {
+    body: body, tag: data.id, icon: '/ui/brand/icon-192.png', badge: '/ui/brand/badge-96.png',
+    data: { url: route, inbox: data.inbox === true, shown: Date.now(), answer: actions.length ? answer : null, body: body },
+  };
+  if (actions.length) options.actions = actions;
+  var shown = self.registration.showNotification('CodeATC', options);
   // The payload carries the inbox's unread count while the owner's unread_badge setting is on (notifications.md,
   // "The unread count outside the page"), so the app's icon follows new alerts while the app is closed.
   var unread = data.unread;
   event.waitUntil(typeof unread === 'number' ? shown.then(function () { return appBadge(unread); }) : shown);
 });
+
+// alertAnswer is the approval or owner request a payload's buttons answer (notifications.md, "Answering from an
+// alert"): its kind and ID, or null for anything else.
+function alertAnswer(raw) {
+  if (!raw || (raw.kind !== 'approval' && raw.kind !== 'request') || typeof raw.id !== 'string' || !/^[0-9A-Za-z]{1,64}$/.test(raw.id)) return null;
+  return { kind: raw.kind, id: raw.id };
+}
+
+// maxActions is how many buttons this browser shows on an alert: Notification.maxActions, or 0 where it is missing.
+function maxActions() {
+  var N = self.Notification;
+  return N && typeof N.maxActions === 'number' && isFinite(N.maxActions) ? N.maxActions : 0;
+}
+
+// answerActions are an alert's buttons: Approve and Deny for an answer, where the browser shows at least two;
+// otherwise none, and tapping the alert opens it.
+function answerActions(answer, max) {
+  if (!answer || !(max >= 2)) return [];
+  return [{ action: 'approve', title: 'Approve' }, { action: 'deny', title: 'Deny' }];
+}
+
+// answerCall is the owner route a button posts to, the same the Approvals page uses, with the alert as its source.
+function answerCall(answer, action) {
+  var id = encodeURIComponent(answer.id);
+  if (answer.kind === 'approval') return { path: '/v1/approvals/' + id + '/' + action, body: { source: 'notification' } };
+  return { path: '/v1/requests/' + id + '/answer', body: { choice: action, source: 'notification' } };
+}
+
+// answerOutcome is the line of the alert that replaces the answered one: the decision, or why nothing was answered.
+// res is {ok, status, body} of the console's answer, or null when the console could not be reached.
+function answerOutcome(action, res) {
+  if (!res) return 'Could not reach CodeATC. Tap to check.';
+  if (res.ok) return action === 'approve' ? 'Approved' : 'Denied';
+  var err = (res.body && res.body.error) || {};
+  if (err.code === 'approval_closed' || err.code === 'request_closed' || err.code === 'not_found') return 'Already answered or expired. Nothing changed.';
+  if (err.code === 'session_required') return 'Sign in to CodeATC to answer. Nothing changed.';
+  var why = typeof err.message === 'string' && err.message ? Array.from(err.message).slice(0, 160).join('') : 'HTTP ' + res.status;
+  return 'Not answered: ' + why;
+}
+
+// answerFromAlert posts a button's answer with the owner's session and replaces the alert with the outcome.
+function answerFromAlert(tag, d, action) {
+  var call = answerCall(d.answer, action);
+  return fetch(call.path, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(call.body),
+  }).then(function (r) {
+    return r.text().then(function (text) {
+      var body = null;
+      try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+      return { ok: r.ok, status: r.status, body: body };
+    });
+  }).then(null, function () { return null; }).then(function (res) {
+    var line = answerOutcome(action, res);
+    var text = typeof d.body === 'string' && d.body ? line + ' · ' + d.body : line;
+    return self.registration.showNotification('CodeATC', {
+      body: Array.from(text).slice(0, 240).join(''), tag: tag, icon: '/ui/brand/icon-192.png', badge: '/ui/brand/badge-96.png',
+      data: { url: safeNotificationURL(d.url), inbox: false, shown: Date.now(), answer: null, body: d.body },
+    });
+  });
+}
 
 // appBadge sets or clears the app's badge where the Badging API is; where it is missing or refuses, nothing more.
 function appBadge(n) {
@@ -150,9 +219,17 @@ function safeNotificationURL(raw) {
   } catch (e) { /* Fall back to the console root. */ }
   return self.location.origin + '/';
 }
+// A button answers the alert's approval or request where the worker runs, without opening a window; a tap on the alert
+// opens its page.
 self.addEventListener('notificationclick', function (event) {
-  event.notification.close();
-  var url = safeNotificationURL((event.notification.data || {}).url);
+  var n = event.notification;
+  n.close();
+  var d = n.data || {};
+  if ((event.action === 'approve' || event.action === 'deny') && alertAnswer(d.answer)) {
+    event.waitUntil(answerFromAlert(n.tag, d, event.action));
+    return;
+  }
+  var url = safeNotificationURL(d.url);
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
     var client = clients.find(function (c) { return new URL(c.url).origin === self.location.origin; });
     if (client) return client.navigate(url).then(function (c) { return c ? c.focus() : self.clients.openWindow(url); }, function () { return self.clients.openWindow(url); });

@@ -240,7 +240,7 @@ func (m *Module) getApproval(w http.ResponseWriter, r *http.Request, _ console.O
 	return nil
 }
 
-// decide is `POST /v1/approvals/{id}/approve` and `/deny`, with an optional {"note": "..."}. Approving checks the
+// decide is `POST /v1/approvals/{id}/approve` and `/deny`, with an optional {"note": "...", "source": "notification"}. Approving checks the
 // switches and the limits again, as they are now, and starts the launch in the same transaction as the decision; a
 // limit that fails leaves the approval pending and says why.
 func (m *Module) decide(approve bool) console.OwnerHandler {
@@ -250,6 +250,9 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 			// Override is refused: an approval is a coordinator's launch, which the project's limits bind, and only
 			// the owner's own launch goes over a machine's safeties (terminal.md, "Owner override").
 			Override bool `json:"override"`
+			// Source is where the decision came from: absent, or "notification" for a button of a Web Push alert
+			// (notifications.md, "Answering from an alert").
+			Source string `json:"source"`
 		}
 		if r.ContentLength != 0 {
 			if err := protocol.DecodeBody(w, r, &in); err != nil {
@@ -258,6 +261,9 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 		}
 		if in.Override {
 			return protocol.NewError(protocol.CodeForbidden, "an approval cannot launch over a machine's safeties: only the owner's own launch from the console can")
+		}
+		if err := protocol.CheckAnswerSource(in.Source); err != nil {
+			return err
 		}
 		if len(in.Note) > 2000 {
 			return protocol.Invalid("note is at most 2000 bytes")
@@ -271,15 +277,20 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 			in.Note = note
 		}
 		ctx := r.Context()
+		if in.Source == protocol.AnswerSourceNotification {
+			if err := m.checkNotificationActions(ctx); err != nil {
+				return err
+			}
+		}
 		a, err := m.st.GetApproval(ctx, r.PathValue("id"))
 		if err != nil {
 			return err
 		}
 		var lane *store.Session
 		if approve {
-			lane, a, err = m.approve(ctx, a, owner.Login, in.Note)
+			lane, a, err = m.approve(ctx, a, ownerDecision{By: owner.Login, Note: in.Note, Source: in.Source})
 		} else {
-			a, _, err = m.st.DecideApproval(ctx, a.ID, store.Decision{Approve: false, By: owner.Login, Note: in.Note})
+			a, _, err = m.st.DecideApproval(ctx, a.ID, store.Decision{Approve: false, By: owner.Login, Note: in.Note, Source: in.Source})
 		}
 		switch {
 		case errors.Is(err, store.ErrApprovalNotPending):
@@ -316,20 +327,26 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 	}
 }
 
+// ownerDecision is the owner's decision of an approval: the login, the note and where it came from (empty, or
+// protocol.AnswerSourceNotification for a button of a Web Push alert).
+type ownerDecision struct {
+	By, Note, Source string
+}
+
 // approve starts the launch an approval holds, if the project and the machine still allow it.
-func (m *Module) approve(ctx context.Context, a store.Approval, by, note string) (*store.Session, store.Approval, error) {
+func (m *Module) approve(ctx context.Context, a store.Approval, d ownerDecision) (*store.Session, store.Approval, error) {
 	if a.State != store.ApprovalPending {
 		return nil, a, store.ErrApprovalNotPending
 	}
 	if a.Kind == store.ApprovalKindRelaunch {
-		return m.approveRelaunch(ctx, a, by, note)
+		return m.approveRelaunch(ctx, a, d)
 	}
 	var req approvalRequest
 	if err := json.Unmarshal(a.Request, &req); err != nil {
 		return nil, a, protocol.Invalid("the approval's request cannot be read")
 	}
 	if req.QueuedRequest != nil {
-		return m.approveQueued(ctx, a, req, by, note)
+		return m.approveQueued(ctx, a, req, d)
 	}
 	p, err := m.liveProject(ctx, a.ProjectID)
 	if err != nil {
@@ -359,11 +376,11 @@ func (m *Module) approve(ctx context.Context, a store.Approval, by, note string)
 		launch = workerRequest(p, target, deref(a.RequestedByLaneID), req.LabLaunch)
 	}
 	launch.LaunchID, launch.ApprovalID = a.LaunchID, a.ID
-	prepared, err := m.term.Prepare(ctx, launch, store.OwnerActor(by))
+	prepared, err := m.term.Prepare(ctx, launch, store.OwnerActor(d.By))
 	if err != nil {
 		return nil, a, err
 	}
-	decided, s, err := m.st.DecideApproval(ctx, a.ID, store.Decision{Approve: true, By: by, Note: note, Launch: prepared})
+	decided, s, err := m.st.DecideApproval(ctx, a.ID, store.Decision{Approve: true, By: d.By, Note: d.Note, Source: d.Source, Launch: prepared})
 	return s, decided, err
 }
 
@@ -443,4 +460,17 @@ func queueApprovalText(in protocol.LabLaunch) string {
 func redactedBody(body string) string {
 	out, _ := redact.Text(body)
 	return out
+}
+
+// checkNotificationActions refuses a decision from an alert's button while the owner's notification_actions setting
+// is off (notifications.md, "Answering from an alert").
+func (m *Module) checkNotificationActions(ctx context.Context) error {
+	s, err := m.st.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.NotificationActions {
+		return protocol.NewError(protocol.CodeForbidden, "answering from notifications is off: turn on Answer from notifications in Settings")
+	}
+	return nil
 }
