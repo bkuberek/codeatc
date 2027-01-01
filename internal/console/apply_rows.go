@@ -447,7 +447,13 @@ func (a *applier) advance(ctx context.Context, tx *store.Tx, s store.Session, ro
 		row.StateAt = max(row.StateAt, s.StateAt+1)
 	}
 	newer := row.StateAt > s.StateAt
-	if (row.State != s.State || (deref(s.StateReason) == "no_transcript" && row.StateReason != "no_transcript")) && newer {
+	// The end of a compaction applies whatever its date: after an atcd restart in the middle of one, discovery
+	// dates the first-sight row at the start of the turn, older than the stored start of the compaction. The end
+	// is dated after the start it ends. A start that is not newer still moves nothing.
+	if !newer && store.CompactionMove(s, row.State, row.StateReason) && row.StateReason != protocol.StateReasonCompacting {
+		row.StateAt, newer = s.StateAt+1, true
+	}
+	if (row.State != s.State || (deref(s.StateReason) == "no_transcript" && row.StateReason != "no_transcript") || store.CompactionMove(s, row.State, row.StateReason)) && newer {
 		if s, _, err = tx.SetSessionState(ctx, s.LaneID, store.StateChange{
 			To: row.State, Reason: row.StateReason, Source: sourceOr(row.StateSource, store.StateSourceProcess),
 			At: row.StateAt, Actor: a.actor(),

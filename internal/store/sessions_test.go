@@ -331,6 +331,22 @@ func TestSetSessionStateRules(t *testing.T) {
 	if n := f.countEvents(t, "session.state_changed"); n != 1 {
 		t.Fatalf("state_changed events = %d, want 1", n)
 	}
+	// G43: a compaction keeps the state working but is kept as a change, as is its end.
+	got, changed, err = f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: store.StateWorking, Reason: "compacting", Source: store.StateSourceProcess, At: got.StateAt + 1})
+	if err != nil || !changed || got.State != store.StateWorking || got.StateReason == nil || *got.StateReason != "compacting" {
+		t.Fatalf("working -> working (compacting) = %+v changed=%v err=%v", got.StateReason, changed, err)
+	}
+	got, changed, err = f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: store.StateWorking, Reason: "turn_started", Source: store.StateSourceRegistry, At: got.StateAt + 1})
+	if err != nil || !changed || *got.StateReason != "turn_started" {
+		t.Fatalf("compaction ended = %+v changed=%v err=%v", got.StateReason, changed, err)
+	}
+	if evs, _ := f.EventsOfType(f.ctx, "session.state_changed", 0, 10); len(evs) != 3 || jsonField(t, evs[1].Data, "reason") != "compacting" || jsonField(t, evs[1].Data, "from") != "working" {
+		t.Fatalf("events = %+v", evs)
+	}
+	// Another reason within the same state is still no change.
+	if _, changed, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: store.StateWorking, Reason: "other", At: got.StateAt + 1}); err != nil || changed {
+		t.Fatalf("same state, another reason: changed=%v err=%v", changed, err)
+	}
 
 	for _, to := range []string{store.StatePending, store.StateEnded, "paused"} {
 		if _, _, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: to, At: s.StateAt - 1}); !errors.Is(err, store.ErrInvalidTransition) {

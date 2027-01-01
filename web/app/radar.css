@@ -196,25 +196,27 @@
   content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--hit, 32px)); height: max(100%, var(--hit, 32px)); transform: translate(-50%, -50%);
 }
 
-/* --- zoom: a column in the square's bottom-left corner, 10 px in (radar.js, zoomModel): zoom in, zoom out, and fit while
-   the view is zoomed --- */
+/* --- zoom (radar.js, zoomPlace): a row in the square's bottom-left corner, 10 px in (zoomRect): zoom in, zoom out, and fit
+   while the view is zoomed, round buttons 24 px across as far apart as the hit area (--radar-zoom-hit, 32 px) less the
+   button, so that neighbouring hit areas meet. A coarse pointer pinches and drags and has no buttons (radar-zoom-none). --- */
 
+.radar-frame { --radar-zoom-button: 24px; --radar-zoom-hit: 32px; }
+@media (pointer: coarse) { .radar-frame { --radar-zoom-button: 28px; --radar-zoom-hit: 44px; } }
 .radar-zoom {
   position: absolute; z-index: 6; left: calc(var(--radar-rail, 0px) + 10px); bottom: 10px;
-  display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; padding: 3px;
-  background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  display: flex; flex-direction: row; gap: calc(var(--radar-zoom-hit) - var(--radar-zoom-button)); box-sizing: border-box;
 }
+.radar-zoom-none .radar-zoom { display: none; }
 .radar-zoom button {
-  display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; margin: 0;
-  border: 0; border-radius: 8px; background: transparent; color: var(--stage-ink-2); cursor: pointer; transition: background-color .15s, color .15s;
+  display: grid; place-items: center; width: var(--radar-zoom-button); height: var(--radar-zoom-button); min-height: var(--radar-zoom-button); padding: 0; margin: 0;
+  border: 1px solid var(--stage-line-2); border-radius: 50%; background: rgba(10, 17, 31, .78); color: var(--stage-ink);
+  cursor: pointer; transition: background-color .15s, color .15s;
 }
 .radar-zoom button[hidden] { display: none; }
 .radar-zoom button:hover { background: #1a2640; color: #fff; }
 .radar-zoom button:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
-.radar-zoom button[aria-disabled="true"] { color: #5d6a82; cursor: default; background: transparent; }
-.radar-zoom svg { width: 16px; height: 16px; }
-@media (pointer: coarse) { .radar-zoom { gap: 8px; } .radar-zoom button { width: 36px; height: 36px; min-height: 36px; } }
+.radar-zoom button[aria-disabled="true"] { color: #5d6a82; cursor: default; background: rgba(10, 17, 31, .78); }
+.radar-zoom svg { width: 14px; height: 14px; }
 
 /* --- the options: a sheet over the square, dropped from the bar --- */
 
@@ -392,7 +394,15 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .rl-keys { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
 .rl-keys li { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; }
 .radar-glyph { display: block; flex: none; }
-@media (max-width: 720px) { .radar-legend { padding: 10px 12px; } }
+/* Each group of the Sessions key is a disclosure: open at the desk, closed on a phone (G43). */
+.rl-group { border-top: 1px solid var(--line); }
+.rl-group > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.rl-group[open] > summary { margin-bottom: 2px; }
+@media (pointer: coarse) { .rl-group > summary { min-height: 44px; } }
+@media (max-width: 720px) {
+  .radar-legend { padding: 10px 12px; }
+  .rl-group .rl-keys { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); column-gap: 12px; }
+}
 
 /* The command center: the conversation of the pinned session and the broadcast composer live in the panel, which
    scrolls; the colours are the panel's own variables, so the Night panel of full screen and the theme's panel both read

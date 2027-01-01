@@ -1095,7 +1095,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.provider_session_bound` (atcd) | machine | session | `generation`, `provider_session_id`, `method` (`flag`, `registry`, `writer_lock`, `rollout_match`) |
 | `session.unbound` (atcd) | machine | session | `reason` (`no_rollout`, `ambiguous`), `candidates` |
 | `session.generation_started` (derived) | machine | session | `generation`, `start_reason`, `provider_session_id`, `previous_session_id` |
-| `session.state_changed` (derived) | machine | session | `from`, `to`, `reason`, `state_source` |
+| `session.state_changed` (derived; also from and to `working` when a compaction starts or ends, `reason` `compacting` and then the provider's) | machine | session | `from`, `to`, `reason`, `state_source` |
 | `session.activity` (derived, at most once per minute per lane) | machine | session | `last_activity_at`, `model`, `effort`, `branch`, `subagents`, `warnings` |
 | `session.stop_requested` | owner, session, or system (a coordinator its project no longer wants) | session | `mode`, `observed_confirmed` |
 | `session.handle_changed` | owner | session | `from`, `to` |

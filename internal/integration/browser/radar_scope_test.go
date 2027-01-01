@@ -48,7 +48,7 @@ const installScope = `((width) => {
   const keys = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
   const room = { workers: 1, cap: 4, fill: 0.25, blocked: false }, full = { workers: 4, cap: 4, fill: 1, blocked: true };
   const sectors = keys.map((k, i) => {
-    const runway = i === 0 || i === 3 ? room : i === 1 ? full : null, names = LabRadar.sectorNames(k, 3, runway);
+    const runway = i === 0 || i === 3 ? room : i === 1 ? full : null, names = LabRadar.sectorNames(k, 3, runway, runway ? { coordinators: 1, others: 2 } : null);
     return { key: k, name: names[names.length - 1], names, runway };
   });
   const probe = LabRadar.scope({ label: 'Scope fixture', toolbar: { storageKey: 'scope-probe' } });
@@ -114,8 +114,7 @@ type scopeRecord struct {
 
 // The scope of the command center (console-api.md, "The radar"), at a desk and a phone, light and dark: each machine's
 // runway runs just outside the rim, a track and its fill, so starting blips at the edge never sit on it; the sectors'
-// names are in upper case, with their counts' units in words where the sector has room (a desk) and the short form
-// where it has not (a phone); and the sweep lights the blips it passes with a halo but never dims one: every blip's
+// names are in upper case, in the short form on a desk as on a phone ("BETA · 4/4 W · 1 C · +2", never the units in words); and the sweep lights the blips it passes with a halo but never dims one: every blip's
 // body keeps its state's opacity while the sweep turns, and with Sweep off there is no halo.
 func TestRadarScope(t *testing.T) {
 	path := chromium(t)
@@ -152,11 +151,9 @@ func TestRadarScope(t *testing.T) {
 				if !slices.Equal(got.LineWidths, []float64{0.75, 1, 1.5}) {
 					t.Errorf("ticks and spokes drawn at widths %v, want 0.75, 1 and 1.5", got.LineWidths)
 				}
-				want := got.Forms[len(got.Forms)-1]
-				if size == "desk" {
-					want = got.Forms[0]
-				}
-				if got.Named != want {
+				// One form on every square, the short one (G50): the units are the legend's and the description's.
+				want := "BETA · 4/4 W · 1 C · +2"
+				if len(got.Forms) != 1 || got.Named != want {
 					t.Errorf("the sector at the right is named %q, want %q (of %q)", got.Named, want, got.Forms)
 				}
 				// The names curve along the rim (G38): every glyph sits on one circle outside the runways (13 px beyond the rim

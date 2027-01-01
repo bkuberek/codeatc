@@ -10,25 +10,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/debugger"
 	"github.com/chromedp/cdproto/inspector"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/cdproto/systeminfo"
 	"github.com/chromedp/chromedp"
 )
 
 // pageTrace keeps what a tab did, from the browser's events: its navigations and lifecycle, the requests that failed
 // or are still pending, console errors, exceptions, dialogs and crashes. A wait that times out prints it, so a page
 // that never started says why (a script that did not load, a navigation that never committed, a renderer that
-// stopped answering) without a rerun. It reads only events, so it works when the page itself no longer answers.
+// stopped answering) without a rerun. It reads only events, so it works when the page itself no longer answers. It also
+// enables the page's Debugger, so that a wait whose page no longer answers can pause it and report the stack it is
+// stuck in (stuck): Debugger.pause interrupts running JavaScript, but Debugger.enable waits for the page's thread.
 type pageTrace struct {
-	mu      sync.Mutex
-	start   time.Time
-	last    time.Time
-	events  []string
-	failed  []string
-	pending map[network.RequestID]string
+	mu        sync.Mutex
+	start     time.Time
+	last      time.Time
+	events    []string
+	failed    []string
+	pending   map[network.RequestID]string
+	scripts   map[cdp.ScriptID]string // the URL of each script with one, for the frames of stuck
+	debugging bool                    // the page's Debugger is on, which stuck needs
 }
 
 // pageTraceLimit bounds the events kept; failures are all kept.
@@ -53,7 +60,7 @@ func tracePage(ctx context.Context) (*pageTrace, error) {
 }
 
 func traceTarget(ctx context.Context, target *chromedp.Target) (*pageTrace, error) {
-	fresh := &pageTrace{start: time.Now(), pending: map[network.RequestID]string{}}
+	fresh := &pageTrace{start: time.Now(), pending: map[network.RequestID]string{}, scripts: map[cdp.ScriptID]string{}}
 	existing, loaded := pageTraces.LoadOrStore(target, fresh)
 	tr := existing.(*pageTrace)
 	if loaded {
@@ -64,7 +71,21 @@ func traceTarget(ctx context.Context, target *chromedp.Target) (*pageTrace, erro
 		pageTraces.Delete(target)
 		return nil, err
 	}
+	// The Debugger is enabled without waiting: a page that already does not answer must not hold the trace, or the wait
+	// that starts it.
+	go tr.enableDebugger(ctx, target)
 	return tr, nil
+}
+
+// enableDebugger enables the page's Debugger and notes that it is on, giving up after a minute.
+func (tr *pageTrace) enableDebugger(ctx context.Context, target *chromedp.Target) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if _, err := cdp.Call(ctx, target, debugger.Enable, debugger.EnableParams{}); err == nil {
+		tr.mu.Lock()
+		tr.debugging = true
+		tr.mu.Unlock()
+	}
 }
 
 func (tr *pageTrace) note(format string, args ...any) {
@@ -77,6 +98,16 @@ func (tr *pageTrace) note(format string, args ...any) {
 func (tr *pageTrace) event(ev any) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	// The Debugger's events are the trace's own (every evaluation is a script): they say nothing of what the page did.
+	switch e := ev.(type) {
+	case *debugger.EventScriptParsed:
+		if e.URL != "" {
+			tr.scripts[e.ScriptID] = e.URL
+		}
+		return
+	case *debugger.EventScriptFailedToParse, *debugger.EventPaused, *debugger.EventResumed:
+		return
+	}
 	tr.last = time.Now()
 	switch e := ev.(type) {
 	case *page.EventFrameStartedNavigating:
@@ -178,4 +209,154 @@ func browserSide(parent context.Context) string {
 		return fmt.Sprintf("history: %d entries, current %d", len(history.Entries), history.CurrentIndex)
 	}
 	return fmt.Sprintf("history: %d entries, current %s", len(history.Entries), history.Entries[history.CurrentIndex].URL)
+}
+
+// stuckFrames and stuckLocals bound what stuck reports: the innermost frames, and the local values of the first few.
+const stuckFrames, stuckLocals = 12, 3
+
+// stuck reports what the page's thread is doing when the page no longer answers: it pauses the page (Debugger.pause is
+// dispatched while JavaScript runs), reads the stack with each frame's script, line and column and the innermost frames'
+// local values, and resumes it. A page that does not pause within its time runs no JavaScript: it is in layout, in a
+// synchronous call to the browser, or gone. It needs the Debugger the trace enabled.
+func (tr *pageTrace) stuck(parent context.Context, target *chromedp.Target) string {
+	if !tr.debuggerOn() {
+		return "page thread: its Debugger never came on, so it cannot be paused"
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	paused := make(chan *debugger.EventPaused, 1)
+	if err := chromedp.Listen(ctx, func(ev any) {
+		if e, ok := ev.(*debugger.EventPaused); ok {
+			select {
+			case paused <- e:
+			default:
+			}
+		}
+	}); err != nil {
+		return "page thread: " + err.Error()
+	}
+	// The pause's reply comes only once the page has paused, so it is not waited for: the event says so.
+	go func() { _, _ = cdp.Call(ctx, target, debugger.Pause, cdp.Empty{}) }()
+	var e *debugger.EventPaused
+	select {
+	case e = <-paused:
+	case <-time.After(3 * time.Second):
+		// The pause stays asked for until the next statement runs; turning the Debugger off and on again drops it, once the
+		// thread is free, so the page does not stop later.
+		go func() {
+			later, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+			defer stop()
+			_, _ = cdp.Call(later, target, debugger.Disable, cdp.Empty{})
+			tr.enableDebugger(later, target)
+		}()
+		return "page thread: no JavaScript to pause in 3s (layout, a synchronous call, or a renderer that is gone); " + processCPU(parent)
+	}
+	defer func() { _, _ = cdp.Call(ctx, target, debugger.Resume, debugger.ResumeParams{}) }()
+	var b strings.Builder
+	b.WriteString("page thread paused in:")
+	for i, f := range e.CallFrames {
+		if i == stuckFrames {
+			fmt.Fprintf(&b, "\n    … %d more frames", len(e.CallFrames)-i)
+			break
+		}
+		name := f.FunctionName
+		if name == "" {
+			name = "(anonymous)"
+		}
+		tr.mu.Lock()
+		script := tr.scripts[f.Location.ScriptID]
+		tr.mu.Unlock()
+		column := int64(0)
+		if f.Location.ColumnNumber != nil {
+			column = *f.Location.ColumnNumber
+		}
+		fmt.Fprintf(&b, "\n    %s %s:%d:%d", name, script, f.Location.LineNumber+1, column+1)
+		if i < stuckLocals {
+			if locals := frameLocals(ctx, target, f); locals != "" {
+				b.WriteString(" " + locals)
+			}
+		}
+	}
+	return b.String()
+}
+
+// frameLocals lists a paused frame's local and block variables with their values, each cut to 60 characters.
+func frameLocals(ctx context.Context, target *chromedp.Target, f *debugger.CallFrame) string {
+	own := true
+	var vars []string
+	for _, scope := range f.ScopeChain {
+		if scope.Type != debugger.ScopeTypeLocal && scope.Type != debugger.ScopeTypeBlock || scope.Object == nil || scope.Object.ObjectID == "" {
+			continue
+		}
+		props, err := cdp.Call(ctx, target, cdpruntime.GetProperties, cdpruntime.GetPropertiesParams{ObjectID: scope.Object.ObjectID, OwnProperties: &own})
+		if err != nil {
+			continue
+		}
+		for _, p := range props.Result {
+			if p.Value == nil || p.Name == "this" {
+				continue
+			}
+			v := p.Value.Description
+			switch {
+			case p.Value.UnserializableValue != "":
+				v = string(p.Value.UnserializableValue)
+			case len(p.Value.Value) > 0:
+				v = string(p.Value.Value)
+			case v == "":
+				v = string(p.Value.Type)
+			}
+			if r := []rune(v); len(r) > 60 {
+				v = string(r[:60]) + "…"
+			}
+			vars = append(vars, p.Name+"="+v)
+		}
+	}
+	if len(vars) == 0 {
+		return ""
+	}
+	return "{" + strings.Join(vars, ", ") + "}"
+}
+
+// debuggerOn says whether the page's Debugger is on (stuck needs it).
+func (tr *pageTrace) debuggerOn() bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.debugging
+}
+
+// processCPU reports the share of a CPU each process of the browser used over one second, which the browser answers
+// without the page: a busy renderer computes (layout, or a loop outside JavaScript), an idle one waits (a synchronous
+// call, or messages that never reach it).
+func processCPU(parent context.Context) string {
+	c := chromedp.FromContext(parent)
+	if c == nil || c.Browser == nil {
+		return "processes: no browser"
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	first, err := cdp.Call(ctx, c.Browser, systeminfo.GetProcessInfo, cdp.Empty{})
+	if err != nil {
+		return "processes: " + err.Error()
+	}
+	start := time.Now()
+	select {
+	case <-time.After(time.Second):
+	case <-ctx.Done():
+		return "processes: " + ctx.Err().Error()
+	}
+	second, err := cdp.Call(ctx, c.Browser, systeminfo.GetProcessInfo, cdp.Empty{})
+	if err != nil {
+		return "processes: " + err.Error()
+	}
+	elapsed := time.Since(start).Seconds()
+	before := map[int64]float64{}
+	for _, p := range first.ProcessInfo {
+		before[p.ID] = p.CPUTime
+	}
+	parts := make([]string, 0, len(second.ProcessInfo))
+	for _, p := range second.ProcessInfo {
+		parts = append(parts, fmt.Sprintf("%s %d %.0f%%", p.Type, p.ID, 100*(p.CPUTime-before[p.ID])/elapsed))
+	}
+	slices.Sort(parts)
+	return "CPU over 1s: " + strings.Join(parts, ", ")
 }

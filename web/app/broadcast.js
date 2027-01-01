@@ -11,6 +11,7 @@
   var FILTER_KEY = 'lab-ui-broadcast-filter';
   var PREVIEW_DELAY = 300;            // after a change of the selection
   var LIVE_DELAY = 1000;              // after a session, project, machine or hands-off event, and after a message event
+  var MIN_ROWS = 4, MAX_ROWS = 10;    // the message box's height in rows: from 4, growing with its text to 10
   var RATE_SLACK = 250;               // past the end of a rate limit's wait, before the preview is read again
   var ROLES = [['all', 'All roles'], ['coordinators', 'Coordinators'], ['workers', 'Workers'], ['roles', 'Project roles'], ['driven', 'My own sessions']];
   var STATES = [['starting', 'Starting'], ['working', 'Working'], ['waiting_for_input', 'Waiting for input'], ['idle', 'Idle']];
@@ -157,7 +158,7 @@
   function sendState(s) {
     var n = s.count || 0;
     var enabled = n > 0 && !s.over_cap && !atLimit(s.rate) && String(s.body || '').trim() !== '' && !s.reading && !s.pending && !s.failed && !s.sending;
-    return { label: n ? 'Send to ' + n : 'Send', enabled: enabled };
+    return { label: n ? 'Send to ' + sessionsWord(n) : 'Send', enabled: enabled };
   }
 
   // confirmText is the confirmation of a send: its title, which names the count, and its lines.
@@ -486,17 +487,26 @@
 
     var files = M.attachPicker();
     var textarea = h('textarea', { id: 'bc-text-' + U.ulid(), class: 'bc-text', rows: '4', 'aria-label': 'Message', spellcheck: 'false' });
-    textarea.addEventListener('input', bodyChanged);
-    var send = h('button', { type: 'button', class: 'btn primary bc-send', text: 'Send', onclick: confirmSend });
+    textarea.addEventListener('input', function () { grow(); bodyChanged(); });
+    textarea.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); confirmSend(); }
+    });
+    // grow makes the box as tall as its text, from 4 rows to 10; past that the text scrolls inside it.
+    function grow() {
+      textarea.rows = MIN_ROWS;
+      while (textarea.rows < MAX_ROWS && textarea.scrollHeight > textarea.clientHeight + 1) textarea.rows++;
+    }
+    var send = h('button', { type: 'button', class: 'btn primary icon-btn bc-send', 'aria-label': 'Send', title: 'Send', onclick: confirmSend }, UI.icon('send'));
+    var box = h('div', { class: 'bc-box' }, textarea, send);
     var errorLine = h('p', { class: 'form-error bc-error', role: 'alert' });
     var lastNode = h('p', { class: 'note bc-last hidden' });
-    var actions = h('div', { class: 'btn-row bc-actions' },
-      !panel && opts.onCancel ? h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: opts.onCancel }) : null, send);
+    var actions = !panel && opts.onCancel ? h('div', { class: 'btn-row bc-actions' },
+      h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: opts.onCancel })) : null;
     var head = panel && opts.onClose ? h('div', { class: 'bc-head' }, h('h2', { text: 'Broadcast' }),
       UI.action('button', { type: 'button', class: 'btn small', text: 'Close', onclick: opts.onClose })) : null;
     var form = h('form', { class: 'bc-form', onsubmit: function (e) { e.preventDefault(); confirmSend(); } },
       head, sourceGroup, filterBox, chosenBox,
-      h('label', { class: 'bc-field', for: textarea.id }, h('span', { text: 'Message' })), textarea, files.node,
+      h('label', { class: 'bc-field', for: textarea.id }, h('span', { text: 'Message' })), box, files.node,
       h('p', { class: 'note', text: 'Each session gets its own copy. Do not put secrets in messages.' }),
       actions, errorLine, lastNode);
     files.mount(form);
@@ -506,7 +516,8 @@
     function syncSend() {
       var rate = rateOverride || (preview && preview.rate);
       var state = sendState({ count: preview ? preview.count : 0, over_cap: preview && preview.over_cap, rate: rate, body: textarea.value, reading: reading && !preview, pending: pending, failed: failed, sending: sending });
-      send.textContent = state.label;
+      send.setAttribute('aria-label', state.label);
+      send.title = state.label;
       send.disabled = !state.enabled;
       errorLine.textContent = sendError;
     }
@@ -543,7 +554,7 @@
         keeper.reset(); uploaded = null;
         if (!stopped) {
           // What the owner typed while the send was in flight stays.
-          if (Conv.sameDraft({ body: body, files: picked }, { body: textarea.value, files: files.files() })) { textarea.value = ''; files.clear(); }
+          if (Conv.sameDraft({ body: body, files: picked }, { body: textarea.value, files: files.files() })) { textarea.value = ''; grow(); files.clear(); }
           last = { id: result.broadcast_id, broadcast: null, n: n };
           readLast(); watchLast();
         }

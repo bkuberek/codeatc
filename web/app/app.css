@@ -1379,6 +1379,9 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .bc-skipped > summary { cursor: pointer; min-height: 38px; font-weight: 600; }
 .bc-skip-list li { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .bc-actions { justify-content: flex-end; }
+.bc-box { position: relative; }
+.bc-box .bc-text { display: block; resize: none; max-height: 50vh; overflow-y: auto; padding-right: 56px; }
+.bc-box .bc-send { position: absolute; right: 6px; bottom: 6px; }
 .bc-last { margin: 0; }
 .bc-failed { color: var(--bad-ink); }
 .bc-confirm-lines p { margin: 4px 0; }

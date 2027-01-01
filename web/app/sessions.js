@@ -283,9 +283,12 @@
   // provider's dot. The scope, the card and the legend draw it with the same function.
   function radarBlip(s, ctx) {
     var R = root.LabRadar, context = R.contextFill(s);
-    return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context,
+    return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context, compacting: compacting(s),
       ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [root.LabRadar.providerMark(s.provider)] };
   }
+
+  // compacting says a working session compacts its context (session-discovery.md, "Visible prompt fallback").
+  function compacting(s) { return s.state === 'working' && s.state_reason === 'compacting'; }
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
@@ -338,7 +341,7 @@
     var c = U.contextInfo(s);
     var blip = radarBlip(s, ctx);
     return h('div', { class: 'rc' },
-      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), h('span', { class: 'rc-role', text: R.roleInfo(s.role).label }), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), compacting(s) ? UI.badge('Compacting', 'info') : null, h('span', { class: 'rc-role', text: R.roleInfo(s.role).label }), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
       h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
@@ -386,7 +389,7 @@
   // radarText is what a screen reader hears of a session on the radar: its state with the flags that draw it lost.
   function radarText(s, ctx) {
     var st = root.LabRadar.steps(s);
-    return [s.handle || U.sessionName(s), root.LabRadar.roleInfo(s.role).label, String(s.state).replace(/_/g, ' '),
+    return [s.handle || U.sessionName(s), root.LabRadar.roleInfo(s.role).label, String(s.state).replace(/_/g, ' '), compacting(s) ? 'compacting' : '',
       U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).join(', '),
       ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
@@ -416,12 +419,12 @@
       var workers = role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '';
       return Object.assign(radarBlip(s, ctx), {
         satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '', project: s.project_id || '',
-        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: streams ? streamSector(s) : projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
+        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state + (compacting(s) ? ' · compacting' : '')], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: streams ? streamSector(s) : projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
         label: s.handle || U.sessionName(s), anchor: role.coordinator && s.project_id ? projectName(ctx, s.project_id) : '',
-        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), s.stream ? s.stream.slug : '', workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
+        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), s.stream ? s.stream.slug : '', workers, st ? st.done + '/' + st.total : '', compacting(s) ? 'compacting' : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         actionKey: JSON.stringify([s.lane_id, s.generation, s.pane_id]),
@@ -437,8 +440,8 @@
     }) : (function () { var shares = R.fairShares(ctx.machines); return R.machineSectors(ctx.machines, list).map(function (m) {
       var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
       var runway = machine ? R.machineRunway(machine, ctx.memoryFloor, shares[machine.id]) : null;
-      var names = R.sectorNames(m.name, m.count, runway);
-      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: runway && runway.description };
+      var names = R.sectorNames(m.name, m.count, runway, m);
+      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: R.sectorDescription(m.name, runway, m) };
     }); })();
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
@@ -460,36 +463,53 @@
     return s.stream ? s.project_id + '/' + s.stream.id : s.project_id;
   }
 
-  // radarLegend explains the radar's marks with the radar's own drawing of each: who (the shapes of the roles), how it
-  // is doing (the states), and whose (the ring and the provider).
+  // radarLegend explains every mark of the radar with the radar's own drawing of it (console-api.md, "Reading the radar"):
+  // who (the shapes), how it is doing (the states, the beacon and the compaction), whose (the ring and the provider),
+  // and the owner's own marks (paused, selected, chosen). Each group is a disclosure, open at the desk and closed on a
+  // phone, where the key would otherwise push the radar's lists far down.
   function radarLegend(projects) {
     var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = root.LabRadar.providerMark('claude');
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
+    // owned draws a key with the owner's marks (LabRadar.glyph's lit and marked).
+    function owned(blip, text, opts) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28, opts), h('span', { text: text })); }
+    var phone = !!(root.matchMedia && root.matchMedia('(max-width: 720px)').matches);
+    function group(name, keys) {
+      var d = h('details', { class: 'rl-group', 'data-legend-group': name.toLowerCase() }, h('summary', { text: name }), h('ul', { class: 'rl-keys' }, keys));
+      d.open = !phone;
+      return d;
+    }
+    var station = { role: 'coordinator', coordinator: true };
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
-      h('h3', { text: 'Who' }),
-      h('ul', { class: 'rl-keys' },
-        key({ tone: 'ok', roleInfo: { role: 'coordinator', coordinator: true } }, 'Coordinator: the anchor of its project, always named'),
+      h('p', { text: (projects ? 'Each project has a sector, named on the rim with its sessions: HARBOR · 4 is 4 sessions in harbor.' : 'Each machine has a sector, named on the rim with who runs there: ALPHA · 2/6 W · 1 C · +1 is 2 of alpha\'s 6 workers in use (workers and project roles count against its cap), 1 coordinator and 1 other session (started by you, observed or nested); a part that is 0 is left out.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
+      group('Who', [
+        key({ tone: 'ok', roleInfo: station }, 'Coordinator: a station, the anchor of its project, always named'),
         key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
         key({ tone: 'ok', roleInfo: { role: 'worker' } }, 'Worker'),
         key({ tone: 'ok', satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent'),
-        key({ tone: 'ok', moons: 3 }, 'Subagents at work: moons round their session, with Subagents on'),
-        key({ tone: 'idle', group: 12, marks: [], ring: '' }, 'A group: blips with no free place of their own; hover over it or tap it for the list')),
-      h('h3', { text: 'How it is doing' }),
-      h('ul', { class: 'rl-keys' },
-        key({ tone: 'warn' }, 'Waiting for input or blocked: it pings'),
-        key({ tone: 'ok' }, 'Working, drifting in'),
-        key({ tone: 'info' }, 'Starting, at the edge'),
-        key({ tone: 'idle' }, 'Idle, on the middle ring'),
-        key({ tone: 'bad' }, 'Unreachable or stalled'),
-        key({ tone: 'done' }, 'Done, at the centre')),
-      h('h3', { text: 'Whose' }),
-      h('ul', { class: 'rl-keys' },
+        key({ tone: 'ok', moons: 3 }, 'Subagents at work: moons round their session (Subagents, on by default)'),
+        key({ tone: 'idle', group: 12, marks: [], ring: '' }, 'A group: blips with no free place of their own; hover over it or tap it for the list')]),
+      group('How it is doing', [
+        key({ tone: 'ok' }, 'Working: solid, drifting in'),
+        key({ tone: 'ok', compacting: true }, 'Compacting its context: dashed rings close in; still working'),
+        key({ tone: 'warn' }, 'Waiting for input or blocked: amber, it pings'),
+        key({ tone: 'info' }, 'Starting: hollow, an arc turns round it, at the edge'),
+        key({ tone: 'idle' }, 'Idle: grey, on the middle ring'),
+        key({ tone: 'bad' }, 'Unreachable or stalled: dashed and crossed, red'),
+        key({ tone: 'done' }, 'Done: hollow, at the centre'),
+        key({ tone: 'ended' }, 'Ended: faded, with Show ended'),
+        key({ tone: 'ok', roleInfo: station }, 'Beacon: a coordinator\'s four arcs turn while it works'),
+        key({ tone: 'warn', roleInfo: station }, 'A still beacon: the coordinator is not working; here it waits and pings')]),
+      group('Whose', [
         key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
         key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
         key({ tone: 'ok', marks: [claude] }, 'Round dot on the ring: Claude Code'),
-        key({ tone: 'ok', marks: [root.LabRadar.providerMark('codex')] }, 'Square dot on the ring: Codex')),
+        key({ tone: 'ok', marks: [root.LabRadar.providerMark('codex')] }, 'Square dot on the ring: Codex')
+      ]),
+      group('Your marks', [
+        key({ tone: 'ok', paused: true }, 'Two bars: its project is paused'),
+        owned({ tone: 'ok' }, 'Brackets: the blip you selected', { lit: true }),
+        owned({ tone: 'ok' }, 'Dashed amber ring: a session you chose (Space or Shift-click), to message it', { marked: true })]),
       h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions. Hover over a coordinator, or pin it, to light its project and team.' }));
   }
 
@@ -627,7 +647,7 @@
       // On a phone each session is a card: the context bar along its top edge, the project and the state on the
       // first line, the title, then the machine, provider and times, then the actions (app.css, "session cards").
       var columns = [
-        { label: 'State', cls: 'state-cell', cell: function (s) { return h('span', null, UI.stateBadge(s.state), s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null, U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); })); } },
+        { label: 'State', cls: 'state-cell', cell: function (s) { return h('span', null, UI.stateBadge(s.state), compacting(s) ? UI.badge('Compacting', 'info') : null, s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null, U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); })); } },
         { label: 'Session', cls: 'main', sort: 'name', cell: function (s) {
           var role = s.lane_id === coordinator ? 'coordinator' : (s.role !== 'driven' ? s.role : '');
           return h('div', null, UI.link(U.sessionHref(s), U.sessionName(s), 'title-link'),
@@ -664,6 +684,11 @@
           sectorButtons[mode] = h('button', { type: 'button', class: 'chip', text: { machines: 'Machines', projects: 'Projects', streams: 'Streams' }[mode], 'data-sectors': mode, onclick: function () {
             sectorMode = mode; store(key + '-sectors', { mode: mode });
             var nextLegend = radarLegend(mode !== 'machines');
+            // The owner's open or closed groups stay as they were.
+            legend.querySelectorAll('.rl-group').forEach(function (d) {
+              var next = nextLegend.querySelector('.rl-group[data-legend-group="' + d.dataset.legendGroup + '"]');
+              if (next) next.open = d.open;
+            });
             legend.replaceChildren.apply(legend, Array.from(nextLegend.childNodes));
             draw();
           } });
