@@ -401,8 +401,8 @@
     }) : (function () { var shares = R.fairShares(ctx.machines); return R.machineSectors(ctx.machines, list).map(function (m) {
       var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
       var runway = machine ? R.machineRunway(machine, ctx.memoryFloor, shares[machine.id]) : null;
-      var names = R.sectorNames(m.name, m.count, runway);
-      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: runway && runway.description };
+      var names = R.sectorNames(m.name, m.count, runway, m);
+      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: R.sectorDescription(m.name, runway, m) };
     }); })();
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
@@ -425,7 +425,7 @@
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
+      h('p', { text: (projects ? 'Each project has a sector, named on the rim with its sessions: HARBOR · 4 is 4 sessions in harbor.' : 'Each machine has a sector, named on the rim with who runs there: ALPHA · 2/6 W · 1 C · +1 is 2 of alpha\'s 6 workers in use (workers and project roles count against its cap), 1 coordinator and 1 other session (started by you, observed or nested); a part that is 0 is left out.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
       h('h3', { text: 'Who' }),
       h('ul', { class: 'rl-keys' },
         key({ tone: 'ok', roleInfo: { role: 'coordinator', coordinator: true } }, 'Coordinator: the anchor of its project, always named'),
