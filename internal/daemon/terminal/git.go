@@ -237,7 +237,7 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 // or when the lane's earlier launch is not over.
 func (h *Handler) recoverInterruptedWorktree(ctx context.Context, item protocol.LaunchItem, checkout string) *failure {
 	spec := item.Worktree
-	if old, ok := h.ledger.get(item.LaneID); ok && (old.State == stateLive || old.CleanupPending || old.PendingExit != nil) {
+	if old, ok := h.ledger.get(item.LaneID); ok && (old.State == stateLive || old.CleanupPending || len(old.EarlierCleanups) > 0 || old.PendingExit != nil) {
 		return fail(protocol.LaunchWorktreeFailed, "the worktree at %s is locked as initializing and the lane's earlier launch has not finished ending; launch again once it has", spec.Path)
 	}
 	point := func(e *entry) {

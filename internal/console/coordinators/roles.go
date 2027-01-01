@@ -831,9 +831,9 @@ func (m *Module) adoptRole(w http.ResponseWriter, r *http.Request, owner console
 	if in.LaneID == "" {
 		return protocol.Invalid("lane_id names the session to adopt")
 	}
-	brief := strings.TrimSpace(in.Brief)
-	if len(brief) > maxAdoptBriefBytes {
-		return protocol.Invalid("the brief is %d bytes; at most %d", len(brief), maxAdoptBriefBytes)
+	brief, err := checkAdoptBrief(in.Brief)
+	if err != nil {
+		return err
 	}
 	ctx := r.Context()
 	p, role, err := m.roleOf(r)

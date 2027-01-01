@@ -437,33 +437,66 @@ type patchBody struct {
 	Action json.RawMessage `json:"action"`
 }
 
+// patchSchedule reads the row, decides what changes and writes it in one transaction, which holds the events lock
+// and the row's lock: a change that commits between a read and the write cannot make the no-change check skip an
+// update or compute the next run in a zone that has changed (schedules.md, "Routes").
 func (m *Module) patchSchedule(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
 	ctx := r.Context()
 	var in patchBody
 	if err := protocol.DecodeBody(w, r, &in); err != nil {
 		return err
 	}
-	cur, err := m.load(ctx, r.PathValue("schedule"))
-	if err != nil {
-		return err
+	if m.beforePatchTx != nil {
+		m.beforePatchTx()
 	}
+	var id string
+	var wrote bool
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		wrote = false
+		found, err := tx.GetSchedule(ctx, r.PathValue("schedule"))
+		if errors.Is(err, store.ErrNotFound) {
+			return protocol.NewError(protocol.CodeNotFound, "there is no schedule %s", r.PathValue("schedule"))
+		}
+		if err != nil {
+			return err
+		}
+		cur, err := tx.LockSchedule(ctx, found.ID)
+		if err != nil {
+			return err
+		}
+		id = cur.ID
+		wrote, err = m.patchIn(ctx, tx, cur, in, owner)
+		return err
+	})
+	if err != nil {
+		return nameTaken(err)
+	}
+	if wrote {
+		m.Poke()
+	}
+	return m.answer(ctx, w, http.StatusOK, id)
+}
+
+// patchIn works out the change of a locked schedule and writes it, and says whether it wrote; a change that changes nothing writes nothing.
+func (m *Module) patchIn(ctx context.Context, tx *store.Tx, cur store.Schedule, in patchBody, owner console.Owner) (bool, error) {
 	var u store.ScheduleUpdate
 	changes := map[string]any{}
 	if in.Name != nil && *in.Name != cur.Name {
 		if err := checkName(*in.Name); err != nil {
-			return err
+			return false, err
 		}
 		u.Name, changes["name"] = in.Name, *in.Name
 	}
-	loc, _, err := m.zone(ctx)
+	zone, err := tx.TimeZoneNow(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
+	loc := store.LoadZone(zone)
 	now := m.now()
 	if in.Cron != nil || in.At != nil {
 		cron, at, _, err := timingIn{Cron: in.Cron, At: in.At}.parse(loc, now)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if cron != deref(cur.Cron) || (at != nil && (cur.RunAt == nil || *at != *cur.RunAt)) {
 			u.Timing, u.Cron, u.RunAt = true, cron, at
@@ -484,14 +517,14 @@ func (m *Module) patchSchedule(w http.ResponseWriter, r *http.Request, owner con
 		}
 		patch, err := ownerFields(in.Action, kind)
 		if err != nil {
-			return err
+			return false, err
 		}
 		merged, err := mergeAction(cur.Action, patch)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if merged, err = m.normalize(ctx, m.st.Queries, merged); err != nil {
-			return err
+		if merged, err = m.normalize(ctx, tx.Queries, merged); err != nil {
+			return false, err
 		}
 		if raw := merged.raw(); !sameJSON(raw, cur.Action) {
 			u.Action = raw
@@ -499,13 +532,10 @@ func (m *Module) patchSchedule(w http.ResponseWriter, r *http.Request, owner con
 		}
 	}
 	if len(changes) == 0 {
-		return m.answer(ctx, w, http.StatusOK, cur.ID)
+		return false, nil
 	}
-	if _, err := m.st.UpdateSchedule(ctx, cur.ID, u, changes, store.OwnerActor(owner.Login)); err != nil {
-		return nameTaken(err)
-	}
-	m.Poke()
-	return m.answer(ctx, w, http.StatusOK, cur.ID)
+	_, err = tx.UpdateSchedule(ctx, cur.ID, u, changes, store.OwnerActor(owner.Login))
+	return err == nil, err
 }
 
 // recordedChange is the fields of the action that changed, as the events record them.

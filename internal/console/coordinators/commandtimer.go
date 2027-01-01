@@ -90,6 +90,16 @@ func (m *Module) fireCommandTimer() {
 	}
 }
 
+// retryCommandTimer arms the timer to try the expiry again in a tick's time rather than at once, when a try failed.
+func (m *Module) retryCommandTimer() {
+	m.mu.Lock()
+	if m.commandTimer != nil {
+		m.commandTimer.Stop()
+	}
+	m.commandTimer = time.AfterFunc(m.tick, m.fireCommandTimer)
+	m.mu.Unlock()
+}
+
 // expireCommands runs when the timer fires: when the earliest expiry held is due, it reads the table, drops what is
 // due there (and the commands of workers that ended or moved on meanwhile), and re-arms the timer. A timer that
 // fired early, or a clock that has not reached the expiry, reads nothing and re-arms.
@@ -110,13 +120,7 @@ func (m *Module) expireCommands(ctx context.Context) {
 		if ctx.Err() == nil {
 			m.log.Warn("pending commands could not be expired", "error", err)
 		}
-		// Try again in a tick's time rather than at once.
-		m.mu.Lock()
-		if m.commandTimer != nil {
-			m.commandTimer.Stop()
-		}
-		m.commandTimer = time.AfterFunc(m.tick, m.fireCommandTimer)
-		m.mu.Unlock()
+		m.retryCommandTimer()
 		return
 	}
 	m.mu.Lock()

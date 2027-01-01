@@ -80,7 +80,7 @@ func TestRadarShortLandscape(t *testing.T) {
 						named = `Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co'))`
 					}
 					stations := `Array.from({length:12},(_,i)=>'edge-'+i).every(id=>{const q=window.__shortProbe.position(id);return q&&!q.group&&window.__shortBodies.some(b=>Math.hypot(b.x-q.x,b.y-q.y)<0.5&&Math.abs(b.r-7.5)<0.01);})`
-					p.waitFor(named + ` && ` + stations + ` && Array.from(window.__shortDraws.values()).flat().some(d=>/^(ALPHA|BETA|GAMMA|DELTA)/.test(d.text))`)
+					p.waitFor(named + ` && ` + stations + ` && JSON.parse(window.__shortProbe.node.querySelector('.radar-scope').getAttribute('data-sector-names')||'[]').some(n=>/^(ALPHA|BETA|GAMMA|DELTA)/.test(n))`)
 					if got := p.read(`JSON.stringify(Array.from(window.__shortDraws.values()).flat().filter(d=>!d.inside))`); got != "[]" {
 						t.Fatal("canvas labels outside plot:", got)
 					}

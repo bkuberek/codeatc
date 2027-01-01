@@ -615,6 +615,10 @@ func (c *Collector) TagUsage(event daemon.EventSpec) daemon.EventSpec {
 		p.SubscriptionKey, p.PlanType = sub.SubscriptionKey, sub.PlanType
 		event.Data = p
 	case protocol.UsageWindow:
+		if p.Source == protocol.WindowSourceStatusline && p.SubscriptionKey != "" {
+			// A session of an earlier login: attributeDrops gave it that login's key and plan.
+			break
+		}
 		sub := c.subscription(p.Provider)
 		c.subscriptions.mu.RLock()
 		since := c.subscriptions.since[p.Provider]

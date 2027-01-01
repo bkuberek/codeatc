@@ -118,7 +118,7 @@ func (m *Module) subscriptions(w http.ResponseWriter, r *http.Request, _ console
 			if p.Provider != provider {
 				continue
 			}
-			a.Present, a.Version, a.SignIn = p.Present, p.Version, p.SignIn
+			a.Present, a.Version, a.SignIn = p.Present, protocol.CLIVersion(p.Version), p.SignIn
 			if p.CheckedAgeMs != nil && machine.ReportedAt != nil {
 				at := *machine.ReportedAt - *p.CheckedAgeMs
 				a.CheckedAt = &at
