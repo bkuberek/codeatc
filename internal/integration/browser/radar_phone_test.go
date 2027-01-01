@@ -43,8 +43,8 @@ const immersiveFrame = `(() => {
 })()`
 
 // sectorNamesWhole says that the last drawing of the scope's static layer named each machine's sector with a form of its
-// name that is not cut short (the hook records the last text drawn for each machine).
-const sectorNamesWhole = `(() => { const n = window.__sectorNames || {}; return ['ALPHA', 'BETA'].every((k) => typeof n[k] === 'string' && n[k].startsWith(k + ' · ') && !n[k].includes('…')); })()`
+// name that is not cut short (the scope's data-sector-names holds the names as last drawn, glyph by glyph).
+const sectorNamesWhole = `(() => { const n = {}; JSON.parse(document.querySelector('.radar-scope').getAttribute('data-sector-names') || '[]').forEach((t) => { const m = /^(ALPHA|BETA)\b/.exec(t); if (m) n[m[1]] = t; }); return ['ALPHA', 'BETA'].every((k) => typeof n[k] === 'string' && n[k].startsWith(k + ' · ') && !n[k].includes('…')); })()`
 
 // launchClear says that the panel's last row, with the panel scrolled to its end, is above the floating Launch, and that
 // the panel's body ends with the room the Launch takes above the panel's bottom where the frame rests: 20 px above the
@@ -71,7 +71,7 @@ const launchClear = `(() => {
 // immersive: the page's top bar scrolls away once and the square takes the window's height less 8 px, following the browser's
 // bars as the window's height changes, without scrolling the page again; the rail has two columns and every count shows, and
 // the sector names are whole. At 844x390 the rail keeps one column and the more cue names the counts out of view and scrolls
-// to them. Upright the frame is Below with every count on the row's readout line, the page head leaves its title to the top
+// to them. Upright the frame is Below with the counts and the controls on one row (where the counts do not all fit, the more cue names those out of view), the page head leaves its title to the top
 // bar, and the panel's last rows scroll clear of the floating Launch. Two more windows on their side are immersive: a desk's
 // at 1280x480 with a fine pointer, and a phone's at 667x375, where the tab bar shows and the frame ends above it with the
 // panel's last rows clear of the Launch. Showing List and then Radar again scrolls the page for the frame anew.
@@ -109,9 +109,6 @@ func TestRadarOnAndroidViewports(t *testing.T) {
 			p.navigate(w.base + "/#/")
 			viewport(size.width, size.height)
 			p.waitFor(`document.querySelector('[data-view=radar]')`)
-			// The hook keeps the last text drawn for each machine's sector name.
-			p.read(`(() => { const fill = CanvasRenderingContext2D.prototype.fillText; window.__sectorNames = {};
-				CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { const m = /^(ALPHA|BETA)\b/.exec(String(text)); if (m) window.__sectorNames[m[1]] = String(text); return fill.call(this, text, ...rest); }; return 'ok'; })()`)
 			p.read(`String(__browserClick(document.querySelector('[data-view=radar]')))`)
 			p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.fonts.status === 'loaded' && document.querySelectorAll('.radar-attention > .radar-attention-owner').length >= 1`)
 			p.waitFor(radarRuleHolds("sessions"))
@@ -174,7 +171,8 @@ func TestRadarOnAndroidViewports(t *testing.T) {
 				p.waitFor(radarRuleHolds("sessions"))
 			} else {
 				p.waitFor(`document.querySelector('.radar-below.radar-dock-top') && !document.querySelector('.radar-immersive') && getComputedStyle(document.querySelector('.topbar')).position === 'sticky'`)
-				p.waitFor(`(` + readoutInView + `).out === 0`)
+				// One row holds the counts and the controls; where the counts do not all fit, the readout scrolls with the more cue.
+				p.waitFor(`(` + readoutInView + `).ok`)
 				// The top bar names the page; the page head keeps its heading for screen readers only.
 				p.waitFor(`(() => { const h = document.querySelector('.page-head h1'), r = h.getBoundingClientRect(), bar = document.querySelector('.bar-title');
 					return h.textContent === 'Sessions' && r.width <= 1 && r.height <= 1 && bar.textContent === 'Sessions' && bar.getBoundingClientRect().width > 40 &&
