@@ -299,6 +299,11 @@ func (c *Console) ingest(ctx context.Context, m store.Machine, req protocol.Uplo
 			l.CommandTyped(typed[0], typed[1])
 		}
 	}
+	for _, w := range a.waiting {
+		for _, l := range c.commands {
+			l.CommandWaiting(w)
+		}
+	}
 	reply.Lanes = c.lanes.list(m.ID)
 	c.hub.Poke()
 	return reply, nil

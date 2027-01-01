@@ -29,12 +29,15 @@ const (
 	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
 	// (coordinators.md, "Automatic placement").
 	SettingAutoPlacement = "auto_placement"
+	// SettingCommandWaitNoticeMinutes is how long a coordinator's pending command waits before the console tells the
+	// coordinator why (coordinators.md, "Commands when idle"); 0 turns the notice off.
+	SettingCommandWaitNoticeMinutes = "command_wait_notice_minutes"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingCommandWaitNoticeMinutes,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -47,6 +50,10 @@ const (
 	DefaultMemoryFloorBytes int64 = 4 << 30
 	// MaxMemoryFloorBytes is the largest memory floor: 1 TiB.
 	MaxMemoryFloorBytes int64 = 1 << 40
+	// DefaultCommandWaitNoticeMinutes is how long a pending command waits before its coordinator is told why.
+	DefaultCommandWaitNoticeMinutes = 10
+	// MaxCommandWaitNoticeMinutes is the longest such wait: a day, the longest a pending command lives.
+	MaxCommandWaitNoticeMinutes = 1440
 )
 
 // timeZoneLockKey serializes first-start zone settlement.
@@ -76,12 +83,15 @@ type Settings struct {
 	UnreadBadge bool
 	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
 	AutoPlacement bool
+	// CommandWaitNoticeMinutes is how long a pending command waits before the console tells the coordinator that
+	// queued it why it waits; 0 is never.
+	CommandWaitNoticeMinutes int
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -565,6 +575,11 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxMemoryFloorBytes {
 			return invalid("%s is an integer from 0 to %d", key, MaxMemoryFloorBytes)
 		}
+	case SettingCommandWaitNoticeMinutes:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxCommandWaitNoticeMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxCommandWaitNoticeMinutes)
+		}
 	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
@@ -589,7 +604,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap:
+	case SettingDefaultWorkerCap, SettingCommandWaitNoticeMinutes:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -645,6 +660,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.AutoPlacement = def.AutoPlacement
 		if v != nil {
 			s.AutoPlacement = v.(bool)
+		}
+	case SettingCommandWaitNoticeMinutes:
+		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes
+		if v != nil {
+			s.CommandWaitNoticeMinutes = v.(int)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""
