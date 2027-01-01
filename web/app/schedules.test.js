@@ -78,7 +78,9 @@ test('the next run: in the zone, "paused", or "done" for a once-schedule that ra
 test('the timing in words, with the expression or the date under it', () => {
   assert.deepStrictEqual(X.timingLine(sched(launchAction()), ZONE), { text: 'At 22:30, Monday through Friday', detail: '30 22 * * 1-5' });
   const once = sched(launchAction(), { cron: null, at: SLOT, timing_text: 'Once, on Mon Dec 21 at 22:30' });
-  assert.deepStrictEqual(X.timingLine(once, ZONE), { text: 'Once, on Mon Dec 21 at 22:30', detail: 'Mon, Dec 21, 22:30' });
+  assert.deepStrictEqual(X.timingLine(once, ZONE, SLOT), { text: 'Once, on Mon Dec 21 at 22:30', detail: 'Mon, Dec 21, 22:30' });
+  // A date in another year than now names its year.
+  assert.deepStrictEqual(X.timingLine(once, ZONE, Date.UTC(2027, 0, 1, 12)), { text: 'Once, on Mon Dec 21 at 22:30', detail: 'Mon, Dec 21, 2026, 22:30' });
 });
 
 test('the last outcome carries its reason', () => {

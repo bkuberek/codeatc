@@ -267,6 +267,9 @@ func (c *Console) Sweep(ctx context.Context) error {
 		c.log.Info("approvals expired", "count", n)
 		c.hub.Poke()
 	}
+	if err := c.SweepDialogNotices(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("dialog notices: %w", err))
+	}
 	return errors.Join(errs...)
 }
 

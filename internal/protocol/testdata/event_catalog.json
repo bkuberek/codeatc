@@ -30,6 +30,7 @@
   {"type": "session.command_failed", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2}},
   {"type": "session.command_typed", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2}},
   {"type": "session.command_expired", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "reason": "timeout"}},
+  {"type": "session.command_waiting", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "reason": "not_at_prompt", "state": "working"}},
   {"type": "session.answer_sent", "lane": true, "data": {"generation": 2, "key": "Down", "text_bytes": 0, "enter": false}},
   {"type": "session.work_changed", "lane": true, "data": {"item": "tst-7vi", "state": "in_review", "note_bytes": 18}},
   {"type": "session.stopped", "lane": true, "data": {"mode": "graceful", "end_reason": "killed", "exit_code": 0, "signal": "SIGKILL"}},

@@ -266,7 +266,7 @@ test('fair shares follow the caps of the reachable machines allowed workers, and
   assert.strictEqual(runway.over,true);
   assert.strictEqual(runway.blocked,false);
   assert.match(runway.description,/8\/10 workers, over its fair share of 4\.0 — available/);
-  assert.deepStrictEqual(R.sectorNames('alpha',0,runway),['alpha · 8 of 10 workers · over fair share','alpha · 8/10 workers · over fair share','alpha · 8/10']);
+  assert.deepStrictEqual(R.sectorNames('alpha',0,runway,{coordinators:0,others:0}),['alpha · 8/10 W'],'the rim shows the short form; the description says over its fair share');
   assert.strictEqual(R.machineRunway(m('beta',1,4),4,shares.beta).over,false);
   assert.strictEqual(R.machineRunway(m('beta',1,4),4).over,false,'no share given: not over');
 });
@@ -417,6 +417,43 @@ test('a saturated sector gathers the blips with no free place into one group, wh
   }
 });
 
+test('a blip near the centre stays inside its sector when the sector\'s fan is full (X168)', () => {
+  // Many sectors make each narrow: its central fan fills, and the blips that do not fit must group, not take a place
+  // in another sector.
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], secs = R.sectors(keys), items = [];
+  secs.forEach((sec, k) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < 40; i++) {
+      const id = 'lane-' + k + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: i % 2 ? 0.05 : 0.2, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const out = R.spread(items, GEO), byId = new Map(items.map((it) => [it.id, it]));
+  assert.ok(out.groups.length > 0, 'the fans are full, so some blips group');
+  const TAU = Math.PI * 2;
+  Object.keys(out.places).forEach((id) => {
+    const it = byId.get(id), rel = (((out.places[id].a - it.lo) % TAU) + TAU) % TAU;
+    assert.ok(rel <= it.hi - it.lo + 1e-9, id + ' left its sector');
+  });
+});
+
+test('sessions at full progress in a big sector stay out of the small sectors beside it (X168)', () => {
+  const secs = R.sectors(['alpha', 'beta', 'gamma']), counts = { alpha: 21, beta: 7, gamma: 1 }, items = [];
+  secs.forEach((sec) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < counts[sec.key]; i++) {
+      const id = sec.key + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: 0, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const geo = { R: 160, T: 14, group: 10 }, out = R.spread(items, geo), TAU = Math.PI * 2;
+  items.forEach((it) => {
+    const p = out.places[it.id];
+    if (p) assert.ok((((p.a - it.lo) % TAU) + TAU) % TAU <= it.hi - it.lo + 1e-9, it.id + ' left its sector');
+  });
+  out.groups.forEach((g) => g.ids.forEach((id) => assert.ok(id.startsWith(g.sector + '-'), id + ' is in the group of ' + g.sector)));
+});
+
 test('a saturated central fan groups its done blips round the tower without overlap', () => {
   const geo = { R: 100, T: 10, group: 10 };
   const items = crowd(200, [0], () => ({ tier: 3 }), 3);
@@ -432,14 +469,14 @@ test('a scope with no free place for a group makes room: the blips placed last j
     const sec = secs[i % 4], pad = Math.min(sec.width * 0.12, 0.22), id = 'x-' + String(i).padStart(4, '0');
     items.push({ id, sector: sec.key, r: (i % 41) / 40, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 3.5, tier: sec.key === 'alpha' ? 2 : 1 });
   }
-  const sectorOf = new Map(items.map((it) => [it.id, it.sector]));
   const geo = { R: 60, T: 10, group: 10 }, out = R.spread(items, geo);
   assert.deepStrictEqual(overlaps(discs(items, out, geo)), []);
   const alpha = out.groups.find((g) => g.sector === 'alpha');
-  assert.ok(alpha.ids.some((id) => sectorOf.get(id) !== 'alpha'), 'blips of the other sectors made room for alpha\'s group');
-  // A group as wide as the scope's free room: the blips join the first group there is.
+  // A sector's own blips leave first (X168: no blip takes a place in another sector), so alpha's group needs no other sector's room.
+  assert.ok(alpha.ids.every((id) => items.find((it) => it.id === id).sector === 'alpha'));
+  // A group as wide as the scope's free room: the blips gather into the few groups there is room for.
   const wide = { R: 60, T: 10, group: 25 }, packed = R.spread(items, wide);
-  assert.strictEqual(packed.groups.length, 1);
+  assert.ok(packed.groups.length >= 1 && packed.groups.length <= 2, 'few groups: ' + packed.groups.length);
   assert.deepStrictEqual(overlaps(discs(items, packed, wide)), []);
 });
 
@@ -616,13 +653,37 @@ test('a glyph whose marks reach past its tile is scaled down whole to fit it', (
   assert.strictEqual(R.glyphScale(station, 36), 1, 'a station fits the card\'s 36 px tile');
 });
 
-test('sector names offer their units in words first, then a fraction of workers, then the bare counts', () => {
-  const runway = { workers: 2, cap: 6 };
-  assert.deepStrictEqual(R.sectorNames('alpha', 3, runway), ['alpha · 3 sessions · 2 of 6 workers', 'alpha · 3 sessions · 2/6 workers', 'alpha · 3 · 2/6']);
-  assert.deepStrictEqual(R.sectorNames('alpha', 1, { workers: 0, cap: 1 }), ['alpha · 1 session · 0 of 1 workers', 'alpha · 1 session · 0/1 workers', 'alpha · 1 · 0/1']);
-  assert.deepStrictEqual(R.sectorNames('beta', 0, runway), ['beta · 2 of 6 workers', 'beta · 2/6 workers', 'beta · 2/6'], 'a machine with no session leaves out its count');
-  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4 sessions', 'example · 4'], 'a project has no runway, and equal forms are given once');
+test('sector names take the short form only: workers over the cap, coordinators, other sessions', () => {
+  const runway = { workers: 6, cap: 12 };
+  assert.deepStrictEqual(R.sectorNames('alpha', 11, runway, { coordinators: 3, others: 2 }), ['alpha · 6/12 W · 3 C · +2']);
+  assert.deepStrictEqual(R.sectorNames('alpha', 6, runway, { coordinators: 0, others: 0 }), ['alpha · 6/12 W'], 'a part that is 0 is left out');
+  assert.deepStrictEqual(R.sectorNames('beta', 0, { workers: 0, cap: 4 }, { coordinators: 0, others: 0 }), ['beta · 0/4 W'], 'the runway shows with no session');
+  assert.deepStrictEqual(R.sectorNames('beta', 1, null, { coordinators: 1, others: 0 }), ['beta · 1 C'], 'no runway: no W');
+  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4'], 'a project has its name and its sessions');
   assert.deepStrictEqual(R.sectorNames('beta', 0, null), ['beta']);
+  assert.doesNotMatch(R.sectorNames('alpha', 9, runway, { coordinators: 3, others: 0 })[0], /session|worker/, 'no unit in words');
+});
+
+test('each session is in one bucket of its machine sector: worker (cap-counted), coordinator, other or ended', () => {
+  const s = (over) => ({ machine_id: 'alpha', state: 'working', kind: 'managed', role: 'worker', ...over });
+  assert.strictEqual(R.sessionBucket(s()), 'worker');
+  assert.strictEqual(R.sessionBucket(s({ role: 'reviewer' })), 'worker', 'a project role counts against the cap');
+  assert.strictEqual(R.sessionBucket(s({ role: 'coordinator' })), 'coordinator');
+  assert.strictEqual(R.sessionBucket(s({ role: 'driven' })), 'other', 'started by the owner');
+  assert.strictEqual(R.sessionBucket(s({ kind: 'observed', role: '' })), 'other', 'observed');
+  assert.strictEqual(R.sessionBucket(s({ parent_lane_id: 'L1' })), 'other', 'nested');
+  assert.strictEqual(R.sessionBucket(s({ state: 'ended', role: 'coordinator' })), 'ended');
+  const [alpha] = R.machineSectors([{ id: 'alpha', name: 'alpha' }], [s(), s({ role: 'reviewer' }), s({ role: 'coordinator' }), s({ role: 'driven' }), s({ state: 'ended' })]);
+  assert.deepStrictEqual(alpha, { key: 'alpha', name: 'alpha', count: 5, coordinators: 1, others: 1 });
+});
+
+test('a machine sector' + "'" + 's description says what its short name counts', () => {
+  const runway = { workers: 6, cap: 12, note: ' — available' };
+  assert.strictEqual(R.sectorDescription('alpha', runway, { coordinators: 3, others: 2 }), 'alpha: 6 of 12 workers, 3 coordinators, 2 other sessions — available');
+  assert.strictEqual(R.sectorDescription('alpha', null, { coordinators: 1, others: 1 }), 'alpha: 1 coordinator, 1 other session');
+  assert.strictEqual(R.sectorDescription('beta', null, { coordinators: 0, others: 0 }), 'beta: no sessions');
+  const m = { id: 'alpha', name: 'alpha', reachable: true, allow_workers: true, capacity_available: true, live_workers: 8, effective_worker_cap: 10, report: { machine: { memory_available_bytes: 8 } } };
+  assert.strictEqual(R.sectorDescription('alpha', R.machineRunway(m, 4, { fair: 4, over: true }), { coordinators: 1, others: 0 }), 'alpha: 8 of 10 workers, 1 coordinator, over its fair share of 4.0 — available');
 });
 
 test('the sweep lights what it has just passed and never what is ahead of it', () => {
@@ -781,8 +842,11 @@ test('Below: an upright frame has the square at the full width, with a row above
   const phone = R.layoutFrame(frame({ width: 390, height: 700 }));
   // A row is one line, B tall: the readout at its left and the controls at its right.
   assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 44, 0]);
+  // The zoom controls are in the square's corner for a fine pointer; a coarse one pinches and drags and has none.
+  assert.strictEqual(phone.zoom, 'corner');
   assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 44 - 16, 20 * 16), 'the room left, or 20 rem');
   assert.strictEqual(phone.height, 44 + 390 + 16 + phone.panelHeight);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).zoom, 'none');
   assert.strictEqual(phone.panelShown, true, 'a Below panel is shown unless the owner hid it');
   // H ≥ 0.85 W is the line: a frame as tall as that is Below, a shade shorter is not.
   assert.strictEqual(R.layoutFrame(frame({ width: 1000, height: 850 })).layout, 'below');
@@ -793,6 +857,9 @@ test('Below: an upright frame has the square at the full width, with a row above
   assert.deepStrictEqual([huge.layout, huge.dock, huge.size, huge.bar], ['below', 'over', 1400, 0]);
   assert.strictEqual(huge.panelHeight, 20 * 16, 'a panel is at least 20 rem tall');
   assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 48);
+  // A Below panel takes the room the window gives it once the page is scrolled to it, so that a card shows whole.
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 600, panelRoom: 544 })).panelHeight, 544);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 600, panelRoom: 200 })).panelHeight, 20 * 16, 'never under 20 rem');
   assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 44 + 390, 'a hidden panel takes no room');
 });
 
@@ -1272,9 +1339,13 @@ test('the zoom steps through 1x to 4x, and its view is a clamped transform of th
   // A zoom near an edge is clamped so that the scope does not leave the square.
   const edge = R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 4, 0, 0);
   assert.deepStrictEqual(edge, { z: 4, x: 600, y: 600 });
-  // The controls: a column in the bottom-left corner, 10 px in, of three buttons while zoomed and two at 1x.
-  assert.deepStrictEqual(R.zoomRect(400, false, 3), { x: 10, y: 400 - 10 - 100, w: 36, h: 100 });
-  assert.deepStrictEqual(R.zoomRect(400, true, 3), { x: 10, y: 400 - 10 - 132, w: 44, h: 132 });
-  assert.deepStrictEqual(R.zoomRect(400, false, 2), { x: 10, y: 400 - 10 - 68, w: 36, h: 68 });
-  assert.deepStrictEqual(R.zoomRect(400, true, 2), { x: 10, y: 400 - 10 - 88, w: 44, h: 88 });
+  // The controls: a row of round buttons in the bottom-left corner, 10 px in, of three while zoomed and two at 1x, 24 px
+  // across and 8 px apart (28 px, 16 px apart for a coarse pointer), so that their 32 px (44 px) hit areas meet.
+  assert.deepStrictEqual(R.zoomRect(400, false, 3), { x: 10, y: 400 - 10 - 24, w: 3 * 24 + 2 * 8, h: 24 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 3), { x: 10, y: 400 - 10 - 28, w: 3 * 28 + 2 * 16, h: 28 });
+  assert.deepStrictEqual(R.zoomRect(400, false, 2), { x: 10, y: 400 - 10 - 24, w: 56, h: 24 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 2), { x: 10, y: 400 - 10 - 28, w: 72, h: 28 });
+  // Where they go: the corner for a fine pointer; a coarse one has no buttons (owner, G50: pinch and drag).
+  assert.strictEqual(R.zoomPlace(false), 'corner');
+  assert.strictEqual(R.zoomPlace(true), 'none');
 });

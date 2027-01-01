@@ -67,7 +67,7 @@ func (p *terminalPage) mouseDrag(x0, y0, x1, y1 float64) {
 }
 
 // TestRadarZoomAndPan zooms and pans the Sessions radar on a desk and a phone (console-api.md, "The radar", "Zoom and
-// pan"): the controls sit in the square's bottom-left corner, zoom in steps about the centre and keep the blips where the
+// pan"): the controls sit in the square's bottom-left corner for a fine pointer and a coarse one has none (the keys zoom it here), zoom in steps about the centre and keep the blips where the
 // view puts them; a drag (the mouse, one finger) pans, clamped so that the scope never leaves its square, and the click
 // that ends it selects nothing; a click or tap at zoom selects the blip under it; the keys (+, −, 0), Ctrl and the wheel
 // and a pinch zoom; the view is kept for the page when the owner leaves it and comes back, and fit (0) goes back to 1x. With ATC_BROWSER_SHOTS
@@ -95,18 +95,29 @@ func TestRadarZoomAndPan(t *testing.T) {
 			p.read(`String(__browserClick(document.querySelector('[data-view="radar"]')))`)
 			p.waitFor(`window.__zs && window.__zb && document.querySelectorAll('.radar-scope [role=option]').length > 1 && __zs.position(__zb[0].id)`)
 
-			// The controls: a column in the square's bottom-left corner, 10 px in: at 1x zoom in and zoom out, which is off.
+			// The controls: for a fine pointer a row in the square's bottom-left corner, 10 px in, at 1x zoom in and zoom out,
+			// which is off; a coarse pointer has none (it pinches and drags), so it zooms with the keys here.
 			var place struct{ Left, Bottom, Count float64 }
 			p.decode(`(() => { const s = document.querySelector('.radar-scope').getBoundingClientRect(), g = document.querySelector('.radar-zoom').getBoundingClientRect();
-				return { Left: g.left - s.left, Bottom: s.bottom - g.bottom, Count: Array.from(document.querySelectorAll('.radar-zoom button')).filter((b) => !b.hidden).length }; })()`, &place)
-			if math.Abs(place.Left-10) > 0.6 || math.Abs(place.Bottom-10) > 0.6 || place.Count != 2 {
-				t.Fatalf("zoom controls at %+v, want a column of 2, 10 px in from the square's left and bottom", place)
+				return { Left: g.left - s.left, Bottom: s.bottom - g.bottom, Count: Array.from(document.querySelectorAll('.radar-zoom button')).filter((b) => b.getClientRects().length > 0).length }; })()`, &place)
+			coarse := p.read(`String(matchMedia('(pointer: coarse)').matches)`) == "true"
+			if !coarse && (math.Abs(place.Left-10) > 0.6 || math.Abs(place.Bottom-10) > 0.6 || place.Count != 2) {
+				t.Fatalf("zoom controls at %+v, want a row of 2, 10 px in from the square's left and bottom", place)
+			}
+			if coarse && place.Count != 0 {
+				t.Fatalf("%v zoom buttons show for a coarse pointer, want none", place.Count)
 			}
 			p.waitFor(`document.querySelector('.radar-zoom-out').getAttribute('aria-disabled') === 'true' && document.querySelector('.radar-zoom-fit').hidden && document.querySelector('.radar-scope').dataset.zoom === '1'`)
 			// Where each blip is at 1x.
 			p.read(`window.__at1 = Object.fromEntries(__zb.map((b) => [b.id, __zs.position(b.id)]).filter((e) => e[1])), window.__side = document.querySelector('.radar-scope canvas').getBoundingClientRect().width, 'ok'`)
 
+			// press clicks or taps a zoom button; a coarse pointer, which has none, presses its key on the scope.
+			keys := map[string]string{".radar-zoom-in": "+", ".radar-zoom-fit": "0"}
 			press := func(selector string) {
+				if coarse {
+					p.read(`(() => { const s = document.querySelector('.radar-scope'); s.focus(); s.dispatchEvent(new KeyboardEvent('keydown', { key: ` + js(keys[selector]) + `, bubbles: true })); return 'ok'; })()`)
+					return
+				}
 				x, y := p.pointAt(selector)
 				if size == "phone" {
 					p.tapAt(x, y)

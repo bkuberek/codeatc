@@ -441,11 +441,13 @@ func satelliteMarks(p *terminalPage, id, handle string) {
 	p.keys(kb.Escape)
 	p.waitFor(`!document.querySelector('.radar-composer .bc-text')`)
 	// click presses the satellite where it is drawn, once that point has stood still for three reads and the canvas takes
-	// a click there: what a press shows in the panel can move the page under the scope.
+	// a click there: what a press shows in the panel can move the page under the scope, so the wait brings the satellite back
+	// into view (away from the top bar and the tab bar) whenever the page has moved it out.
 	p.read(`document.querySelector('.radar-scope canvas').scrollIntoView({ block: 'center' }), ''`)
 	click := func(mods ...chromedp.Modifier) {
 		p.read(`window.__still = {}, ''`)
-		p.waitFor(fmt.Sprintf(`(() => { const s = window.__still, c = document.querySelector('.radar-scope canvas'), b = c.getBoundingClientRect(), q = __blipAt(%s);
+		p.waitFor(fmt.Sprintf(`(() => { const s = window.__still, c = document.querySelector('.radar-scope canvas'); let b = c.getBoundingClientRect(); const q = __blipAt(%s);
+		  if (q && (b.top + q.y < 80 || b.top + q.y > innerHeight - 160)) { c.scrollIntoView({ block: 'center' }); b = c.getBoundingClientRect(); }
 		  const x = q && b.left + q.x, y = q && b.top + q.y, k = q && document.elementFromPoint(x, y) === c ? [x, y].join(',') : '';
 		  s.n = k && s.k === k ? (s.n || 0) + 1 : 0; s.k = k; return s.n >= 2; })()`, js(id)))
 		var at struct{ X, Y float64 }

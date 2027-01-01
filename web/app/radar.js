@@ -132,14 +132,18 @@
   }
 
   // machineSectors are the sectors of the sessions radar: one per machine, by name, the machines that are not revoked
-  // and any other a session runs on, each {key: the machine's ID, name, count of its sessions}. A machine with no
+  // and any other a session runs on, each {key: the machine's ID, name, count of its sessions, coordinators and others: its live coordinators and its other
+  // live sessions that are not workers (sessionBucket)}. A machine with no
   // session keeps its sector, so that the others do not move when it empties.
   function machineSectors(machines, sessions) {
     var byId = {};
-    (machines || []).forEach(function (m) { if (m.status !== 'revoked') byId[m.id] = { key: m.id, name: m.name, count: 0 }; });
+    (machines || []).forEach(function (m) { if (m.status !== 'revoked') byId[m.id] = { key: m.id, name: m.name, count: 0, coordinators: 0, others: 0 }; });
     (sessions || []).forEach(function (s) {
-      if (!byId[s.machine_id]) byId[s.machine_id] = { key: s.machine_id, name: s.machine_name || s.machine_id, count: 0 };
-      byId[s.machine_id].count++;
+      if (!byId[s.machine_id]) byId[s.machine_id] = { key: s.machine_id, name: s.machine_name || s.machine_id, count: 0, coordinators: 0, others: 0 };
+      var sector = byId[s.machine_id], bucket = sessionBucket(s);
+      sector.count++;
+      if (bucket === 'coordinator') sector.coordinators++;
+      else if (bucket === 'other') sector.others++;
     });
     return Object.keys(byId).map(function (k) { return byId[k]; }).sort(function (a, b) {
       return a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : 1;
@@ -232,21 +236,43 @@
       if (reasons.indexOf(text) < 0) reasons.push(text);
     });
     var over = !!(share && share.over);
-    return { workers: workers, cap: cap, fill: cap ? Math.min(1, workers / cap) : 1, blocked: reasons.length > 0, over: over,
-      description: machine.name + ': ' + workers + '/' + cap + ' workers' + (over ? ', over its fair share of ' + share.fair.toFixed(1) : '') + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
+    var note = (over ? ', over its fair share of ' + share.fair.toFixed(1) : '') + (reasons.length ? ' — ' + reasons.join(', ') : ' — available');
+    return { workers: workers, cap: cap, fill: cap ? Math.min(1, workers / cap) : 1, blocked: reasons.length > 0, over: over, note: note,
+      description: machine.name + ': ' + workers + '/' + cap + ' workers' + note };
   }
 
-  // sectorNames are the forms a sector's name takes on the rim, longest first; the scope draws the first that fits its
-  // sector: the units in words, then the runway as a fraction of workers, then the bare counts. count is the sessions in
-  // the sector (left out when none), runway the machine's (machineRunway), if any.
-  function sectorNames(name, count, runway) {
-    var sessions = count ? count + (count === 1 ? ' session' : ' sessions') : '';
-    var forms = [
-      [name, sessions, runway ? runway.workers + ' of ' + runway.cap + ' workers' : '', runway && runway.over ? 'over fair share' : ''],
-      [name, sessions, runway ? runway.workers + '/' + runway.cap + ' workers' : '', runway && runway.over ? 'over fair share' : ''],
-      [name, count ? String(count) : '', runway ? runway.workers + '/' + runway.cap : ''],
-    ].map(function (parts) { return parts.filter(Boolean).join(' · '); });
-    return forms.filter(function (form, i) { return forms.indexOf(form) === i; });
+  // sectorDescription says in words what a machine sector's name on the rim counts (sectorNames), for its title, the
+  // caption and the screen reader's sector list: "alpha: 2 of 6 workers, 1 coordinator, 1 other session — available".
+  // runway is the machine's (machineRunway), if any, crew its live coordinators and other sessions (machineSectors).
+  function sectorDescription(name, runway, crew) {
+    var c = crew || {}, parts = [];
+    if (runway) parts.push(runway.workers + ' of ' + runway.cap + ' workers');
+    if (c.coordinators) parts.push(c.coordinators + (c.coordinators === 1 ? ' coordinator' : ' coordinators'));
+    if (c.others) parts.push(c.others + (c.others === 1 ? ' other session' : ' other sessions'));
+    return name + ': ' + (parts.length ? parts.join(', ') : 'no sessions') + (runway ? runway.note : '');
+  }
+
+  // sessionBucket is what a session counts as in its machine sector's name (sectorNames): 'worker' for one the machine's
+  // worker cap counts (live, managed, neither a coordinator nor driven, and not nested: workers and project roles alike, as
+  // the console counts live_workers, roles.md "Limits"), 'coordinator', 'other' for every other live session (driven by
+  // the owner, observed, nested), and 'ended'. Each session is in exactly one.
+  function sessionBucket(s) {
+    if (s.state === 'ended') return 'ended';
+    if (s.role === 'coordinator') return 'coordinator';
+    if (s.kind === 'managed' && s.role !== 'driven' && !s.parent_lane_id) return 'worker';
+    return 'other';
+  }
+
+  // sectorNames are the forms a sector's name takes on the rim; the scope draws the first that fits its sector, else cuts
+  // the last with an ellipsis. There is one form, the short one (owner, G50: the long forms in words overlapped on a
+  // phone). A machine's (crew given: its sector's live coordinators and other sessions, machineSectors) is the name, the
+  // runway's workers over the cap with W (machineRunway, when there is one), the coordinators with C and the other
+  // sessions as +N, each left out when 0: "alpha · 2/6 W · 1 C · +1". A project's is its name and its sessions,
+  // "harbor · 4". The legend and the sector's description (sectorDescription) say what the numbers are.
+  function sectorNames(name, count, runway, crew) {
+    var parts = crew ? [name, runway ? runway.workers + '/' + runway.cap + ' W' : '', crew.coordinators ? crew.coordinators + ' C' : '', crew.others ? '+' + crew.others : '']
+      : [name, count ? String(count) : '', runway ? runway.workers + '/' + runway.cap : ''];
+    return [parts.filter(Boolean).join(' · ')];
   }
 
   // SWEEP_TAIL is how far behind the sweep's line, in radians, its light on a blip lasts.
@@ -373,14 +399,19 @@
   // of the square.
   function viewPoint(view, side, x, y) { var c = side / 2; return { x: c + view.x + (x - c) * view.z, y: c + view.y + (y - c) * view.z }; }
   function scopePoint(view, side, x, y) { var c = side / 2; return { x: (x - c - view.x) / view.z + c, y: (y - c - view.y) / view.z + c }; }
-  // zoomModel is the zoom controls' group in the square's bottom-left corner, ZOOM_EDGE px in from its left and bottom
-  // edges: a column of its buttons (zoom in, zoom out, and fit while the view is zoomed: n is 2 or 3), each 28 px square
-  // with 4 px between them (36 px with 8 px for a coarse pointer), so that each one's hit area (32 px, or 44 px) meets the next one's,
-  // in a group with 3 px of padding and a 1 px border. The sector
-  // names and the labels keep clear of it.
+  // zoomModel is the zoom controls' group (n buttons: zoom in, zoom out, and fit while the view is zoomed: n is 2 or 3), a
+  // row of round buttons 24 px across (28 px for a coarse pointer) as far apart as their hit area (zoomHit: 32 px, or 44 px)
+  // less the button, so that neighbouring hit areas meet and never overlap: {w: the row's length, h: a button}. zoomRect is
+  // the row in the square's bottom-left corner, ZOOM_EDGE px in from its left and bottom edges, where the sector names and
+  // the labels keep clear of it.
   var ZOOM_EDGE = 10;
-  function zoomModel(coarse, n) { var b = coarse ? 36 : 28, gap = coarse ? 8 : 4, k = n || 3; return { w: b + 8, h: k * b + (k - 1) * gap + 8 }; }
+  function zoomHit(coarse) { return coarse ? 44 : 32; }
+  function zoomModel(coarse, n) { var b = coarse ? 28 : 24, k = n || 3; return { w: k * b + (k - 1) * (zoomHit(coarse) - b), h: b, button: b }; }
   function zoomRect(side, coarse, n) { var m = zoomModel(coarse, n); return { x: ZOOM_EDGE, y: side - ZOOM_EDGE - m.h, w: m.w, h: m.h }; }
+  // zoomPlace is where the zoom controls go (console-api.md, "Zoom and pan", Controls): 'none' for a coarse pointer (a
+  // phone or a tablet, owner G50: two fingers pinch and one drags, and the buttons only covered the circle), so the square
+  // keeps all its room; else 'corner', the square's bottom-left corner.
+  function zoomPlace(coarse) { return coarse ? 'none' : 'corner'; }
 
   // barModel is the bar's two groups at their widest: the readout with the attention count and every state of the page
   // present, each count with three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
@@ -439,21 +470,23 @@
   // height less the frame's top in the page and a 20 px margin; immersive, the window's inner height less 8 px and the
   // tab bar; in full screen less the frame's padding; typing on a phone holds it, layoutHeight), upright (the window is
   // taller than it is wide), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether
-  // Details shows the panel; null when the owner has not decided and the layout does: shown Below and Beside), dock (the
+  // Details shows the panel; null when the owner has not decided and the layout does: shown Below and Beside), panelRoom (the
+  // height a Below panel may take in the window once the page is scrolled to it, fitLayout; 0 when not measured), dock (the
   // bar's place at the last layout of the frame in the same mode, 'over', 'top' or 'side'; none for the first)}. The bar
   // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
   // it on a square BAR_RETURN px smaller.
   // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
   // bar (the row above the square, 0 unless the bar is a row: B), rail (the rail at its left, 0
   // unless a rail: B, or 2 B with two columns), columns (a rail's columns, 0 unless a rail), thickness (B), height (the
-  // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
+  // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows) and zoom (where
+  // the zoom controls go, zoomPlace)}.
   function layoutFrame(m) {
     var W = Math.max(0, m.width), H = Math.max(0, m.height), rem = m.rem || 16, B = barThickness(m.coarse);
     var panel = PANEL_REM * rem + FRAME_GAP, model = barModel(m.coarse, m.words, m.controls);
     var floor = Math.min(240, W);
     function squareOf(raw) { return Math.max(floor, Math.floor(raw)); }
     var shown = m.panelShown === null || m.panelShown === undefined ? null : !!m.panelShown;
-    var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, columns: 0, thickness: B };
+    var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, columns: 0, thickness: B, zoom: zoomPlace(m.coarse) };
     var spare = m.dock === 'top' || m.dock === 'side' ? BAR_RETURN : 0;
     function corners(side) { return side - spare >= BAR_OVER && cornersHold(side - spare, model); }
     // An upright frame is never a drawer: an upright window is Below whatever room is left under the frame's top.
@@ -461,7 +494,7 @@
       out.size = squareOf(W);
       if (!corners(out.size)) { out.dock = 'top'; out.bar = B; }
       out.panelShown = shown === null ? true : shown;
-      out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
+      out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem, Math.floor(m.panelRoom || 0));
       out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
       return out;
     }
@@ -816,7 +849,7 @@
   // and the tower's radius in pixels), group (a group's disc radius)}. Each blip keeps its own place when it is free.
   // Otherwise it takes the nearest free angle at its own distance in its sector, then the nearest free angle on a row in
   // or out, rows a third of its spacing apart and at most BAND of the radius or one spacing away. Inside the inner ring
-  // the rows fan out from the tower to the inner ring, in its sector and then all round the tower. Blips are placed by
+  // the rows fan out from the tower to the inner ring, in its sector only (a full fan groups its blips). Blips are placed by
   // tier, then by ID, so the answer is the same for the same items in any order. A blip with no free place within its
   // bounds joins its sector's group, which takes the free place nearest it in its sector, else anywhere on the scope;
   // where none is free, the blips placed last join the group (its sector's first) until it fits. It answers {places:
@@ -937,7 +970,7 @@
       var f = it.size, d0 = T + Math.max(0, Math.min(1, it.r)) * span, centre = d0 < inner;
       var sector = it.sector !== undefined ? String(it.sector) : it.lo + ':' + it.hi;
       var place = centre
-        ? fan(f, d0, it.a, it.lo, it.hi - it.lo) || fan(f, d0, it.a, -Math.PI, TAU)
+        ? fan(f, d0, it.a, it.lo, it.hi - it.lo)
         : rows(f, d0, it.a, it.lo, it.hi - it.lo, Math.max(T, d0 - Math.max(band, 2 * f + GAP)), Math.min(geo.R, d0 + Math.max(band, 2 * f + GAP)));
       if (!place) {
         var group = bySector[sector] || (bySector[sector] = groupFor(it, sector));
@@ -1523,7 +1556,8 @@
 
     // --- zoom and pan ("Zoom and pan") ---
 
-    // The zoom controls, a column in the square's bottom-left corner: zoom in, zoom out, and fit while the view is zoomed.
+    // The zoom controls, a row in the square's bottom-left corner (none for a coarse pointer, zoomPlace): zoom in, zoom out,
+    // and fit while the view is zoomed.
     // A control at its end says so with aria-disabled rather than disabled, so that it keeps the focus and a press on it
     // does nothing; fit, pressed, hands the focus to zoom in as it goes.
     function zoomButton(cls, label, title, iconName, glyph, onclick) {
@@ -1580,12 +1614,17 @@
       redraw();
     }
     // placeZoom puts the zoom controls, as many as show, in controlBounds with the bar's groups over the corners
-    // (cornerBounds), each with a four-pixel margin.
-    var cornerBounds = [], zoomCoarse = false;
+    // (cornerBounds), each with a four-pixel margin, while they show in the square's corner (zoomAt, zoomPlace); for a
+    // coarse pointer there are none.
+    var cornerBounds = [], zoomCoarse = false, zoomAt = 'corner';
+    function zoomBounds(side) {
+      if (zoomAt !== 'corner') return [];
+      var z = zoomRect(side, zoomCoarse, zoomFitButton.hidden ? 2 : 3);
+      return [{ x: z.x - 4, y: z.y - 4, w: z.w + 8, h: z.h + 8 }];
+    }
     function placeZoom() {
       if (!W) return;
-      var z = zoomRect(W, zoomCoarse, zoomFitButton.hidden ? 2 : 3);
-      controlBounds = cornerBounds.concat([{ x: z.x - 4, y: z.y - 4, w: z.w + 8, h: z.h + 8 }]);
+      controlBounds = cornerBounds.concat(zoomBounds(W));
       staticDirty = true;
     }
     function zoomBy(dir) { if (W) setView(zoomAbout(view, W, zoomStep(view.z, dir), C, C)); }
@@ -1704,13 +1743,21 @@
       var coarse = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
       var words = TONES.map(function (t) { return t[1]; });
+      // A Below panel is as tall as the window holds it with the page scrolled to its end: under a sticky top bar and 8 px,
+      // down to where the page's end leaves it (the room after the frame: the tab bar and the floating Launch), so that a
+      // selected blip's card shows whole with its actions; while the owner types it keeps the room it had. Full screen keeps
+      // its panel within the window as it was (no room).
+      var topbar = root.document.querySelector('.topbar'), stuck = !full && topbar && root.getComputedStyle(topbar).position === 'sticky' ? topbar.offsetHeight : 0;
+      var after = Math.max(0, root.document.documentElement.scrollHeight - (rect.bottom + (root.scrollY || 0)));
+      var panelRoom = full ? 0 : hold ? held.panelRoom : Math.max(0, root.innerHeight - stuck - 8 - after);
       var fit = layoutFrame({ width: width, height: height, upright: root.innerHeight > root.innerWidth, coarse: coarse, rem: rem, words: words,
-        controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null, dock: lastDock });
+        controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null, dock: lastDock, panelRoom: panelRoom });
       lastDock = fit.dock;
       frameEl.classList.toggle('radar-immersive', immersive);
       ['below', 'beside', 'drawer'].forEach(function (k) { frameEl.classList.toggle('radar-' + k, k === fit.layout); });
       ['over', 'top', 'side'].forEach(function (k) { frameEl.classList.toggle('radar-dock-' + k, k === fit.dock); });
       frameEl.classList.toggle('radar-rail-split', fit.columns === 2);
+      frameEl.classList.toggle('radar-zoom-none', fit.zoom === 'none');
       orderBar(fit.dock);
       if (!panelInitialized) {
         panelInitialized = true;
@@ -1729,7 +1776,7 @@
       // A phone's keyboard hides the Launch and the tab bar; while the owner types the tail stays as it was.
       var fab = full ? 0 : reachOf(floatingAction());
       var tail = hold ? held.tail : fab ? Math.max(0, fab + 8 - (immersive ? 4 + tab : 20)) : 0;
-      held = full ? null : { width: root.innerWidth, immersive: immersive, tail: tail };
+      held = full ? null : { width: root.innerWidth, immersive: immersive, tail: tail, panelRoom: panelRoom };
       frameEl.style.setProperty('--radar-panel-tail', tail + 'px');
       frameEl.style.setProperty('--radar-head-height', (panelVisible ? Math.ceil(head.getBoundingClientRect().height) : 0) + 'px');
       var model = barModel(coarse, words, actions.children.length);
@@ -1744,10 +1791,9 @@
       cornerBounds = fit.dock !== 'over' ? [] : cornerRects(side, model).map(function (r) {
         return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 };
       });
-      // The zoom controls lie in the square's bottom-left corner in every place of the bar.
-      zoomCoarse = coarse;
-      var zr = zoomRect(side, coarse, zoomFitButton.hidden ? 2 : 3);
-      controlBounds = cornerBounds.concat([{ x: zr.x - 4, y: zr.y - 4, w: zr.w + 8, h: zr.h + 8 }]);
+      // The zoom controls lie in the square's bottom-left corner, except for a coarse pointer, which pinches and drags.
+      zoomCoarse = coarse; zoomAt = fit.zoom;
+      controlBounds = cornerBounds.concat(zoomBounds(side));
       pageTop = atTop;
       watchAttention();
       // The page scrolls for an immersive frame once, after the layout has given it its height; leaving the immersive
@@ -1864,21 +1910,22 @@
       if (spaced) g.letterSpacing = '0px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
       var textHeight = W < 420 ? 12 : 14, at = RR + (W < 420 ? 13 : 16), DOT = 10;
-      // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.01 px allows the
-      // rounding of its turned glyphs, which would otherwise cut the name short for an edge it already keeps.
-      function inside(box) { var e = 0.01; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
+      // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.05 px allows the
+      // rounding of its turned glyphs (up to 0.02 px measured), which would otherwise cut the name short for an edge it
+      // already keeps, now that a name never steps aside from its sector's middle.
+      function inside(box) { var e = 0.05; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
       // runOf is a name's glyph widths, a colour's dot first, and its length along the circle.
       function runOf(s, name) {
         var widths = glyphWidths(g, name, glyphCache);
         if (s.color) widths.unshift(DOT);
         return { widths: widths, length: widths.reduce(function (t, w) { return t + w; }, 0) + gap * Math.max(0, widths.length - 1) };
       }
-      // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until each glyph
-      // is clear of the controls and inside the square; null when no place is.
+      // placeName finds where a name goes in its sector: centred on its middle bearing, with each glyph clear of the
+      // controls and inside the square; null when it is not, and the name is cut until it is (owner, G50: a name is always
+      // centred in its sector). Zoomed, a sector's middle can lie out of the square: its name looks along the part of its
+      // arc in view, stepping to either side in fine steps.
       function placeName(s, name, run) {
-        // Zoomed, a sector's middle can lie out of the square: its name looks along the part of its arc in view in finer
-        // steps.
-        var tries = zoomed() ? 32 : 8, stride = zoomed() ? s.width / 34 : s.width / 10;
+        var tries = zoomed() ? 32 : 0, stride = s.width / 34;
         for (var attempt = 0; attempt <= tries; attempt++) {
           var mid = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * stride;
           var arc = arcGlyphs(run.widths, gap, mid, at, cx, cy);
@@ -3366,11 +3413,11 @@
   var Radar = {
     providerMark: providerMark, itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
-    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sectorDescription: sectorDescription, sessionBucket: sessionBucket, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
-    ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect,
+    ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect, zoomPlace: zoomPlace,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

@@ -62,6 +62,8 @@ const usage = `usage:
   atcd backfill [--since YYYYMMDD] [--until YYYYMMDD] [--provider claude|codex] [--dry-run]
                                                post ccusage daily history to the console (metrics.md)
   atcd fixtures capture ...                    capture redacted discovery fixtures (see session-discovery.md)
+  atcd fixtures versions                       list the latest Claude Code and Codex releases next to the
+                                               tested versions (reads the network; installs nothing)
   atcd version                                 print the version
 `
 
