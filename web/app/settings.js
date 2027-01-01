@@ -25,10 +25,21 @@
     // drafts say, for each form on the page, whether it holds an edit that is not saved: a refresh leaves such a page
     // alone, so a value typed and refused (and the refusal's message) is not wiped by the next poll.
     var drafts = [];
+    // renders counts the page's draws (data-settings-render on the body), and kept the refreshes whose answer came back
+    // during an edit and was not drawn (data-settings-kept), so a test can wait for either.
+    var renders = 0, kept = 0;
+
+    // held says whether the owner is in the middle of an edit that a redraw would replace.
+    function held() {
+      return editing || drafts.some(function (unsaved) { return unsaved(); }) || !!body.querySelector(".notification-editor") || !!(root.document.activeElement && root.document.activeElement.closest(".notifications"));
+    }
 
     function load() {
-      if (editing || drafts.some(function (unsaved) { return unsaved(); }) || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
+      if (held()) return Promise.resolve();
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
+        // An edit begun while the reads were in flight (a key typed just after a save) holds the page too: drawing now
+        // would replace the field under the owner's hands and drop the draft and its message. The next refresh draws.
+        if (held()) { body.setAttribute('data-settings-kept', String(++kept)); return; }
         var restore = UI.captureState(body);
         U.clear(body);
         drafts = [];
@@ -38,6 +49,7 @@
         body.appendChild(thisConsolePanel(r[0]));
         if (root.LabNotifications) root.LabNotifications.render(body);
         restore();
+        body.setAttribute('data-settings-render', String(++renders));
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
 
