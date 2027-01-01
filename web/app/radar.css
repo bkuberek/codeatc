@@ -331,6 +331,7 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .radar-item-title { grid-column: 1 / -1; color: var(--ink-2); overflow-wrap: anywhere; }
 .radar-item-sessions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .radar-item-session { width: 8px; height: 8px; border-radius: 50%; }
+.radar-item-session-square { border-radius: 1px; }
 .radar-item-progress { grid-column: 1 / -1; display: block; height: 4px; background: var(--line-strong); border-radius: 4px; overflow: hidden; }
 .radar-item-progress-fill { display: block; height: 100%; background: var(--ok); }
 .radar-item-check { color: var(--beacon-400); font-weight: 700; }
