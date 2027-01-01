@@ -540,11 +540,9 @@ func (h *Handler) reportDeadAtStartLocked(ctx context.Context, item protocol.Lau
 	if tail, err := h.console.Tail(ctx, facts.session, maxScreenTailLines); err == nil {
 		failed.ScreenTail = exitTail(tail)
 	}
+	// A stop during the watch recorded the scope, the children and a pending cleanup: put keeps them, as they outlive
+	// the pane.
 	e := h.entryFor(item, ws, facts, cliVersion)
-	if old, ok := h.ledger.get(item.LaneID); ok && old.LaunchID == item.LaunchID {
-		// A stop during the watch recorded the scope, the children and a pending cleanup: they outlive the pane.
-		e.Scope, e.Children, e.CleanupPending = old.Scope, old.Children, old.CleanupPending
-	}
 	e.State, e.DeadAt = stateDead, h.cfg.Now().UnixMilli()
 	if err := h.ledger.put(e); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)

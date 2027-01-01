@@ -1,0 +1,5 @@
+73746	73742	Wed Nov 26 19:14:10 2025	ttys001	claude	--agent --permission-mode
+73742	71380	Wed Nov 26 19:14:10 2025	ttys001	sh
+71380	71379	Wed Nov 26 19:13:02 2025	ttys001	-zsh
+71379	71369	Wed Nov 26 19:13:02 2025	ttys001	login
+71369	1	Wed Nov 26 19:13:02 2025	??	Terminal

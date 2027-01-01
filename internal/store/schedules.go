@@ -241,23 +241,9 @@ UPDATE schedules SET paused = $2, next_run_at = $3, updated_at = $4 WHERE id = $
 // nextRun calls next with s and the time_zone the transaction reads. The row, not the memory copy: a change of the
 // zone updates the memory copy after its commit, and this transaction may already hold the events lock by then.
 func (q *Queries) nextRun(ctx context.Context, s Schedule, next NextRun) (*int64, error) {
-	var raw json.RawMessage
-	err := q.db.QueryRow(ctx, "SELECT value FROM console_settings WHERE key = $1", SettingTimeZone).Scan(&raw)
-	var zone string
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		// No zone is stored before the console settles one at start: the memory copy has the default.
-		settings, err := q.GetSettings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		zone = settings.TimeZone
-	case err != nil:
-		return nil, fmt.Errorf("store: read time zone: %w", mapErr(err))
-	default:
-		if err := json.Unmarshal(raw, &zone); err != nil {
-			return nil, fmt.Errorf("store: read time zone: %w", err)
-		}
+	zone, err := q.TimeZoneNow(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return next(s, LoadZone(zone))
 }

@@ -59,6 +59,7 @@ func (h *Handler) reap(ctx context.Context) {
 	h.flushExits(ctx)
 	entries := h.ledger.all()
 	h.rememberAllChildren(ctx, entries)
+	earlierFailed := h.retryEarlierCleanups(ctx, entries)
 	watching := false
 	for _, e := range entries {
 		if e.State == stateLive || e.State == stateDead {
@@ -95,8 +96,9 @@ func (h *Handler) reap(ctx context.Context) {
 	now := h.cfg.Now()
 	for _, e := range entries {
 		// A stop of the lane reports how it ended, and a launch in its start watch is the watch's to report. Both are
-		// checked again, with the entry as it is then, when the upkeep retires a live entry (claimExit).
-		if h.stopping(e.LaneID) || (e.State == stateLive && h.inStartWatch(e.LaneID, e.LaunchID)) {
+		// checked again, with the entry as it is then, when the upkeep retires a live entry (claimExit). A lane whose
+		// earlier launches' cleanup failed earlier in this pass waits for the next one: its end waits for that cleanup.
+		if h.stopping(e.LaneID) || (e.State == stateLive && h.inStartWatch(e.LaneID, e.LaunchID)) || earlierFailed[e.LaneID] {
 			continue
 		}
 		pane, found := byLane[e.LaneID+"|"+e.LaunchID]

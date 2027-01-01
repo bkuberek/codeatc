@@ -28,25 +28,78 @@ type FirstRun struct {
 	Repository bool
 	// Yes says a trust dialog's selection is on its "Yes, I trust this …" choice, and not on "No, exit".
 	Yes bool
-	// named is the text of a trust dialog's path rows, joined, with every blank and box border taken out.
-	named string
+	// rows are a trust dialog's path rows, top to bottom, joined by newlines: each without its box border and the
+	// blanks at its edges, with the blanks inside it kept.
+	rows string
+	// blankRow says a path row held nothing but its box border: a row of the path cannot be empty, so the paths cannot
+	// be read (PathRows is not ok), though the dialog is still the trust dialog.
+	blankRow bool
 }
 
-// Names says a trust dialog names exactly these paths: the folder, or for a repository dialog the repository and the
-// folder it was opened from. A narrow pane wraps a long path inside a box, so the rows are compared joined, with
-// every blank taken out of both sides.
+// openedFrom starts the row of a repository trust dialog that names the folder the repository was opened from.
+const openedFrom = "Opened from"
+
+// PathRows are the rows a trust dialog shows its paths in, top to bottom, each without its box border and the blanks
+// at its edges: for a repository dialog the repository's rows and the folder's, without "Opened from"; for a folder
+// dialog the folder's alone. ok is false for any other dialog, for a trust dialog with a path row that holds only its
+// box border, and for a repository dialog whose rows cannot be told apart: none, or more than one, starts "Opened
+// from", or it is the first.
+func (d FirstRun) PathRows() (repository, folder []string, ok bool) {
+	if d.Kind != DialogTrust || d.rows == "" || d.blankRow {
+		return nil, nil, false
+	}
+	rows := strings.Split(d.rows, "\n")
+	if !d.Repository {
+		return nil, rows, true
+	}
+	split := -1
+	for i, row := range rows {
+		if row == openedFrom || strings.HasPrefix(row, openedFrom+" ") {
+			if split >= 0 {
+				return nil, nil, false
+			}
+			split = i
+		}
+	}
+	if split < 1 {
+		return nil, nil, false
+	}
+	if first := strings.TrimSpace(strings.TrimPrefix(rows[split], openedFrom)); first != "" {
+		folder = append(folder, first)
+	}
+	folder = append(folder, rows[split+1:]...)
+	if len(folder) == 0 {
+		return nil, nil, false
+	}
+	return rows[:split], folder, true
+}
+
+// Names says a trust dialog's rows read as exactly these paths: the folder, or for a repository dialog the repository
+// and the folder it was opened from. A narrow pane wraps a long path inside a box at any character, and a blank where
+// a row breaks is lost at its edge, so each break between two rows of a path reads as nothing or as one blank; every
+// other blank must be where the path has it. Two directories whose paths differ only by a blank where the rows break
+// read alike: the rows alone cannot tell them apart, which the caller must settle (terminal.md, "First-run dialogs").
 func (d FirstRun) Names(repository, folder string) bool {
-	if d.Kind != DialogTrust || folder == "" {
+	if folder == "" {
 		return false
 	}
-	want := folder
-	if d.Repository {
-		if repository == "" {
-			return false
-		}
-		want = repository + "Opened from " + folder
+	repo, dir, ok := d.PathRows()
+	if !ok || !wrapsTo(dir, folder) {
+		return false
 	}
-	return d.named != "" && d.named == squeeze(want)
+	return !d.Repository || repository != "" && wrapsTo(repo, repository)
+}
+
+// wrapsTo says rows read as path: path is the rows in order, with nothing or one blank at each break between them.
+func wrapsTo(rows []string, path string) bool {
+	if len(rows) == 0 || !strings.HasPrefix(path, rows[0]) {
+		return false
+	}
+	rest := path[len(rows[0]):]
+	if len(rows) == 1 {
+		return rest == ""
+	}
+	return wrapsTo(rows[1:], rest) || strings.HasPrefix(rest, " ") && wrapsTo(rows[1:], rest[1:])
 }
 
 var (
@@ -152,11 +205,18 @@ func readTrust(rows []string, last int) (FirstRun, bool) {
 	if len(paths) == 0 || m == nil || m[1] != yes[2] || !rule(text(i-2)) {
 		return FirstRun{}, false
 	}
-	var named strings.Builder
+	named := make([]string, 0, len(paths))
+	blankRow := false
 	for j := len(paths) - 1; j >= 0; j-- {
-		named.WriteString(squeeze(strings.TrimPrefix(paths[j], "│")))
+		row := strings.TrimSpace(strings.TrimPrefix(paths[j], "│"))
+		if row == "" {
+			blankRow = true // still the trust dialog, whose paths cannot be read: refused, not unrecognized
+		}
+		named = append(named, row)
 	}
-	return FirstRun{Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, named: named.String()}, true
+	return FirstRun{
+		Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, rows: strings.Join(named, "\n"), blankRow: blankRow,
+	}, true
 }
 
 // readLogin reads the login menu whose last choice is row last, by its layout: choices numbered from 1 with no row
@@ -218,13 +278,3 @@ func above(rows []string, last int, text string) bool {
 }
 
 func rule(line string) bool { return line != "" && strings.Trim(line, "─") == "" }
-
-// squeeze takes every blank out of s.
-func squeeze(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
