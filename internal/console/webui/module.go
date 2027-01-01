@@ -40,8 +40,10 @@ const (
 const PageCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
 	"font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// WorkerCSP is the policy of the service worker: it fetches from the console and nothing else.
-const WorkerCSP = "default-src 'none'; connect-src 'self'"
+// WorkerCSP is the policy of the service worker: it fetches from the console and nothing else. img-src is the
+// notification's icon and badge: the browser checks them against the worker's policy, and under default-src 'none'
+// it never fetches them.
+const WorkerCSP = "default-src 'none'; connect-src 'self'; img-src 'self'"
 
 // buildMark is the text of sw.js that the module replaces with the build's ID, and accessMark the one it replaces
 // with the access provider's name (console-api.md, "Web UI").
@@ -136,7 +138,7 @@ func appFile(name string) bool {
 func brandFile(name string) bool {
 	switch name {
 	case "manifest.webmanifest", "favicon.svg", "favicon-32.png", "apple-touch-icon.png",
-		"icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
+		"icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png", "badge-96.png",
 		"wordmark-on-light.svg", "wordmark-on-dark.svg",
 		"inter.woff2", "space-grotesk.woff2", "jetbrains-mono.woff2",
 		"inter-OFL.txt", "space-grotesk-OFL.txt", "jetbrains-mono-OFL.txt":

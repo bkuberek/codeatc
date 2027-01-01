@@ -205,11 +205,16 @@ type panes struct {
 	listing     []tmux.PaneInfo
 	lists       int
 	input       map[string]string
+	// view, when set, is the screen of a pane with nothing typed in it, in place of a bare prompt.
+	view string
 }
 
 func (p *panes) Screen(_ context.Context, target string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.view != "" && p.input[target] == "" {
+		return p.view, nil
+	}
 	return "❯ " + p.input[target], nil
 }
 

@@ -134,16 +134,62 @@ func TestReadFirstRunOtherDialogs(t *testing.T) {
 	}
 }
 
-// A narrow pane wraps a path at any character, so the rows are compared with their blanks taken out, and a path that
-// differs from the dialog's only by a blank matches it. Claude Code shows its own working directory there, which is
-// atcd's own path for the launch, so this cannot name a directory atcd did not choose; the test pins the behavior.
-func TestReadFirstRunTrustIgnoresBlanks(t *testing.T) {
-	d, ok := tmux.ReadFirstRun(firstRunCapture(t, "trust-plain"))
+// A blank inside a row is part of the path: a path that differs from the dialog's by a blank there is another path
+// (Q9: "project a" and "projecta" are two directories). Only where a row breaks may a blank be lost, so a break reads
+// as nothing or as one blank, and the caller settles which directory that is (terminal.md, "First-run dialogs").
+func TestReadFirstRunTrustKeepsBlanks(t *testing.T) {
+	plain := plainCapture(t, "trust-plain")
+	d, ok := tmux.ReadFirstRun(plain)
 	if !ok {
 		t.Fatal("the capture is not a trust dialog")
 	}
-	if !d.Names("", captureRoot+"pl ain") {
-		t.Fatal("a path that differs by a blank no longer matches: update terminal.md, First-run dialogs")
+	if d.Names("", captureRoot+"pl ain") || d.Names("", captureRoot+"plain ") || d.Names("", " "+captureRoot+"plain") {
+		t.Fatal("a path that differs by a blank inside a row matches")
+	}
+	spaced, ok := tmux.ReadFirstRun(strings.Replace(plain, captureRoot+"plain", captureRoot+"project a", 1))
+	if !ok {
+		t.Fatal("the spaced screen is not a trust dialog")
+	}
+	if !spaced.Names("", captureRoot+"project a") || spaced.Names("", captureRoot+"projecta") {
+		t.Fatal("a blank inside a row is not read as the path has it")
+	}
+	// The same path broken where its blank is: both readings, and no other.
+	broken, ok := tmux.ReadFirstRun(strings.Replace(plain, captureRoot+"plain", captureRoot+"project\n a", 1))
+	if !ok {
+		t.Fatal("the broken screen is not a trust dialog")
+	}
+	_, rows, _ := broken.PathRows()
+	if len(rows) != 2 || rows[0] != captureRoot+"project" || rows[1] != "a" {
+		t.Fatalf("PathRows = %q", rows)
+	}
+	for path, want := range map[string]bool{
+		captureRoot + "project a": true, captureRoot + "projecta": true,
+		captureRoot + "project  a": false, captureRoot + "project\ta": false, captureRoot + "projec ta": false,
+	} {
+		if got := broken.Names("", path); got != want {
+			t.Errorf("Names(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// A repository dialog is split at its one "Opened from" row; two such rows, or none, leave the paths unknown.
+func TestReadFirstRunTrustOpenedFromIsOneRow(t *testing.T) {
+	screen := plainCapture(t, "trust-worktree")
+	d, _ := tmux.ReadFirstRun(screen)
+	repository, folder, ok := d.PathRows()
+	if !ok || len(repository) != 1 || repository[0] != captureRoot+"repo" || len(folder) != 1 || folder[0] != captureRoot+"wt" {
+		t.Fatalf("PathRows = %q, %q, %v", repository, folder, ok)
+	}
+	twice := strings.Replace(screen, " "+captureRoot+"repo\n", " "+captureRoot+"repo\n Opened from "+captureRoot+"x\n", 1)
+	if twice == screen {
+		t.Fatal("the capture's repository row was not found")
+	}
+	d, ok = tmux.ReadFirstRun(twice)
+	if !ok {
+		t.Fatal("the screen is not a trust dialog")
+	}
+	if _, _, ok := d.PathRows(); ok || d.Names(captureRoot+"repo", captureRoot+"x") || d.Names(captureRoot+"repo", captureRoot+"wt") {
+		t.Fatal("a repository dialog with two \"Opened from\" rows was read")
 	}
 }
 
@@ -208,5 +254,28 @@ func TestStartDialog(t *testing.T) {
 		if tmux.StartDialog(string(raw)) {
 			t.Errorf("%s: a start dialog", name)
 		}
+	}
+}
+
+// A path row that holds only the box border is still the trust dialog, so the watch refuses it at once and discovery
+// still sees a dialog, but its paths cannot be read: PathRows is not ok and it names no path.
+func TestReadFirstRunTrustBorderOnlyRowIsUnreadable(t *testing.T) {
+	plain := plainCapture(t, "trust-plain")
+	screen := strings.Replace(plain, captureRoot+"plain\n", captureRoot+"plain\n │\n", 1)
+	if screen == plain {
+		t.Fatal("the capture's path row was not found")
+	}
+	d, ok := tmux.ReadFirstRun(screen)
+	if !ok || d.Kind != tmux.DialogTrust {
+		t.Fatalf("ReadFirstRun = %+v, %v: a trust dialog with a border-only row is not recognized", d, ok)
+	}
+	if _, _, ok := d.PathRows(); ok {
+		t.Error("PathRows read a dialog with a border-only row")
+	}
+	if d.Names("", captureRoot+"plain") {
+		t.Error("a dialog with a border-only row names its path")
+	}
+	if !tmux.StartDialog(screen) {
+		t.Error("StartDialog does not see a trust dialog with a border-only row")
 	}
 }

@@ -223,6 +223,8 @@ func (j *Journal) Append(ctx context.Context, e Entry) (protocol.Event, error) {
 	if len(e.Data) == 0 {
 		return protocol.Event{}, errors.New("an event has data")
 	}
+	// A null character in a payload would make the whole upload batch `400 invalid` (worker-protocol.md, "Conventions").
+	e.Data = protocol.ScrubNUL(e.Data)
 	event := protocol.Event{
 		ID: protocol.NewULIDAt(j.now()), Type: e.Type, OccurredAt: e.OccurredAt,
 		LaneID: protocol.NullString(e.LaneID), Generation: e.Generation, Data: e.Data,

@@ -38,6 +38,7 @@ const (
 	EventSessionCommandFailed        = "session.command_failed"
 	EventSessionCommandTyped         = "session.command_typed"
 	EventSessionCommandExpired       = "session.command_expired"
+	EventSessionCommandWaiting       = "session.command_waiting"
 	EventSessionAnswerSent           = "session.answer_sent"
 	EventSessionWorkChanged          = "session.work_changed"
 	EventSessionStopped              = "session.stopped"
@@ -148,6 +149,7 @@ var catalog = []EventInfo{
 	entry[CommandTyped](EventSessionCommandTyped, WriterFact, SubjectSession, ActorMachine),
 	entry[CommandFailed](EventSessionCommandFailed, WriterFact, SubjectSession, ActorMachine),
 	entry[CommandExpired](EventSessionCommandExpired, WriterConsole, SubjectSession, ActorSystem),
+	entry[CommandWaiting](EventSessionCommandWaiting, WriterFact, SubjectSession, ActorMachine),
 	entry[AnswerSent](EventSessionAnswerSent, WriterConsole, SubjectSession, ActorSession),
 	entry[WorkChanged](EventSessionWorkChanged, WriterConsole, SubjectSession, ActorSession),
 	entry[SessionStopped](EventSessionStopped, WriterFact, SubjectSession, ActorMachine),

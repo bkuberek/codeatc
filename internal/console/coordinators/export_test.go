@@ -87,6 +87,15 @@ func CommandFires(m *Module) int64 { return m.commandFires.Load() }
 // WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
 func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
 
+// WithStageHook sets a function called as each stage of the loop begins, inside the stage's guard, so a test can
+// make a stage panic.
+func WithStageHook(f func(ctx context.Context, stage string)) Option {
+	return func(m *Module) { m.stageHook = f }
+}
+
+// SuperviseAll runs one tick.
+func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
+
 // SuperviseRead runs the supervisor's step for one project with the project, its roles and hands-off as superviseAll
 // read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
 // owner commits in between reaches the step only through what the step reads again itself.
@@ -104,9 +113,6 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 	}()
 	return m.supervise(ctx, p, handsOff, nil, nil)
 }
-
-// SuperviseRecovered runs f as superviseAll runs one project's step: a panic becomes an error.
-func SuperviseRecovered(m *Module, f func() error) error { return m.recovered(f) }
 
 // NoticeGuardWindows runs the budget guard's notification pass once.
 func NoticeGuardWindows(ctx context.Context, m *Module, projects []store.Project) error {
@@ -128,5 +134,10 @@ func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.Pro
 // QueueCompactions runs one tick of the compaction of coordinators between tasks.
 func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }
 
-// SuperviseAll runs one pass of the supervisor, for a test that stopped the loop and checks what a pass does not do.
-func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
+// ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
+// command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.
+func ArmCommandTimer(m *Module) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.armCommandTimerLocked()
+}

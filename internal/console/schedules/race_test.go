@@ -22,16 +22,17 @@ func (r *rig) raceAt(fn func()) {
 	r.t.Cleanup(func() { r.sched.now = base })
 }
 
-// A pause that commits while a timing edit is between its read and its write leaves the schedule paused, with no
-// next run, and the timer does not fire it (X103).
+// A pause that commits between a timing edit's request and its transaction leaves the schedule paused, with no
+// next run, and the timer does not fire it (X103). The edit reads and writes in one transaction (X129), so the pause
+// lands at the seam before it.
 func TestTimingEditRacingAPauseLeavesItPaused(t *testing.T) {
 	r := newRig(t)
 	s, _ := r.sendSchedule("nightly", "0 * * * *")
-	r.raceAt(func() {
+	r.sched.beforePatchTx = func() {
 		if got := r.do(http.MethodPost, "/v1/schedules/nightly/pause", nil); got.status != http.StatusOK {
 			t.Errorf("pause = %d %s", got.status, got.body)
 		}
-	})
+	}
 	if got := r.do(http.MethodPatch, "/v1/schedules/nightly", map[string]any{"cron": "30 * * * *"}); got.status != http.StatusOK {
 		t.Fatalf("patch = %d %s", got.status, got.body)
 	}

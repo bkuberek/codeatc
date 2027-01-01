@@ -70,12 +70,17 @@ type Module struct {
 	commandReads   atomic.Int64
 	sweeps         atomic.Int64 // finished passes of superviseAll, for the tests
 	commandFires   atomic.Int64 // handled firings of the commands' timer, for the tests
+	// waitNoticeMs is the command_wait_notice_minutes setting in milliseconds, read with the commands and kept since
+	// (commandwait.go); 0 sends no wait notice.
+	waitNoticeMs int64
 	// warned is the last failure logged for each project, so a failure that repeats every tick is logged once.
 	warned map[string]string
 	// resumes is whether the console's restart of each coordinator lane resumes its last generation, worked out
 	// once per ended generation (restartresume.go); resumeReads counts the reads that work it out, for the tests.
 	resumes     map[string]resumeVerdict
 	resumeReads atomic.Int64
+	// stageHook, when set, is called as each stage of the loop begins (the tests).
+	stageHook func(context.Context, string)
 	// selfAttempts counts, for each stored command of a coordinator for itself, the attempts that typed nothing
 	// (selfcommand.go).
 	selfAttempts map[string]selfAttempt

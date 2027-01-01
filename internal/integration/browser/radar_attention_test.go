@@ -18,27 +18,29 @@ const attentionRowOnScreen = `(() => {
  return r.height > 0 && r.top >= 0 && r.bottom <= bottom + 0.5;
 })()`
 
-// attentionControlIs is a condition: the attention control is the last control of the bar and shows, with the number of rows of
-// Needs attention as its text, its name and its title, in the look of state: "none" (no row; a dim 0 on no fill), "shown" (a row
-// on screen; the controls' own style, no fill) or "waiting" (rows off screen; amber). Hover can change the fill and the ink of
+// attentionControlIs is a condition: the attention count is the readout's first count and has the number of rows of Needs
+// attention as its text, its name and its title, in the look of state: "none" (no row; it does not show, as a state's count with
+// no blip does not), "shown" (a row on screen; the readout's own style, no fill) or "waiting" (rows off screen; amber). Hover can change the fill and the ink of
 // the control the pointer last pressed, so the ink is checked only off hover and the fill as amber or not.
 func attentionControlIs(state string) string {
-	return fmt.Sprintf(`(() => { const a = document.querySelector('.radar-attention-toggle'), state = %q; if (!a || a.hidden || a !== a.parentElement.lastElementChild) return false;
- const r = a.getBoundingClientRect(), cs = getComputedStyle(a); if (r.width === 0 || cs.display === 'none' || cs.visibility !== 'visible') return false;
+	return fmt.Sprintf(`(() => { const a = document.querySelector('.radar-attention-toggle'), hud = document.querySelector('.radar-hud'), state = %q;
+ if (!a || a.parentElement !== hud || a !== hud.firstElementChild || !a.classList.contains('radar-hud-attention') || document.querySelector('.radar-actions .radar-attention-toggle')) return false;
  const n = document.querySelectorAll('.radar-attention > .radar-attention-item').length, label = LabRadar.attentionLabel(n);
+ const r = a.getBoundingClientRect(), cs = getComputedStyle(a);
+ if (state === 'none') return n === 0 && a.hidden && r.width === 0 && cs.display === 'none' && a.classList.contains('radar-attention-none') && a.getAttribute('aria-label') === label;
+ if (a.hidden || r.width === 0 || cs.display === 'none' || cs.visibility !== 'visible' || !a.querySelector('.radar-hud-ping')) return false;
  if (a.textContent !== String(n) || a.getAttribute('aria-label') !== label || a.title !== label || a.tabIndex < 0) return false;
  const none = a.classList.contains('radar-attention-none'), waiting = a.classList.contains('radar-attention-waiting');
  const amber = cs.backgroundColor === 'rgb(58, 42, 13)' || cs.backgroundColor === 'rgb(74, 54, 17)';
- if (state === 'none') return n === 0 && none && !waiting && !amber && (a.matches(':hover') || cs.color === 'rgb(125, 138, 163)');
  if (state === 'shown') return n > 0 && !none && !waiting && !amber;
  return n > 0 && waiting && !none && amber;
 })()`, state)
 }
 
-// On a phone the rows of Needs attention sit below the square and the tab bar: the attention control, the last control of the
-// bar, shows the count in amber whenever they are not on screen, with Details on or off, and pressing it brings the first row to
+// On a phone the rows of Needs attention sit below the square and the tab bar: the attention count, the readout's first count,
+// shows the count in amber whenever they are not on screen, with Details on or off, and pressing it brings the first row to
 // the screen (opening the panel when it is hidden) and moves the focus to it; with a row on screen it shows the count in the
-// controls' own style. Details stays a plain toggle (console-api.md, "The bar", "Needs attention").
+// readout's own style. Details stays a plain toggle (console-api.md, "The bar", "Needs attention").
 func TestRadarAttentionControlOnAPhone(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -56,10 +58,13 @@ func TestRadarAttentionControlOnAPhone(t *testing.T) {
 	// Details on, the page at its top: the rows are below the fold, so the control shows the count of the rows in amber, named in full.
 	p.read(`(() => { const d = document.querySelector('.radar-panel-toggle'); if (d.getAttribute('aria-expanded') !== 'true') __browserClick(d); scrollTo(0, 0); return ''; })()`)
 	shown := attentionControlIs("waiting")
-	// It is the last control of the group, after Full screen, and the last of the controls in the tab order.
-	if got := p.read(`(() => { const b = [...document.querySelector('.radar-actions').children], a = document.querySelector('.radar-attention-toggle');
-		const tab = b.filter((x) => x.tabIndex >= 0 && !x.hidden); return String(b[b.length - 1] === a && b[b.length - 2] === document.querySelector('.radar-full') && tab[tab.length - 1] === a); })()`); got != "true" {
-		t.Fatal("the attention control is not the last control of the bar")
+	// It is the readout's first count, before every state's count, and the first of the bar in the tab order; the controls' group
+	// ends with Full screen.
+	p.waitFor(shown)
+	if got := p.read(`(() => { const a = document.querySelector('.radar-attention-toggle'), hud = document.querySelector('.radar-hud'), b = [...document.querySelector('.radar-actions').children];
+		const tab = [...document.querySelectorAll('.radar-bar button')].filter((x) => x.tabIndex >= 0 && !x.hidden);
+		return String(hud.firstElementChild === a && tab[0] === a && b[b.length - 1] === document.querySelector('.radar-full')); })()`); got != "true" {
+		t.Fatal("the attention count is not the first count of the readout")
 	}
 	const details = `document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details' && document.querySelector('.radar-panel-toggle').title === 'Details'`
 	p.waitFor(`!document.querySelector('.radar-panel').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-expanded') === 'true' && !` + attentionRowOnScreen + ` && ` + shown + ` && ` + details)

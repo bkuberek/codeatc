@@ -22,10 +22,10 @@ Says which item you work on and how it goes, for the owner's Work view and radar
 the project's tracker's form (a Beads issue, a task file's ID, or a short name of your task with no tracker); give it
 when you start and when you move to another item. --state is how it goes. --done and --total, given together, are the
 steps of the item you have finished and the steps it has (0 <= done <= total, total at least 1): give them when you know
-your step count. A call without them keeps the last ones; another item clears them. The note is one line of at most
-200 bytes; leave it out to clear the last one. It changes the console's view of your own session only, never the
-tracker: update the item with the tracker's own tools. A call that repeats what you said changes nothing; at most 60
-calls an hour.
+your step count. A call without them keeps the last ones; another item clears them. The note is one line of plain
+text, at most 200 bytes, with no control character (a line break, a tab, a null) and no line or paragraph separator;
+leave it out to clear the last one. It changes the console's view of your own session only, never the tracker: update
+the item with the tracker's own tools. A call that repeats what you said changes nothing; at most 60 calls an hour.
 `
 
 // progress is `atc progress`.

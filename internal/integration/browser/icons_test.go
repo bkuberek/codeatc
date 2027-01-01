@@ -96,7 +96,7 @@ func TestConsoleIconActions(t *testing.T) {
 				if page.name == "repositories" || page.name == "folders" {
 					wait(`document.querySelector('.settings-nav [aria-current]')?.dataset.section === '` + page.name + `'`)
 				}
-				ok, err := chromedp.Run(ctx, evaluate[bool](`Array.from(document.querySelectorAll('.icon-btn')).every(b => b.getAttribute('aria-label') && b.title && b.querySelector('svg[aria-hidden="true"] > *') && !b.textContent.trim() && (!b.getClientRects().length || (b.getBoundingClientRect().width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && b.getBoundingClientRect().height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38)))) && document.documentElement.scrollWidth <= innerWidth`))
+				ok, err := chromedp.Run(ctx, evaluate[bool](`Array.from(document.querySelectorAll('.icon-btn')).every(b => b.getAttribute('aria-label') && b.title && b.querySelector('svg[aria-hidden="true"] > *') && !b.textContent.trim() && (!b.getClientRects().length || ((`+hitArea+`)(b).w >= (matchMedia('(pointer: coarse)').matches ? 44 : 32) && (`+hitArea+`)(b).h >= (matchMedia('(pointer: coarse)').matches ? 44 : 32)))) && document.documentElement.scrollWidth <= innerWidth`))
 				if err != nil || !ok {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}

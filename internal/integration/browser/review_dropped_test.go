@@ -105,7 +105,7 @@ func testCappedAPINotice(t *testing.T, kind string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := "1 item is not shown or not scanned. Reader limit: 500 items."
+	expected := "1 item is not shown or not scanned. Causes: the reader limit of 500 items, a size limit, an item the reader refused, or an item that is not valid."
 	if kind == "jira" {
 		expected = "At least " + expected
 	}

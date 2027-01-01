@@ -55,11 +55,11 @@ func Check(dir, home, user string) []string {
 		}
 		switch filepath.Ext(path) {
 		case ".json":
-			checkJSON(rel, data, add)
+			checkJSON(rel, data, d.Name() != "expected.json", add)
 		case ".jsonl":
 			for i, line := range bytes.Split(data, []byte("\n")) {
 				if len(bytes.TrimSpace(line)) > 0 {
-					checkJSON(fmt.Sprintf("%s:%d", rel, i+1), line, add)
+					checkJSON(fmt.Sprintf("%s:%d", rel, i+1), line, true, add)
 				}
 			}
 		}
@@ -80,7 +80,9 @@ func redactForReport(b []byte) string {
 	return s
 }
 
-func checkJSON(where string, data []byte, add func(string, ...any)) {
+// checkJSON checks one JSON document. times says whether a number that looks like an epoch time must sit under a
+// key the redactor shifts; expected.json is atcd's own output, whose times come from shifted inputs, and skips it.
+func checkJSON(where string, data []byte, times bool, add func(string, ...any)) {
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -88,21 +90,25 @@ func checkJSON(where string, data []byte, add func(string, ...any)) {
 		add("%s: not JSON: %v", where, err)
 		return
 	}
-	walkJSON(where, v, "", add)
+	walkJSON(where, v, "", times, add)
 }
 
-func walkJSON(where string, v any, key string, add func(string, ...any)) {
+func walkJSON(where string, v any, key string, times bool, add func(string, ...any)) {
 	switch x := v.(type) {
+	case json.Number:
+		if times && unshiftedTime(key, x) {
+			add("%s: key %s holds a number that looks like an epoch time the redactor does not shift", where, key)
+		}
 	case map[string]any:
 		for k, child := range x {
 			if checkedKeys[k] && !holdsNoText(child, "") {
 				add("%s: key %s holds more than a placeholder", where, k)
 			}
-			walkJSON(where, child, k, add)
+			walkJSON(where, child, k, times, add)
 		}
 	case []any:
 		for _, child := range x {
-			walkJSON(where, child, key, add)
+			walkJSON(where, child, key, times, add)
 		}
 	}
 }
@@ -130,4 +136,20 @@ func holdsNoText(v any, key string) bool {
 		}
 	}
 	return true
+}
+
+// looksLikeEpoch says whether a number reads as a time between 2017 and 2049, in epoch seconds or milliseconds,
+// whole or fractional. No count, size or token total of a record comes near either range.
+func looksLikeEpoch(n json.Number) bool {
+	f, err := n.Float64()
+	if err != nil {
+		return false
+	}
+	return (f >= 1.5e9 && f < 2.5e9) || (f >= 1.5e12 && f < 2.5e12)
+}
+
+// unshiftedTime says whether a number under key looks like an epoch time that the redactor would leave as it
+// is: one under a key it does not shift.
+func unshiftedTime(key string, n json.Number) bool {
+	return looksLikeEpoch(n) && !timeMsKeys[key] && !timeSecKeys[key]
 }

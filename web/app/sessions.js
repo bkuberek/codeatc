@@ -284,7 +284,7 @@
   function radarBlip(s, ctx) {
     var R = root.LabRadar, context = R.contextFill(s);
     return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context,
-      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'] };
+      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [root.LabRadar.providerMark(s.provider)] };
   }
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
@@ -463,7 +463,7 @@
   // radarLegend explains the radar's marks with the radar's own drawing of each: who (the shapes of the roles), how it
   // is doing (the states), and whose (the ring and the provider).
   function radarLegend(projects) {
-    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = '#d97757';
+    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = root.LabRadar.providerMark('claude');
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
@@ -488,7 +488,8 @@
       h('ul', { class: 'rl-keys' },
         key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
         key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
-        key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')),
+        key({ tone: 'ok', marks: [claude] }, 'Round dot on the ring: Claude Code'),
+        key({ tone: 'ok', marks: [root.LabRadar.providerMark('codex')] }, 'Square dot on the ring: Codex')),
       h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions. Hover over a coordinator, or pin it, to light its project and team.' }));
   }
 

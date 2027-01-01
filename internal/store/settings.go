@@ -33,6 +33,9 @@ const (
 	// slice E6; console-api.md, "Settings"): the economy settings and the idle stop a new project starts with.
 	SettingNewProjectEconomy  = "new_project_economy"
 	SettingNewProjectStopIdle = "new_project_stop_idle_workers_after_minutes"
+	// SettingCommandWaitNoticeMinutes is how long a coordinator's pending command waits before the console tells the
+	// coordinator why (coordinators.md, "Commands when idle"); 0 turns the notice off.
+	SettingCommandWaitNoticeMinutes = "command_wait_notice_minutes"
 	// SettingProjectWorkerCapMax is the most workers a project may allow: the ceiling of a new max_workers of a project
 	// or a stream (data-model.md, "Projects"). It bounds nothing a launch reads.
 	SettingProjectWorkerCapMax = "project_worker_cap_max"
@@ -42,7 +45,7 @@ const (
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
 	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingNewProjectEconomy, SettingNewProjectStopIdle,
-	SettingProjectWorkerCapMax,
+	SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -59,6 +62,10 @@ const (
 	// its bound, a week.
 	DefaultStopIdleWorkersAfterMinutes = 30
 	MaxStopIdleWorkersAfterMinutes     = 10080
+	// DefaultCommandWaitNoticeMinutes is how long a pending command waits before its coordinator is told why.
+	DefaultCommandWaitNoticeMinutes = 10
+	// MaxCommandWaitNoticeMinutes is the longest such wait: a day, the longest a pending command lives.
+	MaxCommandWaitNoticeMinutes = 1440
 	// DefaultProjectWorkerCapMax is the ceiling of a project's max_workers when no row is stored, the bound the schema
 	// held before migration 0061; MaxProjectWorkerCapMax is the largest ceiling the setting takes.
 	DefaultProjectWorkerCapMax = 20
@@ -97,6 +104,9 @@ type Settings struct {
 	NewProjectEconomy string
 	// NewProjectStopIdleMinutes is the stop_idle_workers_after_minutes of a new project that names none.
 	NewProjectStopIdleMinutes int
+	// CommandWaitNoticeMinutes is how long a pending command waits before the console tells the coordinator that
+	// queued it why it waits; 0 is never.
+	CommandWaitNoticeMinutes int
 	// ProjectWorkerCapMax is the most workers a project, or a stream of one, may allow: a new max_workers above it is
 	// refused, and a stored one above it stays.
 	ProjectWorkerCapMax int
@@ -106,7 +116,8 @@ type Settings struct {
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax}
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes,
+		ProjectWorkerCapMax: DefaultProjectWorkerCapMax}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -454,6 +465,19 @@ func (q *Queries) storedSettings(ctx context.Context, keys []string) (map[string
 	return out, mapErr(rows.Err())
 }
 
+// TimeZoneNow is the time_zone setting as the database holds it, for a transaction that must see a change a
+// concurrent PATCH /v1/settings committed: the memory copy changes only after that commit returns, so it can lag
+// a transaction that took the events lock after it. Every settings write holds the events lock, so inside a
+// transaction the row cannot change under the caller. A console with no stored row has the memory copy's zone.
+func (q *Queries) TimeZoneNow(ctx context.Context) (string, error) {
+	zone, err := q.storedTimeZone(ctx)
+	if errors.Is(err, ErrNoTimeZone) {
+		s, err := q.GetSettings(ctx)
+		return s.TimeZone, err
+	}
+	return zone, err
+}
+
 // CheckTimeZone checks a zone for time_zone: time.LoadLocation loads it from the embedded zone data and it is not ""
 // or "Local". That is all the rollup needs, because it computes the days in Go (data-model.md, Storage); it reads
 // nothing. It returns ErrInvalid for a zone that fails.
@@ -607,6 +631,11 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxMemoryFloorBytes {
 			return invalid("%s is an integer from 0 to %d", key, MaxMemoryFloorBytes)
 		}
+	case SettingCommandWaitNoticeMinutes:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxCommandWaitNoticeMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxCommandWaitNoticeMinutes)
+		}
 	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
@@ -657,7 +686,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingProjectWorkerCapMax:
+	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingCommandWaitNoticeMinutes, SettingProjectWorkerCapMax:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -725,6 +754,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.NewProjectStopIdleMinutes = def.NewProjectStopIdleMinutes
 		if v != nil {
 			s.NewProjectStopIdleMinutes = v.(int)
+		}
+	case SettingCommandWaitNoticeMinutes:
+		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes
+		if v != nil {
+			s.CommandWaitNoticeMinutes = v.(int)
 		}
 	case SettingProjectWorkerCapMax:
 		s.ProjectWorkerCapMax = def.ProjectWorkerCapMax
