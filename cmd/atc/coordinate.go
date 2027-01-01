@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -23,7 +25,7 @@ const coordinateUsage = `usage:
   atc launch [--machine <m>|auto] --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
              [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
-             [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
+             [--role <slug> [--for-lane <session>]] [--stream <slug> [--lead]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
                                                               project's home repository, by default) on the machine
                                                               named, or with --machine auto or none on the allowed
@@ -37,6 +39,8 @@ const coordinateUsage = `usage:
                                                               the role's home, on its machine and provider unless named,
                                                               Coordinator chooses roles select an eligible machine when omitted;
                                                               --for-lane naming the session whose work it serves;
+                                                              --stream launches into one of the project's streams;
+                                                              --lead starts the stream's on-demand lead instead;
                                                               --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
                                                               relaunch an ended worker you launched (atc relaunch -h)
@@ -159,6 +163,10 @@ func hostsText(h protocol.Hosts) string {
 			for _, w := range p.Windows {
 				if w.UsedPct != nil {
 					text += fmt.Sprintf(" %s %.0f%%", w.Window, *w.UsedPct)
+					if w.EvenPct != nil {
+						// The pace: where use would be now on an even pace through the window.
+						text += fmt.Sprintf(" (pace %.0f%%)", *w.EvenPct)
+					}
 				}
 			}
 			providers = append(providers, text)
@@ -211,6 +219,10 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Model, "model", "", "the model, when not the CLI's default")
 	flags.StringVar(&req.PermissionMode, "permission-mode", "", "provider permission mode: Claude default/acceptEdits/auto/manual/dontAsk/plan/bypassPermissions; Codex default/full_auto/bypass/approve_for_me or sandbox:approval (read-only/workspace-write/danger-full-access and on-request/never); a coordinator's equals or narrows the project's")
 	flags.StringVar(&req.Effort, "effort", "", "the effort, when not the CLI's default")
+	flags.StringVar(&req.Tier, "tier", "", "light, standard or deep: the project's tier to take the model and effort from; the default tier when absent")
+	flags.StringVar(&req.TierReason, "tier-reason", "", "one line on why this tier")
+	flags.StringVar(&req.Escalates, "escalates", "", "the failed attempt (handle or lane ID) this launch escalates: its tier must be above that attempt's")
+	findingsFile := flags.String("findings-file", "", "with --escalates: a file of what the failed attempt tried, what failed and the last review's points (at most 3 KB)")
 	flags.StringVar(&req.Mode, "mode", "", "worktree, checkout or directory")
 	flags.StringVar(&req.Directory, "dir", "", "the working directory, an absolute path on the machine (implies -mode directory)")
 	flags.StringVar(&req.Folder, "folder", "", "a folder of the project, by slug: the session runs in it")
@@ -218,6 +230,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.Var(&folders, "folders", "a folder of the project to give the session, by slug (repeatable)")
 	flags.StringVar(&req.Role, "role", "", "an on-demand role of the project, by slug: launch a session of it instead of a worker")
 	flags.StringVar(&req.ForLane, "for-lane", "", "with --role: the session (handle or lane ID) whose work it serves")
+	flags.StringVar(&req.Stream, "stream", "", "a stream of the project, by slug: the session works for it and reports to its address")
+	flags.BoolVar(&req.Lead, "lead", false, "with --stream: launch the stream's on-demand lead instead of a worker")
 	options := launchOptionFlags(flags)
 	asJSON := flags.Bool("json", false, "print the answer as JSON")
 	words, err := parseInterspersed(flags, args)
@@ -229,6 +243,13 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return usageError(stderr, err)
 	}
 	req.AddDirs, req.CodexConfig, req.Folders = opts.AddDirs, opts.CodexConfig, folders.values
+	if *findingsFile != "" {
+		findings, err := os.ReadFile(*findingsFile)
+		if err != nil {
+			return usageError(stderr, fmt.Errorf("--findings-file: %w", err))
+		}
+		req.Findings = string(findings)
+	}
 	if req.Prompt, err = bodyOf(words, in); err != nil {
 		return usageError(stderr, fmt.Errorf("a launch needs an opening prompt: %w", err))
 	}
@@ -464,7 +485,30 @@ func projectText(p protocol.ProjectSettings) string {
 		if r.MachineChoice == "choose" {
 			choice += ", coordinator chooses machine"
 		}
+		if r.Tier != "" {
+			choice += ", tier " + r.Tier
+		}
 		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s, effort %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), orDash(r.Effort), sessions)
+	}
+	for _, s := range p.Streams {
+		scope := "paths only"
+		switch s.ScopeKind {
+		case protocol.StreamScopeTrackerProject:
+			scope = "Linear project " + s.ScopeRef
+		case protocol.StreamScopeLabel:
+			scope = "label " + s.ScopeRef
+		}
+		extra := ""
+		if len(s.Paths) > 0 {
+			extra += ", paths " + strings.Join(s.Paths, " ")
+		}
+		if s.NotesPath != "" {
+			extra += ", notes " + s.NotesPath + " in " + s.NotesRoot
+		}
+		if s.MaxWorkers != nil {
+			extra += fmt.Sprintf(", at most %d workers", *s.MaxWorkers)
+		}
+		fmt.Fprintf(&b, "stream       %s: %s, %s%s, lead %s (%s)\n", s.Address, s.Name, scope, extra, s.Lead, s.Broadcast)
 	}
 	if p.TrackerKind != "" {
 		fmt.Fprintf(&b, "tracker      %s %s\nmemory       %s %s\nmerging      %s\n", p.TrackerKind, orDash(p.TrackerRef), p.MemoryKind, orDash(p.MemoryRef), p.MergePolicy)
@@ -472,8 +516,9 @@ func projectText(p protocol.ProjectSettings) string {
 		fmt.Fprintf(&b, "beads        %s\nengram       %s\nmerging      %s\n", orDash(p.BeadsDatabase), orDash(p.EngramProject), p.MergePolicy)
 	}
 	fmt.Fprintf(&b, "review       %s\n", orDash(p.ReviewPolicy))
-	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, orDash(p.Coordinator.Effort), p.Coordinator.Machine,
+	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), coordinatorModelText(p.Coordinator), orDash(p.Coordinator.Effort), p.Coordinator.Machine,
 		p.Coordinator.Address)
+	b.WriteString(tiersText(p.Tiers))
 	rate := "no limit"
 	if p.Limits.LaunchesPerHour > 0 {
 		rate = fmt.Sprintf("%d", p.Limits.LaunchesPerHour)
@@ -575,4 +620,47 @@ func coordinate(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return projectCommand(args[1:], stdout, stderr)
 	}
 	return switchCommand(args[0], args[1:], stdout, stderr)
+}
+
+// tiersText is the project's tiers and order of work as atc project shows them (coordinators.md, "Tiers").
+func tiersText(t protocol.ProjectTiers) string {
+	var b strings.Builder
+	for _, tier := range protocol.Tiers {
+		var cells []string
+		for _, provider := range []string{protocol.ProviderClaude, protocol.ProviderCodex} {
+			e := t.Tiers[tier][provider]
+			cells = append(cells, fmt.Sprintf("%s %s/%s", provider, orDefault(e.Model), orDefault(e.Effort)))
+		}
+		fmt.Fprintf(&b, "tier         %s: %s\n", tier, strings.Join(cells, ", "))
+	}
+	labels := make([]string, 0, len(t.RiskLabels))
+	for _, label := range slices.Sorted(maps.Keys(t.RiskLabels)) {
+		labels = append(labels, label+" "+t.RiskLabels[label])
+	}
+	order := "priority, then oldest"
+	if t.BugsFirst {
+		order = "bugs (" + strings.Join(t.BugLabels, ", ") + ") first, then priority, then oldest"
+	}
+	fmt.Fprintf(&b, "tiers        choice %s, default %s; risk labels %s\norder        %s\n", t.TierChoice, orDash(t.DefaultTier),
+		orDash(strings.Join(labels, ", ")), order)
+	if t.ReviewSizing {
+		b.WriteString("reviews      sized to the work: at its tier, after green CI, a fix round on the fix's range\n")
+	}
+	return b.String()
+}
+
+func orDefault(s string) string { return cmp.Or(s, "default") }
+
+// coordinatorModelText is the coordinator's model for atc project: a running coordinator whose model neither
+// discovery nor its launch names ran the CLI's default, which is unknown here; one not started yet takes the CLI's
+// default.
+func coordinatorModelText(c protocol.ProjectCoordinator) string {
+	switch {
+	case c.Model != "":
+		return c.Model
+	case c.LaneID != "":
+		return "unknown"
+	default:
+		return "(the CLI's default)"
+	}
 }

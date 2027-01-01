@@ -147,6 +147,9 @@ func applyFront(r *record, f frontMatter) {
 	if p, ok := priority(f.str("priority")); ok {
 		r.item.Priority = &p
 	}
+	if e, err := strconv.ParseFloat(f.str("estimate"), 64); err == nil && e >= 0 && e <= protocol.MaxWorkEstimate {
+		r.item.Estimate = &e
+	}
 	for _, l := range f.list("labels") {
 		if len(r.item.Labels) < protocol.MaxWorkLabels {
 			r.item.Labels = append(r.item.Labels, clip(l, protocol.MaxWorkLabel))

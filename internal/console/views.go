@@ -173,23 +173,31 @@ type SessionView struct {
 	// Repository is the slug of the project's repository a managed session was launched in, from its launch. A
 	// directory launch that took the home repository is in the repository whose checkout holds its directory
 	// (placeDirectoryLaunches), or in none.
-	Repository      string          `json:"repository,omitempty"`
-	Model           *string         `json:"model"`
-	Effort          *string         `json:"effort"`
-	CLIVersion      *string         `json:"cli_version"`
-	Entrypoint      *string         `json:"entrypoint"`
-	Subagents       int             `json:"subagents"`
-	SubagentList    json.RawMessage `json:"subagent_list"`
-	Messaging       json.RawMessage `json:"messaging"`
-	Warnings        []string        `json:"warnings"`
-	LastActivityAt  *int64          `json:"last_activity_at"`
-	StopRequestedAt *int64          `json:"stop_requested_at"`
-	StopMode        *string         `json:"stop_mode"`
-	StartedAt       *int64          `json:"started_at"`
-	EndedAt         *int64          `json:"ended_at"`
-	EndReason       *string         `json:"end_reason"`
-	CreatedAt       int64           `json:"created_at"`
-	UpdatedAt       int64           `json:"updated_at"`
+	Repository string  `json:"repository,omitempty"`
+	Model      *string `json:"model"`
+	Effort     *string `json:"effort"`
+	// Tier is the tier the launch ran at, and TierReason the coordinator's reason (coordinators.md, "Tiers"); empty
+	// when it named or resolved none.
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tier_reason,omitempty"`
+	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated, and EscalatedFrom its handle when
+	// known (coordinators.md, "Escalation"): the card's "escalated from <handle>".
+	EscalatedFromLaneID *string         `json:"escalated_from_lane_id,omitempty"`
+	EscalatedFrom       string          `json:"escalated_from,omitempty"`
+	CLIVersion          *string         `json:"cli_version"`
+	Entrypoint          *string         `json:"entrypoint"`
+	Subagents           int             `json:"subagents"`
+	SubagentList        json.RawMessage `json:"subagent_list"`
+	Messaging           json.RawMessage `json:"messaging"`
+	Warnings            []string        `json:"warnings"`
+	LastActivityAt      *int64          `json:"last_activity_at"`
+	StopRequestedAt     *int64          `json:"stop_requested_at"`
+	StopMode            *string         `json:"stop_mode"`
+	StartedAt           *int64          `json:"started_at"`
+	EndedAt             *int64          `json:"ended_at"`
+	EndReason           *string         `json:"end_reason"`
+	CreatedAt           int64           `json:"created_at"`
+	UpdatedAt           int64           `json:"updated_at"`
 
 	// Freshness is "observed" while the machine is reachable and "last_reported" otherwise.
 	Freshness string `json:"freshness"`
@@ -202,6 +210,9 @@ type SessionView struct {
 	ContextUsedTokens   *int64   `json:"context_used_tokens"`
 	ContextWindowTokens *int64   `json:"context_window_tokens"`
 	ContextPct          *float64 `json:"context_pct"`
+	// Held is how many messages the console holds for a coordinator's digest (messaging.md, "Digest"): the card's
+	// "3 held" with Deliver now. 0 for every other session.
+	Held int `json:"held"`
 
 	// LaunchOptions are the add_dirs and codex_config of a managed session's launch, each left out when empty, and
 	// the whole absent when it had none or the session is observed (terminal.md, "Launch options").
@@ -218,10 +229,21 @@ type SessionView struct {
 	WorkAt    *int64  `json:"work_at"`
 	WorkDone  *int    `json:"work_done"`
 	WorkTotal *int    `json:"work_total"`
+	// Stream is the stream of the project the session works for, null for none (data-model.md, "Workstreams").
+	Stream *SessionStream `json:"stream"`
+	// Lead is 1 for an on-demand lead and 2 for a sub-lead, absent for any other session (coordinators.md, "Leads").
+	Lead int `json:"lead,omitempty"`
 
 	// placeIn is the directory of a directory launch whose repository placeDirectoryLaunches still has to work out,
 	// and launchRepository the repository its launch item names.
 	placeIn, launchRepository string
+}
+
+// SessionStream names a session's stream in its view.
+type SessionStream struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 // withContext sets the context use of the view from the store's reading, when there is one.
@@ -243,7 +265,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		TerminalKind: s.TerminalKind, TTY: s.TTY, TmuxSocket: s.TmuxSocket, TmuxConsole: s.TmuxConsole,
 		TmuxTarget: s.TmuxTarget, PID: s.PID, ProcessStartedAt: s.ProcessStartedAt, ClientPID: s.ClientPID,
 		CWD: s.CWD, WorktreePath: s.WorktreePath, WorktreeState: s.WorktreeState, Branch: s.Branch,
-		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, CLIVersion: s.CLIVersion,
+		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, Tier: s.Tier, TierReason: s.TierReason, EscalatedFromLaneID: s.EscalatedFromLaneID, CLIVersion: s.CLIVersion,
 		Entrypoint: s.Entrypoint, Subagents: s.Subagents, SubagentList: s.SubagentList, Messaging: s.Messaging, Warnings: s.Warnings,
 		LastActivityAt: s.LastActivityAt, StopRequestedAt: s.StopRequestedAt, StopMode: s.StopMode,
 		StartedAt: s.StartedAt, EndedAt: s.EndedAt, EndReason: s.EndReason, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
@@ -252,6 +274,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		v.Warnings = []string{}
 	}
 	v.ResumedFromLaneID = s.ResumedFromLaneID
+	v.Lead = s.Lead
 	v.WorkState, v.WorkNote, v.WorkAt, v.WorkDone, v.WorkTotal = s.WorkState, s.WorkNote, s.WorkAt, s.WorkDone, s.WorkTotal
 	if s.Kind == store.KindManaged && len(s.LaunchSpec) > 0 {
 		var item protocol.LaunchItem

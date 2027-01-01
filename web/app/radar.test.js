@@ -289,6 +289,16 @@ test('radar quick actions follow live pane, idle, reachability and clear capabil
   assert.deepStrictEqual(R.sessionActions({...idle,state:'ended'},true),{message:false,terminal:false,clear:false});
 });
 
+test('stream sectors list each project\'s streams in order, then its sessions without a stream, then no project', () => {
+  const projects = [{id:'p1',slug:'shop',streams:[{id:'s1',slug:'billing'},{id:'s2',slug:'search'}]}, {id:'p0',slug:'docs'}];
+  const sessions = [{project_id:'p1',stream:{id:'s2',slug:'search'}}, {project_id:'p1'}, {project_id:'p1',stream:{id:'s1',slug:'billing'}},
+    {project_id:'p1',stream:{id:'s1',slug:'billing'}}, {project_id:'p0'}, {project_id:null}];
+  assert.deepStrictEqual(R.streamSectors(projects, sessions).map(g=>[g.key,g.name,g.count]), [
+    ['p0','docs',1], ['p1/s1','shop · billing',2], ['p1/s2','shop · search',1], ['p1','shop',1], ['no-project','No project',1],
+  ]);
+  assert.deepStrictEqual(R.streamSectors(projects, [{project_id:null,stream:{id:'s1',slug:'billing'}}]).map(g=>g.key), ['no-project'], 'a stream needs its project');
+});
+
 test('project sectors count filtered sessions in name order and include unassigned sessions', () => {
   const projects = [{id:'p2',slug:'beta'}, {id:'p1',slug:'alpha'}, {id:'empty',slug:'empty'}];
   const sessions = [{project_id:'p2'}, {project_id:'p1'}, {project_id:'p2'}, {project_id:null}];
@@ -1180,6 +1190,20 @@ test('a session\'s active subagents are moons round its disc, which the disc and
     assert.ok(Math.abs(d.args[0] - (10 + points[i].x)) < 1e-9 && Math.abs(d.args[1] - (20 + points[i].y)) < 1e-9, 'where moonPoints says');
   });
   assert.ok(drawn >= reach - 1e-9, 'the reach a label clears covers the moons');
+});
+
+test('the budget guard flags windows as owner rows after the inbox and approvals, linked to Usage', () => {
+  assert.deepStrictEqual(R.guardRows(null), []);
+  const rows = R.guardRows([
+    { provider: 'claude', window: 'weekly', machine: 'alpha', level: 'hard', ahead: false, used_pct: 95.4, even_pct: 60 },
+    { provider: 'codex', window: 'five_hour', machine: 'beta', level: 'soft', ahead: false, used_pct: 75, even_pct: 90 },
+    { provider: 'claude', window: 'five_hour', machine: 'alpha', level: 'soft', ahead: true, used_pct: 40, even_pct: 20.4 },
+  ]);
+  assert.deepStrictEqual(rows.map(r => [r.key, r.badge, r.href, r.text]), [
+    ['guard:alpha:claude:weekly', 'Budget', '#/usage', 'Claude weekly window on alpha is past the hard threshold at 95%'],
+    ['guard:beta:codex:five_hour', 'Budget', '#/usage', 'Codex five hour window on beta is past the soft threshold at 75%'],
+    ['guard:alpha:claude:five_hour', 'Budget', '#/usage', 'Claude five hour window on alpha is ahead of pace at 40% (pace 20%)'],
+  ]);
 });
 
 test('a sector name curves along the circle, centred on its middle, each glyph on the circle and turned to it', () => {

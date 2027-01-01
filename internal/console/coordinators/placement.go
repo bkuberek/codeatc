@@ -164,7 +164,7 @@ func (m *Module) placementBlock(ctx context.Context, p store.Project, machine st
 	req.Safety = terminal.SafetyChecked
 	_, err = m.term.Prepare(ctx, req, store.SystemActor)
 	if err == nil && lane != "" {
-		err = m.checkCeiling(ctx, m.st.Queries, p, machine, in.Provider)
+		err = m.checkCeiling(ctx, m.st.Queries, p, machine, in.Provider, guardLaunch{IssueRef: in.IssueRef})
 	}
 	var refused *protocol.Error
 	if err != nil && !errors.As(err, &refused) {

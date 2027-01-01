@@ -54,7 +54,8 @@
   // launchFields are the fields of the launch form, which the Launch dialog and a schedule's Launch tab share:
   // machine, project, repository, provider, role, name, directory, branch, issue, model, permission mode, opening
   // prompt, and the Options section. prefill holds the values to start from. opts.role false leaves the role out,
-  // since a schedule launches workers only.
+  // since a schedule launches workers only, and opts.stream false the stream, which a schedule's launch does not take
+  // (schedules.md, "Actions").
   function launchFields(ctx, prefill, opts) {
     prefill = prefill || {};
     opts = opts || {};
@@ -71,10 +72,18 @@
       (p.repositories || []).forEach(function (r) { repoOptions.push([r.id, (prefill.project ? '' : p.slug + ' / ') + r.slug + (r.home ? ' (home)' : '')]); });
     });
     repoOptions = withOption(repoOptions, prefill.repository, prefill.repository);
+    // The stream menu lists the streams of the prefilled project, or of every project as project / stream, by ID; it
+    // is left out when no project has one (data-model.md, "Workstreams").
+    var streamOptions = [['', 'No stream']];
+    ctx.projects.filter(function (p) { return !p.archived_at && (!prefill.project || p.slug === prefill.project); }).forEach(function (p) {
+      (p.streams || []).forEach(function (s) { streamOptions.push([s.id, (prefill.project ? '' : p.slug + ' / ') + s.name + ' (' + s.slug + ')']); });
+    });
+    streamOptions = withOption(streamOptions, prefill.stream, prefill.stream);
     return [
       { name: 'machine', label: 'Machine', type: 'select', required: true, value: prefill.machine, options: machineOptions },
       projectField,
       { name: 'repository', label: 'Repository', type: 'select', value: prefill.repository || '', options: repoOptions },
+      opts.stream !== false && streamOptions.length > 1 ? { name: 'stream', label: 'Stream', type: 'select', value: prefill.stream || '', options: streamOptions, help: 'The session works for the stream: its opening prompt names the stream, its paths and notes, and the address to report to.' } : null,
       { name: 'provider', label: 'Provider', type: 'select', value: prefill.provider || 'claude', options: [['claude', 'Claude Code'], ['codex', 'Codex']] },
       opts.role === false ? null : { name: 'role', label: 'Role', type: 'select', value: prefill.role || 'worker', options: [['worker', 'Worker'], ['coordinator', 'Coordinator']] },
       { name: 'name', label: 'Session name', value: prefill.name || '', help: 'Claude Code shows it, and Remote Control uses it. Blank: the session’s handle, such as <project>-<role>-<n>.' },
@@ -101,7 +110,7 @@
       LL.optionsBody(v.options.dirs, v.options.markers, v.provider, false));
     if (v.role) req.role = v.role;
     if (v.launch_queue && v.launch_queue.queue) { req.queue = true; req.ttl = v.launch_queue.ttl; }
-    ['repository', 'name', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
+    ['repository', 'stream', 'name', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'].forEach(function (k) { if (typeof v[k] === 'string' && v[k].trim() !== '') req[k] = v[k]; });
     if (req.mode === 'directory') { req.directory = directory; delete req.branch; }
     if (v.folder || (v.folders && v.folders.length)) root.LabFolders.folderLaunch(req, v.folder, v.folders);
     return req;
@@ -280,6 +289,13 @@
 
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
+  // tierLine is what a session's card says of its tier (coordinators.md, "Tiers"): the tier, then the model and
+  // effort it ran with, or '' for a session launched at no tier.
+  function tierLine(s) {
+    if (!s.tier) return '';
+    return [s.tier, s.model || s.launch_model, s.effort || s.launch_effort].filter(Boolean).join(' · ');
+  }
+
   // activeSubagents are the subagents of a live session that are at work now (session-discovery.md, "Subagents"): the
   // radar's moons.
   function activeSubagents(s) {
@@ -327,6 +343,9 @@
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
+      tierLine(s) ? h('div', { class: 'rc-tier', text: tierLine(s), title: s.tier_reason || '' }) : null,
+      s.escalated_from_lane_id ? h('div', { class: 'rc-tier rc-escalated', text: 'escalated from ' + (s.escalated_from || U.shortId(s.escalated_from_lane_id)) }) : null,
+      heldLine(s),
       s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
       showSubagents ? subagentList(s, now) : null,
@@ -337,6 +356,19 @@
         c ? h('dt', { text: 'Tokens' }) : null, c ? h('dd', { text: c.tip + ' (' + c.pct + '%)' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dt', { text: 'Running' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { class: 'radar-relative-time', text: U.runningFor(s, now) }) : null));
+  }
+
+  // heldLine is a coordinator's held digest on its card (messaging.md, "Digest"): "3 held" with Deliver now, which sends
+  // them at once as one digest. Nothing when none is held.
+  function heldLine(s) {
+    if (!(s.held > 0)) return null;
+    var button = UI.action('button', { class: 'btn small', type: 'button', text: 'Deliver now', 'aria-label': 'Deliver the ' + s.held + ' held messages now',
+      onclick: function (e) {
+        e.stopPropagation();
+        button.disabled = true;
+        API.deliverDigest(s.lane_id).then(function () { UI.toast('Delivered the held messages.'); }, function (err) { button.disabled = false; UI.toast(UI.messageOf(err), 'error'); });
+      } });
+    return h('div', { class: 'rc-held' }, h('span', { text: s.held + ' held' }), button);
   }
 
   function radarActions(session) {
@@ -358,7 +390,7 @@
       U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).join(', '),
       ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
-      s.project_id ? 'project ' + projectName(ctx, s.project_id) : 'No project', 'on ' + s.machine_name,
+      s.project_id ? 'project ' + projectName(ctx, s.project_id) : 'No project', s.stream ? 'stream ' + s.stream.name : '', 'on ' + s.machine_name,
       root.LabRadar.contextFill(s) ? 'context ' + root.LabRadar.contextFill(s).pct + '%' : '',
       s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, s.work_note || ''].filter(Boolean).join(', ');
   }
@@ -366,7 +398,9 @@
   // radarBlips turns the sessions the list shows into the radar's blips, sectors and caption.
   // total is the number of sessions loaded, which the panel's head weighs the shown ones against.
   function radarBlips(list, ctx, sectorMode, total) {
-    var projects = sectorMode === 'projects';
+    // Streams sectors are offered only while a shown session has a stream; without one they are the projects'.
+    var streams = sectorMode === 'streams' && list.some(function (s) { return s.stream; });
+    var projects = sectorMode === 'projects' || sectorMode === 'streams';
     var R = root.LabRadar;
     var tones = {};
     // A nested session whose parent is shown is the parent's satellite; a coordinator counts the workers it launched.
@@ -382,12 +416,12 @@
       var workers = role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '';
       return Object.assign(radarBlip(s, ctx), {
         satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '', project: s.project_id || '',
-        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
+        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: streams ? streamSector(s) : projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
         label: s.handle || U.sessionName(s), anchor: role.coordinator && s.project_id ? projectName(ctx, s.project_id) : '',
-        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
+        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), s.stream ? s.stream.slug : '', workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         actionKey: JSON.stringify([s.lane_id, s.generation, s.pane_id]),
@@ -396,7 +430,9 @@
         actions: function () { return radarActions(s); },
       });
     });
-    var sectors = projects ? R.projectSectors(ctx.projects, list).map(function (p) {
+    var sectors = streams ? R.streamSectors(ctx.projects, list).map(function (p) {
+      return { key: p.key, name: p.name + ' · ' + p.count, names: R.sectorNames(p.name, p.count, null), color: p.project ? radarRing(ctx, p.project) : '', description: p.name + ': ' + p.count + (p.count === 1 ? ' session' : ' sessions') };
+    }) : projects ? R.projectSectors(ctx.projects, list).map(function (p) {
       return { key: p.key, name: p.name + ' · ' + p.count, names: R.sectorNames(p.name, p.count, null), color: p.key === 'no-project' ? '' : radarRing(ctx, p.key), description: p.name + ': ' + p.count + (p.count === 1 ? ' session' : ' sessions') };
     }) : (function () { var shares = R.fairShares(ctx.machines); return R.machineSectors(ctx.machines, list).map(function (m) {
       var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
@@ -407,15 +443,21 @@
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
     var sectorCount = sectors.length;
-    var caption = list.length + (list.length === 1 ? ' session' : ' sessions') + (projects ? ' across ' : ' on ') + sectorCount + (projects ? (sectorCount === 1 ? ' project' : ' projects') : (sectorCount === 1 ? ' machine' : ' machines')) + ': ' + words.join(', ') + '. The closer to the centre, the less work is left.';
+    var caption = list.length + (list.length === 1 ? ' session' : ' sessions') + (projects ? ' across ' : ' on ') + sectorCount + (streams ? (sectorCount === 1 ? ' project or stream' : ' projects and streams') : projects ? (sectorCount === 1 ? ' project' : ' projects') : (sectorCount === 1 ? ' machine' : ' machines')) + ': ' + words.join(', ') + '. The closer to the centre, the less work is left.';
     var paused = blips.filter(function (b) { return b.paused; }).length;
     if (ctx.handsOff) caption += ' Hands off: ground stop.';
     if (paused) caption += ' ' + paused + ' paused project ' + (paused === 1 ? 'session.' : 'sessions.');
     caption += ' ' + sectors.map(function (sector) { return sector.description; }).filter(Boolean).join('. ');
     var coordinators = blips.filter(function (b) { return b.roleInfo.coordinator; }).length;
-    var head = R.panelHead({ count: list.length, noun: ['session', 'sessions'], sectors: sectorCount, sectorNoun: projects ? ['project', 'projects'] : ['machine', 'machines'], total: total,
+    var head = R.panelHead({ count: list.length, noun: ['session', 'sessions'], sectors: sectorCount, sectorNoun: streams ? ['sector', 'sectors'] : projects ? ['project', 'projects'] : ['machine', 'machines'], total: total,
       extras: [coordinators ? R.countWords(coordinators, 'coordinator', 'coordinators') : '', paused ? paused + ' paused' : '', ctx.handsOff ? 'Hands off' : ''] });
     return { blips: blips, sectors: sectors, caption: caption, head: head };
+  }
+
+  // streamSector is a session's sector in the Streams mode: its project and stream, its project, or no project.
+  function streamSector(s) {
+    if (!s.project_id) return 'no-project';
+    return s.stream ? s.project_id + '/' + s.stream.id : s.project_id;
   }
 
   // radarLegend explains the radar's marks with the radar's own drawing of each: who (the shapes of the roles), how it
@@ -463,7 +505,7 @@
     var opts = stored(key, { machine: '', project: '', provider: '', state: '', q: '', ended: false, nested: false });
     // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
     var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
-    var sectorMode = stored(key + '-sectors', { mode: 'machines' }).mode === 'projects' ? 'projects' : 'machines';
+    var sectorMode = ['projects', 'streams'].indexOf(stored(key + '-sectors', { mode: 'machines' }).mode) >= 0 ? stored(key + '-sectors', { mode: 'machines' }).mode : 'machines';
     var sectorButtons = {}, sectorControl = null, legend = null;
     var radar = null, radarBox = null, viewButtons = {};
     // ownerRows are the messages and launches that wait for the owner, which the radar's Needs attention lists first.
@@ -616,12 +658,12 @@
     // drawRadar shows the sessions the list would show on the radar, which keeps its canvas between draws.
     function drawRadar() {
       if (!radar) {
-        legend = radarLegend(sectorMode === 'projects');
+        legend = radarLegend(sectorMode !== 'machines');
         sectorControl = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Sectors' }, h('span', { text: 'Sectors' }));
-        ['machines', 'projects'].forEach(function (mode) {
-          sectorButtons[mode] = h('button', { type: 'button', class: 'chip', text: mode === 'projects' ? 'Projects' : 'Machines', 'data-sectors': mode, onclick: function () {
+        ['machines', 'projects', 'streams'].forEach(function (mode) {
+          sectorButtons[mode] = h('button', { type: 'button', class: 'chip', text: { machines: 'Machines', projects: 'Projects', streams: 'Streams' }[mode], 'data-sectors': mode, onclick: function () {
             sectorMode = mode; store(key + '-sectors', { mode: mode });
-            var nextLegend = radarLegend(mode === 'projects');
+            var nextLegend = radarLegend(mode !== 'machines');
             legend.replaceChildren.apply(legend, Array.from(nextLegend.childNodes));
             draw();
           } });
@@ -638,7 +680,11 @@
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
         radar.setOwnerItems(ownerRows);
       }
-      Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === sectorMode)); });
+      // Streams is offered while a shown session has a stream, and never chosen for the owner.
+      var streamed = visible().some(function (s) { return s.stream; });
+      sectorButtons.streams.hidden = !streamed;
+      var effective = sectorMode === 'streams' && !streamed ? 'projects' : sectorMode;
+      Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === effective)); });
       radar.setControls([controls, summary, sectorControl], [opts.q.trim(), opts.machine, !cfg.project && opts.project, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
       var data = radarBlips(visible(), ctx, sectorMode, sessions.length);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
@@ -647,7 +693,7 @@
         list.appendChild(radarBox);
         radar.attached();
       }
-      radar.update(data.blips, data.sectors, data.caption, { head: data.head, handsOff: ctx.handsOff, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
+      radar.update(data.blips, data.sectors, data.caption, { head: data.head, handsOff: ctx.handsOff, sectorLabel: { machines: 'Machine sectors', projects: 'Project sectors', streams: 'Stream sectors' }[effective] });
       if (composer) composer.refresh(false);
     }
 
@@ -803,12 +849,26 @@
       viewControls: modeControls,
       broadcast: broadcast,
       reload: load,
-      // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner.
-      setNotices: function (awaiting, approvals) { ownerRows = root.LabRadar.inboxRows(awaiting, approvals); if (radar) radar.setOwnerItems(ownerRows); },
+      // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner,
+      // and the windows the budget guard flags.
+      setNotices: function (awaiting, approvals, alerts) {
+        ownerRows = root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts));
+        if (radar) radar.setOwnerItems(ownerRows);
+      },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
+  }
+
+  // noticeWatches are the Live.watch options that reload the Sessions page's notices: messages and approvals, with a
+  // poll, and a subscription window's change only while guardOn() says a budget guard is on, since only then can the
+  // windows the guard flags change (console-api.md, "The radar").
+  function noticeWatches(guardOn) {
+    return [
+      { types: ['message.', 'approval.'], every: 30000 },
+      { types: ['usage.window'], match: function () { return guardOn(); } },
+    ];
   }
 
   function sessionsView(host) {
@@ -826,20 +886,25 @@
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 
-    function drawNotices(awaiting, approvals) {
+    function drawNotices(awaiting, approvals, alerts) {
       U.clear(notices);
-      root.LabRadar.inboxRows(awaiting, approvals).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
-      sessionsList.setNotices(awaiting, approvals);
+      root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
+      sessionsList.setNotices(awaiting, approvals, alerts);
     }
+    var guardOn = false;
     function loadNotices() {
       return Promise.all([
         API.inbox(1).then(function (r) { return r.awaiting || 0; }, function () { return 0; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
-      ]).then(function (r) { drawNotices(r[0], r[1]); });
+        // The windows the budget guard flags (coordinators.md, "Budget guard"): none while every guard is off.
+        API.budgetGuard().then(function (r) { guardOn = !!r.pace_guard; return r.alerts || []; }, function () { return []; }),
+      ]).then(function (r) { drawNotices(r[0], r[1], r[2]); });
     }
     loadNotices();
-    var stopNotices = Live.watch({ types: ['message.', 'approval.'], every: 30000 }, loadNotices);
-    return function () { sessionsList.stop(); stopNotices(); host.classList.remove('sessions-radar'); };
+    var watches = noticeWatches(function () { return guardOn; });
+    var stopNotices = Live.watch(watches[0], loadNotices);
+    var stopGuardNotices = Live.watch(watches[1], loadNotices);
+    return function () { sessionsList.stop(); stopNotices(); stopGuardNotices(); host.classList.remove('sessions-radar'); };
   }
 
   // --- one session ---
@@ -851,6 +916,7 @@
       case 'session.launch_failed': return [d.code, d.detail].filter(Boolean).join(': ');
       case 'session.stop_requested': return d.mode + (d.observed_confirmed ? ' (confirmed)' : '');
       case 'session.command_sent': case 'session.command_queued': case 'session.command_typed': return d.command || '';
+      case 'session.compaction_queued': return [d.command, d.context_used_tokens != null ? d.context_used_tokens + ' tokens, compacts at ' + d.threshold_tokens : '', d.trigger_reason ? 'after a session of its launch ' + (d.trigger_reason === 'ended' ? 'ended' : 'reported ' + d.trigger_reason.replace('_', ' ')) : ''].filter(Boolean).join(' · ');
       case 'session.command_replaced': case 'session.command_expired': return [d.command, d.reason].filter(Boolean).join(': ');
       case 'session.stopped': case 'session.ended': return d.end_reason || '';
       case 'session.launch_requested': return [d.provider, d.mode, d.branch, d.issue_ref || d.beads_issue, root.LabOverride.summary(d)].filter(Boolean).join(' · ');
@@ -937,6 +1003,8 @@
         ['Project', s.project_id ? UI.link('#/projects/' + s.project_id, project || U.shortId(s.project_id)) : ''],
         ['Provider', h('span', null, UI.providerBadge(s.provider), (s.model ? ' · ' + s.model : '') + (s.effort ? ' · ' + s.effort : ''))],
         ['Kind and role', s.kind + ' · ' + s.role],
+        ['Tier', tierLine(s) ? tierLine(s) + (s.tier_reason ? ' — ' + s.tier_reason : '') : ''],
+        ['Escalated from', s.escalated_from_lane_id ? UI.link('#/sessions/' + encodeURIComponent(s.escalated_from_lane_id), s.escalated_from || U.shortId(s.escalated_from_lane_id)) : ''],
         ['Launched over', root.LabOverride.launchedOver(events)],
         ['State', s.state + (s.state_reason ? ' (' + s.state_reason + ')' : '') + ' since ' + U.clock(s.state_at) + (s.stalled ? ' · stalled' : '')],
         ['Last activity', s.last_activity_at ? U.ago(s.last_activity_at) + ' ago' : ''],
@@ -998,6 +1066,6 @@
   root.LabSessions = {
     sessionsView: sessionsView, sessionList: sessionList, sessionView: sessionView, launchDialog: launchDialog, launchFields: launchFields, launchRequest: launchRequest, withOption: withOption, stopDialog: stopDialog,
     relaunchDialog: relaunchDialog, messageDialog: messageDialog, context: context, projectName: projectName, projectChip: projectChip, canAttach: canAttach,
-    radarBlips: radarBlips,
+    radarBlips: radarBlips, noticeWatches: noticeWatches,
   };
 })(window);

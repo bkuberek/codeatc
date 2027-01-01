@@ -288,10 +288,16 @@ var nextPID = 1000
 // launched starts a managed Claude Code session in a tmux pane, which can receive a message.
 func (r *rig) launched(m *machine, project, role, coordinator string) store.Session {
 	r.t.Helper()
+	return r.launchedIn(m, project, role, coordinator, "")
+}
+
+// launchedIn is launched into a stream of the project (its ID).
+func (r *rig) launchedIn(m *machine, project, role, coordinator, stream string) store.Session {
+	r.t.Helper()
 	nextPID++
 	s, created, err := r.st.CreateLaunch(r.ctx(), store.LaunchRequest{
 		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: project, Provider: store.ProviderClaude, Role: role,
-		Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(ownerLogin), CoordinatorLaneID: coordinator,
+		Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(ownerLogin), CoordinatorLaneID: coordinator, StreamID: stream,
 	})
 	if err != nil || !created {
 		r.t.Fatalf("create launch: created=%v err=%v", created, err)

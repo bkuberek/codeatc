@@ -93,10 +93,26 @@ type LabLaunch struct {
 	// "atc_launch {role}"). With Role, the machine and the provider are the role's unless named.
 	Role    string `json:"role,omitempty"`
 	ForLane string `json:"for_lane,omitempty"`
+	// Stream is a stream of the project, by slug, that the session works for (data-model.md, "Workstreams"): the
+	// project's coordinator may name any of its project's streams, or none. With ForLane the session takes the served
+	// lane's stream.
+	Stream string `json:"stream,omitempty"`
+	// Lead launches an on-demand lead of Stream instead of a worker: a session with the coordinator role scoped to the
+	// stream (coordinators.md, "Leads"). From a lead at lead_depth 3 it launches a sub-lead into the lead's own stream.
+	Lead bool `json:"lead,omitempty"`
 	// Override asks to launch over the machine's safeties, which only the owner's browser may: the console refuses
 	// it here with 403 forbidden, from a coordinator and from the owner at a shell alike (terminal.md, "Owner
 	// override"). It is a field so the refusal is said, not a silent drop of an unknown field.
 	Override bool `json:"override,omitempty"`
+	// Tier is the tier the launch takes its model and effort from (coordinators.md, "Tiers"): light, standard or deep;
+	// a worker launch that names none takes the project's default_tier. TierReason is the coordinator's one line on why.
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tier_reason,omitempty"`
+	// Escalates names the lane of a failed attempt this launch escalates to a higher tier (coordinators.md,
+	// "Escalation"), and Findings what that attempt tried, what failed and the last review's points, which the console
+	// puts at the end of the opening prompt.
+	Escalates string `json:"escalates,omitempty"`
+	Findings  string `json:"findings,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -106,6 +122,12 @@ func (l LabLaunch) Options() LaunchOptions {
 
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
+	if err := CheckTier(l.Tier, l.TierReason); err != nil {
+		return err
+	}
+	if err := CheckEscalation(l.Escalates, l.Findings, l.Role); err != nil {
+		return err
+	}
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
 		return err
 	}
@@ -125,6 +147,12 @@ func (l LabLaunch) Validate() error {
 		return errors.New("role is a slug of one of the project's roles")
 	case l.Role != "" && (l.Repository != "" || l.Directory != "" || l.Branch != "" || l.IssueRef != "" || l.BeadsIssue != ""):
 		return errors.New("a role's session runs in the role's home: name no repository, directory, branch or issue with role")
+	case l.Stream != "" && !ValidStreamSlug(l.Stream) && !ValidULID(l.Stream):
+		return errors.New("stream is the slug of one of the project's streams")
+	case l.Lead && (l.Role != "" || l.ForLane != ""):
+		return errors.New("a lead is a coordinator of its stream: name no role or for_lane with lead")
+	case l.Lead && l.Queue:
+		return errors.New("a lead is launched now or not at all: lead cannot be queued")
 	case l.ForLane != "" && l.Role == "":
 		return errors.New("for_lane goes with role")
 	case l.ForLane != "" && (len(l.ForLane) > 64 || strings.ContainsAny(l.ForLane, " \t\r\n\x00")):
@@ -637,6 +665,10 @@ type HostWindow struct {
 	Freshness   string   `json:"freshness"`
 	ResetsAt    int64    `json:"resets_at,omitempty"`
 	ObservedAt  int64    `json:"observed_at"`
+	// EvenPct is the window's pace: where use would be now on an even pace through the window, 1 − (resets_at −
+	// now) / window, as a percentage (coordinators.md, "Budget guard"). Null when the reading has no reset time or
+	// length, or is past its reset.
+	EvenPct *float64 `json:"even_pct"`
 }
 
 // ProjectSettings is the answer of PatternLabProject: a project's settings and limits as `atc_project` shows them,
@@ -654,13 +686,15 @@ type ProjectSettings struct {
 	Folders []ProjectFolder `json:"folders"`
 	// Roles are the project's roles by slug, with their addresses and live sessions (roles.md, "Routes"); atc_launch
 	// names an on-demand one in role.
-	Roles         []ProjectRole `json:"roles"`
-	TrackerKind   string        `json:"tracker_kind"`
-	TrackerRef    string        `json:"tracker_ref"`
-	MemoryKind    string        `json:"memory_kind"`
-	MemoryRef     string        `json:"memory_ref"`
-	BeadsDatabase string        `json:"beads_database,omitempty"`
-	EngramProject string        `json:"engram_project,omitempty"`
+	Roles []ProjectRole `json:"roles"`
+	// Streams are the project's streams in their order (data-model.md, "Workstreams"); atc_launch names one in stream.
+	Streams       []ProjectStream `json:"streams"`
+	TrackerKind   string          `json:"tracker_kind"`
+	TrackerRef    string          `json:"tracker_ref"`
+	MemoryKind    string          `json:"memory_kind"`
+	MemoryRef     string          `json:"memory_ref"`
+	BeadsDatabase string          `json:"beads_database,omitempty"`
+	EngramProject string          `json:"engram_project,omitempty"`
 	// Autonomy is manual, supervised or autonomous.
 	Autonomy string `json:"autonomy"`
 	Paused   bool   `json:"paused"`
@@ -671,11 +705,31 @@ type ProjectSettings struct {
 	ReviewPolicy string             `json:"review_policy"`
 	Coordinator  ProjectCoordinator `json:"coordinator"`
 	Limits       ProjectLimits      `json:"limits"`
+	// Tiers are the project's tiers and order of work (coordinators.md, "Tiers").
+	Tiers ProjectTiers `json:"tiers"`
 	// LiveWorkers and LaunchesLastHour are what the project uses of its limits now; PendingApprovals waits for the
 	// owner.
 	LiveWorkers      int `json:"live_workers"`
 	LaunchesLastHour int `json:"launches_last_hour"`
 	PendingApprovals int `json:"pending_approvals"`
+	// LiveLeads counts the project's live on-demand leads, sub-leads included, against max_leads.
+	LiveLeads int `json:"live_leads"`
+}
+
+// ProjectStream is one stream of a project as atc_project shows it: its scope, paths, notes file (a path in one of
+// the project's repositories or folders), lead and the address its workers report to.
+type ProjectStream struct {
+	Slug       string   `json:"slug"`
+	Name       string   `json:"name"`
+	ScopeKind  string   `json:"scope_kind"`
+	ScopeRef   string   `json:"scope_ref,omitempty"`
+	Paths      []string `json:"paths"`
+	NotesRoot  string   `json:"notes_root,omitempty"`
+	NotesPath  string   `json:"notes_path,omitempty"`
+	MaxWorkers *int     `json:"max_workers"`
+	Lead       string   `json:"lead"`
+	Address    string   `json:"address"`
+	Broadcast  string   `json:"broadcast"`
 }
 
 // ProjectFolder is one folder of a project as atc_project shows it, with its paths by machine name.
@@ -692,6 +746,8 @@ type ProjectFolder struct {
 
 // ProjectRole is one role of a project as atc_project shows it.
 type ProjectRole struct {
+	// Tier is the tier the role is bound to, empty when none (roles.md, "Tiers").
+	Tier                string               `json:"tier,omitempty"`
 	MachineChoice       string               `json:"machine_choice"`
 	Machine             string               `json:"machine"`
 	Slug                string               `json:"slug"`
@@ -755,6 +811,11 @@ type ProjectLimits struct {
 	LaunchesPerHour             int            `json:"launches_per_hour"`
 	MemoryFloorBytes            int64          `json:"memory_floor_bytes"`
 	WorkersPerMachine           map[string]int `json:"workers_per_machine"`
+	// LeadsAllowed, LeadDepth, MaxLeads and MaxLeadsPerStream bind atc_launch {lead} (coordinators.md, "Leads").
+	LeadsAllowed      bool `json:"leads_allowed"`
+	LeadDepth         int  `json:"lead_depth"`
+	MaxLeads          int  `json:"max_leads"`
+	MaxLeadsPerStream int  `json:"max_leads_per_stream"`
 }
 
 // ResolveIssue accepts the previous release's spelling until v0.3.0.

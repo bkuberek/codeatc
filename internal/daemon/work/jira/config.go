@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -13,6 +14,7 @@ import (
 
 var projectPattern = protocol.JiraProjectPattern
 var issuePattern = protocol.JiraIssuePattern
+var estimateFieldPattern = regexp.MustCompile(`^customfield_[0-9]{1,12}$`)
 
 // Config names a machine-local credential and the API base it is bound to.
 type Config struct {
@@ -20,6 +22,9 @@ type Config struct {
 	TokenFile  string            `json:"token_file"`
 	Deployment string            `json:"deployment"`
 	StateMap   map[string]string `json:"state_map,omitempty"`
+	// EstimateField is the issue field that holds the item's estimate, such as a story-point custom field
+	// (customfield_10016); empty reads no estimate (work.md, "Jira").
+	EstimateField string `json:"estimate_field,omitempty"`
 }
 
 // ParseConfig checks the Jira-specific configuration, including state overrides.
@@ -49,6 +54,9 @@ func (c Config) Validate(project string) error {
 	}
 	if c.Deployment != "cloud" && c.Deployment != "data_center" {
 		return errors.New("tracker_config.deployment: use cloud or data_center")
+	}
+	if c.EstimateField != "" && !estimateFieldPattern.MatchString(c.EstimateField) {
+		return errors.New("tracker_config.estimate_field: name a custom field, such as customfield_10016")
 	}
 	return (protocol.TrackerConfig{StateMap: c.StateMap}).Validate(protocol.TrackerBeads)
 }

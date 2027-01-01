@@ -42,8 +42,8 @@ Only a session with a lane asks. `atcd` identifies the caller from the socket's 
 
 The console routes the request when it stores it, in this order:
 
-1. **To the coordinator** (`at_coordinator`) when the asker has the role `worker` and a coordinator launched it (`coordinator_lane_id` is set), or, from release A7, holds one of its project's roles, whoever launched it ([roles.md](./roles.md#who-may-do-what)), and its project's `coordinator:<slug>` resolves to a live coordinator that can receive messages (`can_receive` of the [directory](./messaging.md#addressing)). The request records that coordinator's lane in `coordinator_lane_id`; it is the one coordinator that may answer or escalate it.
-2. **To the owner** (`at_owner`) otherwise: a coordinator's own request, a worker the owner or a schedule launched, a `driven` session, an observed session (with or without a project), and a worker whose project has no live coordinator that can receive.
+1. **To the coordinator** (`at_coordinator`) when the asker has the role `worker` and a coordinator launched it (`coordinator_lane_id` is set), or, from release A7, holds one of its project's roles, whoever launched it ([roles.md](./roles.md#who-may-do-what)), and a live coordinator that can receive messages (`can_receive` of the [directory](./messaging.md#addressing)) answers for it: for an asker with a stream ([data-model.md, "Workstreams"](./data-model.md#workstreams)), the stream's own live coordinator (slice W3 of [proposal 0012](../proposals/0012-workstreams.md)), as `coordinator:<slug>/<stream>` resolves it, when one is live and can receive; otherwise, and for an asker without a stream, the project's, as `coordinator:<slug>` resolves it (a stream's coordinator is never the project's). The request records that coordinator's lane in `coordinator_lane_id`; it is the one coordinator that may answer or escalate it.
+2. **To the owner** (`at_owner`) otherwise: a coordinator's own request, a worker the owner or a schedule launched, a `driven` session, an observed session (with or without a project), and a worker whose project has no live coordinator that can receive (a worker of a stream whose own coordinator and project's coordinator are both missing or cannot receive).
 
 A coordinator's request never goes to another coordinator, and no request goes to another project.
 
@@ -188,7 +188,7 @@ The console escalates by itself (`escalated_by` `system`) every request `at_coor
 | Reason | When |
 |---|---|
 | `coordinator_ended` | A generation of the coordinator's lane ends (an end, a stop, a `/clear`, a restart by the console): a message it had not read is refused with `generation_ended`, and a fresh conversation does not know the request |
-| `coordinator_changed` | The coordinator is released, the project adopts another, or the project goes to `manual` |
+| `coordinator_changed` | The coordinator is released, the project adopts another, or the project goes to `manual`; for a stream's coordinator (slice W3b of [proposal 0012](../proposals/0012-workstreams.md)), the stream's coordinator is released, replaced or let go. A change of the project's coordinator leaves the requests at a stream's coordinator alone |
 | `undelivered` | The request's message to the coordinator is `refused` (the coordinator never had it) |
 
 The owner's copy reads `Escalated by the console: the coordinator ended before answering.`, `… the project's coordinator changed.` or `… the request could not be delivered to the coordinator.`

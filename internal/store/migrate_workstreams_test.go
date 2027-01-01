@@ -37,6 +37,7 @@ func TestTheWorkstreamsMigrationKeepsProjectsAndSessions(t *testing.T) {
 	}
 	// The project queries read the stream settings: add them for the rows, and drop them before the migration.
 	laterStreamColumns(t, st, true)
+	laterColumnsAfterStreams(t, st, true)
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -67,6 +68,7 @@ func TestTheWorkstreamsMigrationKeepsProjectsAndSessions(t *testing.T) {
 		before = append(before, got)
 	}
 	laterStreamColumns(t, st, false)
+	laterColumnsAfterStreams(t, st, false)
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

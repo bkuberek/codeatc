@@ -315,7 +315,8 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .radar-attention-owner-item .work-answer { margin: 0; }
 .radar-attention-text { display: grid; min-width: 0; }
 .radar-attention-name { font: 600 13px/1.3 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.radar-attention-owner .radar-attention-name { font-family: inherit; }
+/* An owner row's sentence wraps, so a phone shows all of it: a budget row ends with its level and use. */
+.radar-attention-owner .radar-attention-name { font-family: inherit; white-space: normal; overflow-wrap: anywhere; }
 .radar-attention-text .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .radar-reading { order: 2; }
 .radar-reading > summary { cursor: pointer; min-height: 38px; padding-top: 8px; }
@@ -336,6 +337,8 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .radar-card .rc-bar { height: 5px; margin-top: 4px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .radar-card .rc-bar span { display: block; height: 100%; width: var(--rc-pct, 0%); background: var(--ok); }
 .radar-card .rc-note { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line-strong); color: var(--ink-2); overflow-wrap: anywhere; }
+/* The tier a session was launched at, with its model and effort (coordinators.md, "Tiers"). */
+.radar-card .rc-tier { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
 .radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .radar-card .rc-facts dt { color: var(--muted); }
 .radar-card .rc-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

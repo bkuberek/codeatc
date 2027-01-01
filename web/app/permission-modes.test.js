@@ -189,3 +189,31 @@ test('the Launch dialog prefills a Codex pair, follows its provider menu and sen
   mode.value = '';
   assert.ok(!('permission_mode' in S.launchRequest(group.values())));
 });
+
+test('the Launch dialog offers a project\'s streams by ID, and leaves the field out for a project without', () => {
+  const { S, UI } = load();
+  const projects = [
+    { slug: 'shop', name: 'Shop', streams: [{ id: 'S1', slug: 'billing', name: 'Billing' }, { id: 'S2', slug: 'web', name: 'Web' }] },
+    { slug: 'docs', name: 'Docs', streams: [] },
+  ];
+  const ctx = { machines: [{ name: 'alpha', reachable: true }], projects };
+  const group = UI.fieldGroup(S.launchFields(ctx, { machine: 'alpha', project: 'shop', provider: 'claude' }));
+  const stream = group.node.querySelector('select[name="stream"]');
+  assert.deepStrictEqual(values(stream), ['', 'S1', 'S2']);
+  assert.ok(!('stream' in S.launchRequest(group.values())), 'No stream sends none');
+  stream.value = 'S1';
+  assert.strictEqual(S.launchRequest(group.values()).stream, 'S1');
+  const plain = UI.fieldGroup(S.launchFields(ctx, { machine: 'alpha', project: 'docs', provider: 'claude' }));
+  assert.strictEqual(plain.node.querySelector('select[name="stream"]'), null);
+  assert.ok(!('stream' in S.launchRequest(plain.values())));
+});
+
+test('a schedule\'s Launch tab offers no stream, which a schedule\'s launch does not take', () => {
+  const { S, UI } = load();
+  const X = require('./schedules.js');
+  const ctx = { machines: [{ name: 'alpha', reachable: true }], projects: [{ slug: 'shop', name: 'Shop', streams: [{ id: 'S1', slug: 'billing', name: 'Billing' }] }] };
+  const group = UI.fieldGroup(S.launchFields(ctx, { machine: 'alpha', project: 'shop', provider: 'claude' }, X.LAUNCH_FIELDS));
+  assert.strictEqual(group.node.querySelector('select[name="stream"]'), null);
+  assert.strictEqual(group.node.querySelector('select[name="role"]'), null);
+  assert.ok(!('stream' in S.launchRequest(group.values())));
+});

@@ -95,7 +95,7 @@ func TestAStreamRefusesWhatTheSpecDoesNotTake(t *testing.T) {
 		"no scope and no paths":        {p.ID, store.NewStream{Name: "Empty"}},
 		"a reserved slug":              {p.ID, store.NewStream{Slug: "owner", Name: "Owner", Paths: []string{"a/"}}},
 		"a slug of the wrong shape":    {p.ID, store.NewStream{Slug: "Billing", Name: "Billing", Paths: []string{"a/"}}},
-		"a lead before W3":             {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: protocol.StreamLeadStanding}},
+		"an unknown lead":              {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: "sometimes"}},
 		"a name on two lines":          {p.ID, store.NewStream{Name: "a\nb", Paths: []string{"a/"}}},
 		"a tracker project not UUID":   {p.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: "billing"}},
 		"a tracker project, no Linear": {plain.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: billingUUID}},
@@ -308,8 +308,8 @@ func TestStreamSettingsAreValidated(t *testing.T) {
 	}
 }
 
-// streamColumns are the project columns migration 0055 adds, which the project queries read: a test that runs the
-// store on an older schema adds them first and drops them before it migrates on.
+// streamColumns are the columns migration 0055 adds that the store's queries read, the project's settings and
+// sessions.stream_id: a test that runs the store on an older schema adds them first and drops them before it migrates on.
 func streamColumns(st *store.Store, add bool) []string {
 	skip := "TEXT[] NOT NULL DEFAULT '{}'"
 	if st.Backend() == "sqlite" {
@@ -328,6 +328,13 @@ func streamColumns(st *store.Store, add bool) []string {
 			out = append(out, "ALTER TABLE projects DROP COLUMN "+c[0])
 		}
 	}
+	// The session queries read sessions.stream_id, which launches write from slice W2.
+	// They read sessions.lead too, which launches write from slice W4 (migration 0059).
+	if add {
+		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT", "ALTER TABLE sessions ADD COLUMN lead SMALLINT NOT NULL DEFAULT 0")
+	} else {
+		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id", "ALTER TABLE sessions DROP COLUMN lead")
+	}
 	return out
 }
 
@@ -335,6 +342,29 @@ func streamColumns(st *store.Store, add bool) []string {
 func laterStreamColumns(t *testing.T, st *store.Store, add bool) {
 	t.Helper()
 	for _, q := range streamColumns(st, add) {
+		if err := st.RawExec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// columnsAfterStreams are the columns that migrations after 0055 add, which the store's queries read: the
+// workstreams migration test, which stops before 0055, adds them with streamColumns and drops them before it migrates.
+var columnsAfterStreams = []struct{ table, name, def string }{
+	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},  // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"}, // 0057
+	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},   // 0057
+	{"sessions", "escalated_from_lane_id", "TEXT"},          // 0058: no foreign key, so it drops on SQLite
+}
+
+// laterColumnsAfterStreams adds or drops columnsAfterStreams.
+func laterColumnsAfterStreams(t *testing.T, st *store.Store, add bool) {
+	t.Helper()
+	for _, c := range columnsAfterStreams {
+		q := "ALTER TABLE " + c.table + " DROP COLUMN " + c.name
+		if add {
+			q = "ALTER TABLE " + c.table + " ADD COLUMN " + c.name + " " + c.def
+		}
 		if err := st.RawExec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}

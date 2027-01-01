@@ -11,6 +11,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/checkouts"
+	"github.com/bkuberek/codeatc/internal/console/economy"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -80,6 +81,10 @@ type ProjectView struct {
 	MaxLeadsPerStream    int          `json:"max_leads_per_stream"`
 	StandingLeadsAllowed bool         `json:"standing_leads_allowed"`
 	Streams              []StreamView `json:"streams"`
+	// Economy is the economy settings in effect, each key at its value or its default, and EconomyDefaults the
+	// defaults beside them (data-model.md, "Projects"; messaging.md, "Digest").
+	Economy         store.Economy `json:"economy"`
+	EconomyDefaults store.Economy `json:"economy_defaults"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -262,6 +267,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		StreamsFromTracker: p.StreamsFromTracker, StreamSkip: nonNilStrings(p.StreamSkip), LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth,
 		MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream, StandingLeadsAllowed: p.StandingLeadsAllowed, Streams: []StreamView{},
 		DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
+		Economy: p.EconomySettings(), EconomyDefaults: store.ParseEconomy(nil),
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -461,6 +467,8 @@ type projectInput struct {
 	MaxLeads             *int      `json:"max_leads"`
 	MaxLeadsPerStream    *int      `json:"max_leads_per_stream"`
 	StandingLeadsAllowed *bool     `json:"standing_leads_allowed"`
+	// Economy is a merge patch of the economy settings: a key replaces its value, and null returns it to its default.
+	Economy *json.RawMessage `json:"economy"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -686,6 +694,9 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		SubscriptionCeilingPct: deref(in.SubscriptionCeilingPct), ClaudePermissionMode: deref(in.ClaudePermissionMode),
 		CodexPermissionMode: deref(in.CodexPermissionMode), Color: deref(in.Color), TrackerConfig: deref(in.TrackerConfig),
 	}
+	if err := m.newProjectDefaults(ctx, &p, in.Economy); err != nil {
+		return err
+	}
 	trackerMachine, err := m.trackerMachineID(ctx, in)
 	if err != nil {
 		return err
@@ -739,7 +750,12 @@ func (m *Module) writeProject(w http.ResponseWriter, r *http.Request, status int
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, status, map[string]any{"project": v})
+	// The presets of the Models and tiers panel ride along, so the settings page needs no request of its own for them.
+	presets, err := economy.Default()
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, status, map[string]any{"project": v, "economy_presets": presets})
 	return nil
 }
 
@@ -814,6 +830,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		MaxLeads: in.MaxLeads, MaxLeadsPerStream: in.MaxLeadsPerStream, StandingLeadsAllowed: in.StandingLeadsAllowed,
 		DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
+		Economy:       in.Economy,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err
@@ -883,6 +900,9 @@ func (m *Module) removeProject(w http.ResponseWriter, r *http.Request, owner con
 			return err
 		}
 	} else if err := m.stopCoordinator(ctx, p, store.OwnerActor(owner.Login)); err != nil {
+		return err
+	}
+	if err := m.endStreamCoordinators(ctx, p, store.OwnerActor(owner.Login)); err != nil {
 		return err
 	}
 	m.settleNotices(ctx)
@@ -996,4 +1016,38 @@ func briefGeneration(ctx context.Context, q *store.Queries, p store.Project) int
 		}
 	}
 	return generation
+}
+
+// newProjectDefaults gives a new project the console's defaults for new projects (console-api.md, "Settings"): its
+// economy settings start as new_project_economy, with the request's economy patch on top, and its idle stop, when the
+// request names none, is new_project_stop_idle_workers_after_minutes.
+func (m *Module) newProjectDefaults(ctx context.Context, p *store.NewProject, patch *json.RawMessage) error {
+	settings, err := m.st.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	var changes json.RawMessage
+	if patch != nil {
+		changes = *patch
+	}
+	economy, err := store.MergeEconomy(json.RawMessage(settings.NewProjectEconomy), changes)
+	if err != nil {
+		return err
+	}
+	p.Economy = economy
+	if p.StopIdleWorkersAfterMinutes == nil {
+		idle := settings.NewProjectStopIdleMinutes
+		p.StopIdleWorkersAfterMinutes = &idle
+	}
+	return nil
+}
+
+// economyPresets is `GET /v1/economy/presets`: the embedded presets file of the Models and tiers panel.
+func (m *Module) economyPresets(w http.ResponseWriter, _ *http.Request, _ console.Owner) error {
+	f, err := economy.Default()
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, f)
+	return nil
 }
