@@ -631,7 +631,8 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		Options, ReferenceOptions, ReferenceRows int
 		Samples, Reference                       []float64
 		Changed, ChangedReference                []float64
-		Kept, PlacedEach                         bool
+		Zoomed, ZoomedReference                  []float64
+		Kept, PlacedEach, ZoomPlaced             bool
 	}
 	got, err := chromedp.Run(ctx, evaluate[timing](`(async function(){
         var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
@@ -689,7 +690,18 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
             else { changed.push(measure(radar)); changedReferences.push(measure(reference)); }
             if (r.placements() !== before + 1) placedEach = false;
         }
+        // Zooming in a step at a time to 4x and fitting again works the places out for the zoom's screen scale (G51).
+        var zoomed = [], zoomedReferences = [], scopeEl = r.node.querySelector('.radar-scope'), zoomPlaced = false;
+        function zoomKey(k) { return function () { scopeEl.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); }; }
+        for (var zc = 0; zc < `+strconv.Itoa(sampleCount)+`; zc++) {
+            await frame();
+            var step = zoomKey(zc % 5 === 4 ? '0' : '+'), placedBefore = r.placements();
+            if (zc % 2) { zoomedReferences.push(measure(reference)); zoomed.push(measure(step)); }
+            else { zoomed.push(measure(step)); zoomedReferences.push(measure(reference)); }
+            if (r.placements() > placedBefore) zoomPlaced = true;
+        }
         var result = { Samples: samples, Reference: references, Changed: changed, ChangedReference: changedReferences, Kept: kept, PlacedEach: placedEach,
+            Zoomed: zoomed, ZoomedReference: zoomedReferences, ZoomPlaced: zoomPlaced,
             Options: r.node.querySelectorAll('[role=option]').length,
             ReferenceOptions: rows.querySelectorAll('[role=option]').length,
             ReferenceRows: rows.querySelectorAll('button').length };
@@ -699,7 +711,7 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || len(got.Changed) != sampleCount || len(got.ChangedReference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
+	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || len(got.Changed) != sampleCount || len(got.ChangedReference) != sampleCount || len(got.Zoomed) != sampleCount || len(got.ZoomedReference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
 		t.Fatalf("incomplete performance samples: %+v", got)
 	}
 	if !got.Kept || !got.PlacedEach {
@@ -739,6 +751,15 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	t.Logf("1,000-blip update with one blip moved, placed from scratch: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Changed), slices.Max(got.Changed), got.Changed, got.ChangedReference, changedBudget, changedRatio)
 	if budgets && changedRatio > 1 {
 		t.Errorf("1,000 blips with one moved: budget ratio %.3f, want at most 1", changedRatio)
+	}
+	if !got.ZoomPlaced {
+		t.Errorf("zooming a thousand blips works their places out for the zoom (G51)")
+	}
+	zoomedBudget := max(100.0, 2*median(got.ZoomedReference))
+	zoomedRatio := median(got.Zoomed) / zoomedBudget
+	t.Logf("1,000-blip zoom step, placed for the zoom: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Zoomed), slices.Max(got.Zoomed), got.Zoomed, got.ZoomedReference, zoomedBudget, zoomedRatio)
+	if budgets && zoomedRatio > 1 {
+		t.Errorf("1,000 blips zooming: budget ratio %.3f, want at most 1", zoomedRatio)
 	}
 	frameRate := func() float64 {
 		rate, err := chromedp.Run(ctx, evaluate[float64](`(async function () {
