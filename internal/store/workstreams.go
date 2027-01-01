@@ -96,8 +96,8 @@ func checkStreamShape(p Project, s Stream) error {
 		return protocol.Invalid("a stream's name is 1 to %d bytes on one line", protocol.MaxStreamName)
 	case s.Lead != protocol.StreamLeadNone && s.Lead != protocol.StreamLeadStanding && s.Lead != protocol.StreamLeadOnDemand:
 		return protocol.Invalid("a stream's lead is none, standing or on_demand")
-	case s.MaxWorkers != nil && (*s.MaxWorkers < 0 || *s.MaxWorkers > 20):
-		return protocol.Invalid("a stream's max_workers is from 0 to 20, or empty for the project's cap alone")
+	case s.MaxWorkers != nil && *s.MaxWorkers < 0:
+		return protocol.Invalid("a stream's max_workers is a whole number from 0, or empty for the project's cap alone")
 	case len(s.Paths) > protocol.MaxStreamPaths:
 		return protocol.Invalid("a stream owns at most %d paths", protocol.MaxStreamPaths)
 	}
@@ -361,6 +361,9 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 		if err := checkStreamShape(p, s); err != nil {
 			return err
 		}
+		if err := q.checkStreamCapCeiling(ctx, s.MaxWorkers); err != nil {
+			return err
+		}
 		if err := checkStandingLead(p, s.Lead); err != nil {
 			return err
 		}
@@ -398,6 +401,19 @@ func (q *Queries) CreateStream(ctx context.Context, projectID string, n NewStrea
 		return q.emit(ctx, by, protocol.EventStreamCreated, Subject{SubjectProject, projectID}, streamData(out))
 	})
 	return out, err
+}
+
+// checkStreamCapCeiling refuses a stream's new cap above the project_worker_cap_max setting, as a project's is
+// (data-model.md, "Workstreams"); nil, the project's cap alone, always fits.
+func (q *Queries) checkStreamCapCeiling(ctx context.Context, n *int) error {
+	if n == nil {
+		return nil
+	}
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	return checkWorkerCapCeiling(settings, "a stream's max_workers", *n)
 }
 
 // CreateTrackerStreams makes a stream of each tracker project, in one transaction, as streams_from_tracker create
@@ -630,6 +646,12 @@ func (q *Queries) UpdateStream(ctx context.Context, id string, u StreamUpdate, b
 		if len(cols) > 0 {
 			if err := checkStreamShape(p, next); err != nil {
 				return err
+			}
+			// Only a new cap must fit the ceiling: one the stream holds above a lowered setting stays.
+			if !equalIntPtr(next.MaxWorkers, cur.MaxWorkers) {
+				if err := q.checkStreamCapCeiling(ctx, next.MaxWorkers); err != nil {
+					return err
+				}
 			}
 			if err := q.checkStreamRefs(ctx, p, next); err != nil {
 				return err

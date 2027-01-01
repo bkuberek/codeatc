@@ -181,7 +181,7 @@ func (in streamInput) maxWorkers() (value *int, unset bool, err error) {
 	}
 	var n int
 	if err := json.Unmarshal(in.MaxWorkers, &n); err != nil {
-		return nil, false, protocol.Invalid("max_workers is a number from 0 to 20, or null for the project's cap alone")
+		return nil, false, protocol.Invalid("max_workers is a whole number from 0 to the %s setting, or null for the project's cap alone", store.SettingProjectWorkerCapMax)
 	}
 	return &n, false, nil
 }

@@ -164,6 +164,9 @@ type SettingsValues struct {
 	// NewProjectStopIdleMinutes its idle stop (console-api.md, "Settings").
 	NewProjectEconomy         store.Economy `json:"new_project_economy"`
 	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
+	// ProjectWorkerCapMax is the most workers a project may allow, the ceiling of a new max_workers (console-api.md,
+	// "Settings").
+	ProjectWorkerCapMax int `json:"project_worker_cap_max"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -182,6 +185,7 @@ type SettingDefaults struct {
 	AutoPlacement             bool          `json:"auto_placement"`
 	NewProjectEconomy         store.Economy `json:"new_project_economy"`
 	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
+	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -226,6 +230,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)), NewProjectStopIdleMinutes: s.NewProjectStopIdleMinutes,
+			ProjectWorkerCapMax: s.ProjectWorkerCapMax,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -233,6 +238,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(nil), NewProjectStopIdleMinutes: def.NewProjectStopIdleMinutes,
+			ProjectWorkerCapMax: def.ProjectWorkerCapMax,
 		},
 		EconomyPresets: presets,
 		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -351,6 +357,12 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		n, ok := jsonInt(raw, store.MaxStopIdleWorkersAfterMinutes)
 		if !ok {
 			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxStopIdleWorkersAfterMinutes)
+		}
+		return int(n), nil
+	case store.SettingProjectWorkerCapMax:
+		n, ok := jsonInt(raw, store.MaxProjectWorkerCapMax)
+		if !ok || n < 1 {
+			return nil, protocol.Invalid("%s is an integer from 1 to %d", key, store.MaxProjectWorkerCapMax)
 		}
 		return int(n), nil
 	case store.SettingNewProjectEconomy:

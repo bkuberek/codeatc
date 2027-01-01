@@ -33,12 +33,16 @@ const (
 	// slice E6; console-api.md, "Settings"): the economy settings and the idle stop a new project starts with.
 	SettingNewProjectEconomy  = "new_project_economy"
 	SettingNewProjectStopIdle = "new_project_stop_idle_workers_after_minutes"
+	// SettingProjectWorkerCapMax is the most workers a project may allow: the ceiling of a new max_workers of a project
+	// or a stream (data-model.md, "Projects"). It bounds nothing a launch reads.
+	SettingProjectWorkerCapMax = "project_worker_cap_max"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
 	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingNewProjectEconomy, SettingNewProjectStopIdle,
+	SettingProjectWorkerCapMax,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -55,6 +59,10 @@ const (
 	// its bound, a week.
 	DefaultStopIdleWorkersAfterMinutes = 30
 	MaxStopIdleWorkersAfterMinutes     = 10080
+	// DefaultProjectWorkerCapMax is the ceiling of a project's max_workers when no row is stored, the bound the schema
+	// held before migration 0061; MaxProjectWorkerCapMax is the largest ceiling the setting takes.
+	DefaultProjectWorkerCapMax = 20
+	MaxProjectWorkerCapMax     = 1000
 )
 
 // timeZoneLockKey serializes first-start zone settlement.
@@ -89,13 +97,16 @@ type Settings struct {
 	NewProjectEconomy string
 	// NewProjectStopIdleMinutes is the stop_idle_workers_after_minutes of a new project that names none.
 	NewProjectStopIdleMinutes int
+	// ProjectWorkerCapMax is the most workers a project, or a stream of one, may allow: a new max_workers above it is
+	// refused, and a stored one above it stays.
+	ProjectWorkerCapMax int
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes}
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -626,6 +637,11 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxStopIdleWorkersAfterMinutes {
 			return invalid("%s is an integer from 0 to %d", key, MaxStopIdleWorkersAfterMinutes)
 		}
+	case SettingProjectWorkerCapMax:
+		n, ok := v.(int)
+		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
+			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
+		}
 	default:
 		return invalid("%s is not a setting", key)
 	}
@@ -641,7 +657,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap, SettingNewProjectStopIdle:
+	case SettingDefaultWorkerCap, SettingNewProjectStopIdle, SettingProjectWorkerCapMax:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
@@ -709,6 +725,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.NewProjectStopIdleMinutes = def.NewProjectStopIdleMinutes
 		if v != nil {
 			s.NewProjectStopIdleMinutes = v.(int)
+		}
+	case SettingProjectWorkerCapMax:
+		s.ProjectWorkerCapMax = def.ProjectWorkerCapMax
+		if v != nil {
+			s.ProjectWorkerCapMax = v.(int)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""

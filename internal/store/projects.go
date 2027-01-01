@@ -180,9 +180,18 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 				return err
 			}
 		}
-		maxWorkers := DefaultMaxWorkers
+		// A new project's cap fits the project_worker_cap_max setting: a named one is checked, and the default is lowered
+		// to a ceiling below it (data-model.md, "Projects").
+		settings, err := q.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
+		maxWorkers := min(DefaultMaxWorkers, settings.ProjectWorkerCapMax)
 		if p.MaxWorkers != nil {
 			maxWorkers = *p.MaxWorkers
+			if err := checkWorkerCapCeiling(settings, "max_workers", maxWorkers); err != nil {
+				return err
+			}
 		}
 		launchesPerHour := DefaultLaunchesPerHour
 		if p.LaunchesPerHour != nil {
@@ -476,6 +485,17 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 			return fmt.Errorf("store: update project: %w", err)
 		}
 		out = cur
+		// Only a new cap must fit the ceiling: a stored one above a lowered setting stays, and a patch that names it as it
+		// is still saves its other fields (data-model.md, "Projects").
+		if u.MaxWorkers != nil && *u.MaxWorkers != cur.MaxWorkers {
+			settings, err := q.GetSettings(ctx)
+			if err != nil {
+				return err
+			}
+			if err := checkWorkerCapCeiling(settings, "max_workers", *u.MaxWorkers); err != nil {
+				return err
+			}
+		}
 		set := u.clause(cur)
 		if u.Economy != nil {
 			merged, err := MergeEconomy(cur.Economy, *u.Economy)
@@ -511,6 +531,16 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 		return q.emit(ctx, OwnerActor(by), "project.updated", Subject{SubjectProject, id}, set.changed)
 	})
 	return out, err
+}
+
+// checkWorkerCapCeiling refuses a worker cap above the project_worker_cap_max setting, naming the field and the
+// setting (data-model.md, "Projects"). It is for a new value only: the caller leaves out a cap the row already holds.
+func checkWorkerCapCeiling(s Settings, field string, n int) error {
+	if n > s.ProjectWorkerCapMax {
+		return protocol.Invalid("%s is at most %d, the %s setting (Most workers a project may allow, in Settings)",
+			field, s.ProjectWorkerCapMax, SettingProjectWorkerCapMax)
+	}
+	return nil
 }
 
 // SetCoordinatorLane records a coordinator session the console launched as the
