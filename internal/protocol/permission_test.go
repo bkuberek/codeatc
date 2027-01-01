@@ -186,3 +186,16 @@ func TestLabLaunchPermissionMode(t *testing.T) {
 		}
 	}
 }
+
+// Codex 0.180.0's `codex --help` takes -a with on-request and never only: untrusted, and on-failure before it, are
+// gone, so a pair that names one would fail the launch in the CLI. Every sandbox pairs with the two it takes.
+func TestCodexApprovalPoliciesAreTheOnesTheCLITakes(t *testing.T) {
+	for _, sandbox := range []string{"read-only", "workspace-write", "danger-full-access"} {
+		for approval, want := range map[string]bool{"on-request": true, "never": true, "untrusted": false, "on-failure": false} {
+			mode := sandbox + ":" + approval
+			if got := protocol.ValidPermissionMode(protocol.ProviderCodex, mode); got != want {
+				t.Errorf("codex %s valid=%v, want %v", mode, got, want)
+			}
+		}
+	}
+}

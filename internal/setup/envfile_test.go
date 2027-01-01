@@ -124,9 +124,10 @@ func TestAnEnvFileIsWrittenPrivatelyAndOnlyWhenItChanges(t *testing.T) {
 		t.Error("the file was written again")
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Errorf("the directory holds %d files: a temporary file was left", len(entries))
+	if len(entries) != 2 || entries[0].Name() != ".pending-apply" || entries[1].Name() != "env" {
+		t.Error("the directory must contain only the env file and its pending-apply marker")
 	}
+	mode(t, filepath.Join(dir, ".pending-apply"), 0o600)
 	out, err := exec.Command("/bin/sh", "-c", `set -a; . "$0"; set +a; printf %s "$ATC_PROBE"`, path).Output()
 	if err != nil || string(out) != value {
 		t.Errorf("the shell read %q (%v)", out, err)

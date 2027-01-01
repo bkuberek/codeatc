@@ -38,19 +38,21 @@ test('the notes of a status are the reasons and then the report warnings', () =>
   assert.equal(F.notesOf(machine({ warnings: undefined })).count, 0);
 });
 
-test('the meters are CPU, memory and disk used, marked by their reasons, with load only while it has one', () => {
+test('the meters are CPU, memory and disk used, marked by their reasons, with the load of the report', () => {
   const ok = F.meters(machine());
   assert.equal(ok.muted, false);
-  assert.equal(ok.load, null);
+  assert.equal(ok.load, null, 'no report, no load');
   assert.deepEqual(ok.list.map((t) => [t.key, t.text, t.pct, t.mark]), [['cpu', '18%', 18.4, ''], ['memory', '40%', 40, ''], ['disk', '19%', 18.8, '']]);
-  assert.equal(ok.list[0].title, 'CPU 18% used · load 0.12 per core');
+  assert.equal(ok.list[0].title, 'CPU 18% used');
+  const loaded = F.meters(machine({ report: { machine: { cores: 8, load_1: 2, load_5: 1, load_15: 1 } } }));
+  assert.equal(loaded.load.text, '0.3× ok');
+  assert.equal(loaded.list[0].title, 'CPU 18% used · CPU load 0.3 per thread, ok');
   assert.equal(ok.list[2].title, 'Disk 19% used, 81% free on the fullest volume');
 
   const hot = F.meters(machine({ health: { state: 'critical', readings: readings({ load_per_core: 3.2, memory_used_pct: 92.1, disk_free_pct_min: 4 }), reasons: [
     reason('load_high', 'critical', 'load', 'Load 3.20 per core.'), reason('memory_available_low', 'warning', 'memory', 'Memory low.'),
     reason('disk_free_low', 'critical', 'disk', 'Disk low.', '/home/user'),
   ] } }));
-  assert.deepEqual(hot.load, { text: 'load 3.20', mark: 'critical' });
   assert.deepEqual(hot.list.map((t) => t.text + ':' + t.mark), ['18%:', '92%:warning', '96%:critical']);
 });
 
@@ -59,6 +61,7 @@ test('a reading that is null is a dash with no bar, and an unknown state mutes t
   assert.equal(m.muted, true);
   assert.deepEqual(m.list.map((t) => [t.text, t.pct]), [['—', null], ['40%', 40], ['—', null]]);
   assert.equal(m.list[0].title, 'CPU not reported');
+  assert.equal(m.load, null, 'no load reported, no load shown');
   assert.deepEqual(F.meters({}).list.map((t) => t.text), ['—', '—', '—']);
 });
 
@@ -91,13 +94,33 @@ test('a chip has the provider, the short label, the full account as its title an
     { provider: 'codex', subscription_id: 's2', name: 'dev@example.org', manual: true },
     { provider: 'codex', subscription_id: 's3', name: null, manual: false },
   ] });
-  assert.deepEqual(F.providerChips(m, windows), [
-    { provider: 'claude', label: 'example.com', full: 'Claude Code: user@example.com · weekly 61%', weekly: { pct: 61.4, atLeast: false }, kind: 'ok' },
-    { provider: 'codex', label: 'example.org', full: 'Codex: dev@example.org (manual) · weekly at least 96%', weekly: { pct: 96, atLeast: true }, kind: 'bad' },
-    { provider: 'codex', label: 'Unattributed', full: 'Codex: Unattributed', weekly: null, kind: '' },
+  assert.deepEqual(F.providerChips(m, windows).map(({ details, ...c }) => c), [
+    { provider: 'claude', label: 'example.com', use: '61%', full: 'Claude Code: user@example.com · weekly 61%', weekly: { pct: 61.4, atLeast: false }, kind: 'ok', version: '' },
+    { provider: 'codex', label: 'example.org', use: '96%', full: 'Codex: dev@example.org (manual) · weekly at least 96%', weekly: { pct: 96, atLeast: true }, kind: 'bad', version: '' },
+    { provider: 'codex', label: 'Unattributed', use: '', full: 'Codex: Unattributed', weekly: null, kind: '', version: '' },
   ]);
   assert.equal(F.weeklyOf(windows, 'claude', null), null);
   assert.deepEqual(F.providerChips(machine({ subscriptions: undefined }), []), []);
+});
+
+test('a chip carries its provider CLI version from the last report, and none when it is unknown', () => {
+  const m = machine({
+    subscriptions: [
+      { provider: 'claude', subscription_id: 's1', name: 'user@example.com', manual: false },
+      { provider: 'codex', subscription_id: 's2', name: 'dev@example.org', manual: false },
+    ],
+    providers: [
+      { provider: 'claude', present: true, version: '2.1.353', sign_in: 'signed_in' },
+      { provider: 'codex', present: true, sign_in: 'unknown' },
+    ],
+  });
+  const chips = F.providerChips(m, []);
+  assert.deepEqual(chips.map((c) => c.version), ['2.1.353', '']);
+  assert.equal(chips[0].details[2], 'CLI 2.1.353');
+  assert.equal(chips[1].details[2], 'CLI version unknown');
+  const gone = machine({ subscriptions: m.subscriptions, providers: [{ provider: 'claude', present: false, version: '2.1.353', sign_in: 'unknown' }] });
+  assert.equal(F.providerChips(gone, [])[0].version, '', 'a CLI that is not installed has no version');
+  assert.equal(F.providerChips(machine({ subscriptions: m.subscriptions }), [])[0].version, '', 'an older console sends no providers');
 });
 
 test('the system is the OS by its name and the architecture', () => {
@@ -151,4 +174,110 @@ test('the fleet line says all healthy only when every machine is reachable, repo
     machine({ health: health('critical') }), machine({ id: 'b', health: health('warning') }), machine({ id: 'c', health: health('warning') }),
     machine({ id: 'd', health: health('unknown') }), machine({ id: 'e', status: 'unreachable' }), machine({ id: 'f', status: 'revoked' }), machine({ id: 'g' }),
   ]), ['1 critical:bad', '2 warnings:warn', '1 unknown:muted', '1 unreachable:bad', '1 revoked:dim']);
+});
+
+test('a chip has the weekly limit inside it and its details: provider, account, CLI, windows with their resets, last read', () => {
+  const now = Date.UTC(2026, 11, 31, 12, 0, 0);
+  const resets = Date.UTC(2027, 0, 3, 14, 0, 0);
+  const windows = [
+    { provider: 'claude', subscription_id: 's1', window_name: 'weekly', used_pct: 6.2, at_least: false, resets_at: resets, observed_at: now - 120000 },
+    { provider: 'claude', subscription_id: 's1', window_name: 'five_hour', used_pct: 41, at_least: true, resets_at: null, observed_at: now - 60000 },
+    { provider: 'claude', subscription_id: 's9', window_name: 'weekly', used_pct: 90, observed_at: now },
+  ];
+  const m = machine({
+    subscriptions: [{ provider: 'claude', subscription_id: 's1', name: 'user@example.com', manual: true }, { provider: 'codex', subscription_id: null, name: null, manual: false }],
+    providers: [{ provider: 'claude', present: true, version: '2.1.353', sign_in: 'signed_in' }],
+  });
+  const [claude, codex] = F.providerChips(m, windows, now);
+  assert.equal(claude.use, '6%');
+  assert.equal(claude.kind, 'ok');
+  const d = claude.details;
+  assert.deepEqual(d.slice(0, 3), ['Claude Code', 'Account: user@example.com (manual)', 'CLI 2.1.353']);
+  assert.match(d[3], /^Weekly limit 6% · resets .+/);
+  assert.ok(d[3].includes(new Date(resets).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })), d[3] + ' names the reset time');
+  assert.equal(d[4], '5-hour session at least 41%');
+  assert.equal(d[5], 'Read 1m ago');
+  assert.equal(d.length, 6, 'another subscription\'s window is not this chip\'s');
+  assert.equal(codex.use, '');
+  assert.deepEqual(codex.details, ['Codex', 'Account: Unattributed', 'CLI version unknown', 'Weekly limit unknown']);
+  assert.equal(F.windowLabel('seven_day_opus'), 'Seven day opus');
+});
+
+test('the load is per thread, on the larger of the 1- and 5-minute load, with a level', () => {
+  const at = (load1, load5, os) => F.loadOf(machine({ os: os || 'linux', report: { machine: { cores: 8, load_1: load1, load_5: load5, load_15: 1 } } }));
+  assert.deepEqual([0, 5.5, 5.6, 7.9, 8, 12, 12.1].map((l) => at(l, 0).level), ['ok', 'ok', 'busy', 'busy', 'full', 'full', 'overloaded']);
+  assert.deepEqual([at(2, 13.1).text, at(13.1, 2).text], ['1.6× overloaded', '1.6× overloaded'], 'the larger of the two counts');
+  assert.deepEqual([at(4, 0).mark, at(6, 0).mark, at(9, 0).mark, at(13, 0).mark], ['ok', 'busy', 'warning', 'critical']);
+  assert.equal(at(13.1, 2).label, 'CPU load 1.6 per thread, overloaded');
+  assert.equal(F.loadOf(machine()), null);
+  assert.equal(F.loadOf(machine({ report: { machine: { cores: 0, load_1: 1 } } })), null);
+
+  const linux = F.loadOf(machine({ report: { machine: {
+    cores: 8, load_1: 13.1, load_5: 9.8, load_15: 7.2, cpu_model: 'Example CPU 9000',
+    cpu_pressure_some_avg10: 30, cpu_pressure_some_avg60: 22, cpu_pressure_some_avg300: 10.4,
+    io_pressure_some_avg10: 0.4, io_pressure_some_avg60: 0.6, io_pressure_some_avg300: 0.5,
+    top_processes: [{ name: 'node', cpu_pct: 180.4 }, { name: 'go', cpu_pct: 95 }], cpu_throttled: true,
+  } } }));
+  assert.deepEqual(linux.details, [
+    'CPU load: overloaded, 1.6× (13.1 / 8 threads)',
+    'CPU-bound: work waits for the CPU 22% of the time; fewer workers would run faster.',
+    'The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load',
+    'Load 13.10 · 9.80 · 7.20 (1, 5, 15 min)',
+    'Load per thread 1.64 · 1.23 · 0.90',
+    '8 threads · Example CPU 9000',
+    'CPU pressure 30% · 22% · 10% (10 s, 1 min, 5 min)',
+    'IO pressure 0% · 1% · 1% (10 s, 1 min, 5 min)',
+    'Busiest: node 180% · go 95%',
+    'Thermal throttling since the last reading',
+  ]);
+
+  const mac = F.loadOf(machine({ os: 'darwin', report: { machine: { cores: 10, load_1: 4, load_5: 3, load_15: 2, cpu_model: 'Apple M1 Pro', performance_cores: 8, efficiency_cores: 2 } } }));
+  assert.equal(mac.text, '0.4× ok');
+  assert.equal(mac.label, 'CPU load 0.4 per core, ok');
+  assert.deepEqual(mac.details, [
+    'CPU load: ok, 0.4× (4.0 / 10 cores (8 performance, 2 efficiency))',
+    'Plenty of room.',
+    'The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load',
+    'Load 4.00 · 3.00 · 2.00 (1, 5, 15 min)',
+    'Load per core 0.40 · 0.30 · 0.20',
+    '10 cores (8 performance, 2 efficiency) · Apple M1 Pro',
+  ]);
+});
+
+test('the load reading says in one line what the load means', () => {
+  assert.equal(F.loadReading('ok', 0.2), 'Plenty of room.');
+  assert.equal(F.loadReading('busy', 0.8, 0.5), 'Busy, with some room left.');
+  assert.equal(F.loadReading('full', 1.2, 8), 'Every thread is busy; work waits for the CPU 8% of the time. More work will wait.');
+  assert.equal(F.loadReading('overloaded', 1.83), 'CPU-bound: about 1.8 tasks want each thread; fewer workers would run faster.');
+  assert.equal(F.loadReading('overloaded', 2, 3, 40), 'Disk-bound: work waits on the disk 40% of the time; the load counts that waiting, so the CPU may have room.');
+});
+
+test('placement explains why new workers would not go to a machine, apart from its status', () => {
+  const GiB = 1073741824;
+  const machines = [
+    machine({ id: 'a', live_workers: 4, effective_worker_cap: 4, report: { machine: { memory_available_bytes: 3.1 * GiB, memory_pressure: 'warn' }, capacity: { available: false, reasons: ['memory_low', 'memory_pressure', 'disk_low'] } } }),
+    machine({ id: 'b', live_workers: 0, effective_worker_cap: 4, report: { machine: { memory_available_bytes: 40 * GiB }, capacity: { available: true, reasons: [] } } }),
+    machine({ id: 'c', allow_workers: false, live_workers: 1, effective_worker_cap: 2 }),
+    machine({ id: 'd', status: 'unreachable', live_workers: 3 }),
+  ];
+  const shares = F.fairShare(machines);
+  assert.deepEqual(Object.keys(shares).sort(), ['a', 'b'], 'the pool is the reachable machines that take workers');
+  assert.deepEqual([shares.a.share, shares.a.over, shares.b.over], [2, true, false]);
+  assert.deepEqual(F.placementOf(machines[0], shares, 4 * GiB), [
+    'At its worker cap: 4 of 4 workers; no new workers.',
+    'Over its fair share of workers: 4 running, fair share 2.0; new workers go to other machines first.',
+    'Below the memory floor: 3.1 GiB available, floor 4 GiB; no new workers.',
+    'Memory pressure warn: atcd takes no workers.',
+    'Less than 10 GiB free on the home disk: atcd takes no workers.',
+  ]);
+  assert.deepEqual(F.placementOf(machines[0], shares, null).slice(2, 3), ['Less than 4 GiB of memory available: atcd takes no workers.'], 'without the floor, atcd\'s own');
+  assert.deepEqual(F.placementOf(machines[1], shares, 4 * GiB), []);
+  assert.deepEqual(F.placementOf(machines[2], shares, 4 * GiB), ['Not taking workers: the owner has not marked it for workers.']);
+  assert.deepEqual(F.placementOf(machines[3], shares, 4 * GiB), [], 'an unreachable machine has its status to say so');
+  assert.match(F.warningText('otlp_unavailable'), /^Telemetry does not reach atcd/);
+  assert.equal(F.warningText('something_new'), '');
+});
+
+test('descriptions end each line with one full stop', () => {
+  assert.equal(F.sentences(['CPU load: ok, 0.4×', 'Plenty of room.', 'Busiest: node 9%']), 'CPU load: ok, 0.4×. Plenty of room. Busiest: node 9%.');
 });

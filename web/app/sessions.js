@@ -275,7 +275,7 @@
   function radarBlip(s, ctx) {
     var R = root.LabRadar, context = R.contextFill(s);
     return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context, compacting: compacting(s),
-      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'] };
+      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [root.LabRadar.providerMark(s.provider)] };
   }
 
   // compacting says a working session compacts its context (session-discovery.md, "Visible prompt fallback").
@@ -404,8 +404,8 @@
     }) : (function () { var shares = R.fairShares(ctx.machines); return R.machineSectors(ctx.machines, list).map(function (m) {
       var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
       var runway = machine ? R.machineRunway(machine, ctx.memoryFloor, shares[machine.id]) : null;
-      var names = R.sectorNames(m.name, m.count, runway);
-      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: runway && runway.description };
+      var names = R.sectorNames(m.name, m.count, runway, m);
+      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: R.sectorDescription(m.name, runway, m) };
     }); })();
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
@@ -426,7 +426,7 @@
   // and the owner's own marks (paused, selected, chosen). Each group is a disclosure, open at the desk and closed on a
   // phone, where the key would otherwise push the radar's lists far down.
   function radarLegend(projects) {
-    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = '#d97757';
+    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = root.LabRadar.providerMark('claude');
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     // owned draws a key with the owner's marks (LabRadar.glyph's lit and marked).
     function owned(blip, text, opts) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28, opts), h('span', { text: text })); }
@@ -439,7 +439,7 @@
     var station = { role: 'coordinator', coordinator: true };
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
+      h('p', { text: (projects ? 'Each project has a sector, named on the rim with its sessions: HARBOR · 4 is 4 sessions in harbor.' : 'Each machine has a sector, named on the rim with who runs there: ALPHA · 2/6 W · 1 C · +1 is 2 of alpha\'s 6 workers in use (workers and project roles count against its cap), 1 coordinator and 1 other session (started by you, observed or nested); a part that is 0 is left out.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
       group('Who', [
         key({ tone: 'ok', roleInfo: station }, 'Coordinator: a station, the anchor of its project, always named'),
         key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
@@ -461,7 +461,8 @@
       group('Whose', [
         key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
         key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
-        key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')
+        key({ tone: 'ok', marks: [claude] }, 'Round dot on the ring: Claude Code'),
+        key({ tone: 'ok', marks: [root.LabRadar.providerMark('codex')] }, 'Square dot on the ring: Codex')
       ]),
       group('Your marks', [
         key({ tone: 'ok', paused: true }, 'Two bars: its project is paused'),

@@ -617,7 +617,7 @@
       ['files', 'beads'].indexOf(kind) >= 0 ? '2,000' : '';
     return (view.dropped_lower_bound ? 'At least ' : '') + count +
       (count === 1 ? ' item is' : ' items are') + ' not shown or not scanned.' +
-      (cap ? ' Reader limit: ' + cap + ' items.' : '');
+      ' Causes: ' + (cap ? 'the reader limit of ' + cap + ' items, ' : '') + 'a size limit, an item the reader refused, or an item that is not valid.';
   }
 
   var X = { headText: headText, omissionNotice: omissionNotice,
@@ -866,7 +866,11 @@
       if (!q.total) return null;
       var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
-        h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
+        h('summary', { text: 'Waiting on you (' + q.open.length + ')', onclick: function () {
+          // The toggle event fires after the click's task; a redraw in between builds a new strip from prefs, so the
+          // choice is kept at the click, from the state the click is about to flip.
+          if (q.open.length) { prefs.owner = d.open ? 'closed' : 'open'; save(); }
+        } }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
           return h('li', { 'data-item': o.item.id },
             h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(o.item); } },
@@ -876,12 +880,9 @@
               onclick: function () { answer(o.request, null); } })
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
+      // Only the summary's click stores the choice: a toggle event also follows d.open = open here, and can reach a strip
+      // a redraw has replaced.
       d.open = open;
-      d.addEventListener('toggle', function () {
-        if (!q.open.length) return;
-        var now = d.open ? 'open' : 'closed';
-        if (prefs.owner !== now) { prefs.owner = now; save(); }
-      });
       return d;
     }
 
@@ -1088,10 +1089,10 @@
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
         var need = workAttention(it);
-        var look = { id: it.id, tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }) };
+        var look = { id: it.id, tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return R.providerMark(x.provider); }) };
         return {
           id: it.id, item: it, state: it.state, title: it.title || '', progress: itemProgress(it), markLabels: live.map(function (x) { return (x.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + x.handle + ' · ' + x.state; }), attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
-          ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
+          ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return R.providerMark(x.provider); }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
           text: itemText(it), card: function () { return itemCard(it, look); },
         };
@@ -1117,7 +1118,8 @@
           key({ tone: 'faint' }, 'Backlog or unknown, the outer ring'), key({ tone: 'idle' }, 'To do'), key({ tone: 'ok' }, 'In progress'),
           key({ tone: 'warn' }, 'Blocked, held mid-way: it pings'), key({ tone: 'info' }, 'In review, near the centre'), key({ tone: 'done' }, 'Done, at the centre')),
         h('ul', { class: 'rl-keys' },
-          key({ tone: 'ok', ring: '#e8edf7', marks: ['#d97757'] }, 'A session works on it; the dot on the ring is its provider, Claude Code or Codex'),
+          key({ tone: 'ok', ring: '#e8edf7', marks: [root.LabRadar.providerMark('claude')] }, 'A session works on it; the mark on the ring is its provider: a round dot for Claude Code'),
+          key({ tone: 'ok', ring: '#e8edf7', marks: [root.LabRadar.providerMark('codex')] }, 'A square mark on the ring: a Codex session'),
           key({ tone: 'warn', shape: 'square' }, 'An owner item: a decision only you can make'),
           key({ tone: 'idle', group: 12 }, 'A group: items with no free place of their own; hover over it or tap it for the list')),
         h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));

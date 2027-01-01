@@ -37,7 +37,7 @@ func TestRadarCompactingAndTheLegend(t *testing.T) {
 			p.waitFor(fmt.Sprintf(`/, working, compacting/.test(document.getElementById(__blipData.blips.find((b) => b.id === %s).optionId).textContent)`, lane))
 			// The legend: every mark drawn, in four groups.
 			legend := `document.querySelector('.radar-legend')`
-			p.waitFor(legend + `.querySelectorAll('canvas.radar-glyph').length === 22 && [...` + legend + `.querySelectorAll('.rl-group > summary')].map((s) => s.textContent).join('|') === 'Who|How it is doing|Whose|Your marks'`)
+			p.waitFor(legend + `.querySelectorAll('canvas.radar-glyph').length === 23 && [...` + legend + `.querySelectorAll('.rl-group > summary')].map((s) => s.textContent).join('|') === 'Who|How it is doing|Whose|Your marks'`)
 			for _, words := range []string{"Compacting its context", "Beacon: a coordinator's four arcs turn while it works", "A still beacon", "Ended", "Unreachable or stalled", "Two bars: its project is paused", "Brackets: the blip you selected", "Dashed amber ring: a session you chose", "Beacon ring: context at 80% or more"} {
 				p.waitFor(legend + `.textContent.includes(` + js(words) + `)`)
 			}

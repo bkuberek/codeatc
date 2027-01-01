@@ -168,7 +168,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			width, height int64
 			mobile        bool
 			layout, dock  string // of the normal frame, as the rule gives them
-		}{{"wide", 2560, 1300, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
+		}{{"wide", 2560, 1440, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
 			{"portrait-large", 480, 1040, true, "below", "top"}, {"portrait-square", 900, 868, false, "beside", "side"},
 			{"short-landscape", 756, 210, false, "beside", "side"}, {"medium", 900, 600, false, "beside", "side"}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
@@ -250,7 +250,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				// Details starts hidden in a Drawer and shown Below and Beside.
 				waitFor(`document.querySelector('.radar-drawer') ? document.querySelector('.radar-panel-toggle[aria-expanded=false]') : document.querySelector('.radar-panel-toggle[aria-expanded=true]')`)
 				// The layout and the bar's place are those the rule gives, here and for each size: Beside at 1440x900, 900x600 and 756x210,
-				// Below at 390x844 and 480x1040; the bar over the corners at 2560x1300, a row at 390x844 and 480x1040, a rail at the others.
+				// Below at 390x844 and 480x1040; the bar over the corners at 2560x1440, a row at 390x844 and 480x1040, a rail at the others.
 				waitFor(`document.querySelector('.radar-frame').classList.contains('radar-` + size.layout + `') && document.querySelector('.radar-frame').classList.contains('radar-dock-` + size.dock + `')`)
 				waitFor(radarRuleHolds("sessions"))
 				waitFor("(" + barClearOfCircle + ").length === 0")
@@ -395,7 +395,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if got := read(`String(document.querySelectorAll('.radar-display-controls[aria-label="Radar display"]').length)`); got != "1" {
 					t.Errorf("display groups = %s", got)
 				}
-				waitFor(`[...document.querySelectorAll('.radar-display-controls[aria-label="Radar display"] button')].every(b => b.getBoundingClientRect().height >= 38)`)
+				waitFor(`[...document.querySelectorAll('.radar-display-controls[aria-label="Radar display"] button')].every(b => (` + hitArea + `)(b).h >= (matchMedia('(pointer: coarse)').matches ? 44 : 32))`)
 				// Observe four consecutive rendered frames for each state. The click's immediate draw is not
 				// sufficient evidence, and frames without canvas draws must not make an off assertion pass.
 				read(`(() => {
@@ -631,7 +631,8 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		Options, ReferenceOptions, ReferenceRows int
 		Samples, Reference                       []float64
 		Changed, ChangedReference                []float64
-		Kept, PlacedEach                         bool
+		Zoomed, ZoomedReference                  []float64
+		Kept, PlacedEach, ZoomPlaced             bool
 	}
 	got, err := chromedp.Run(ctx, evaluate[timing](`(async function(){
         var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
@@ -689,7 +690,18 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
             else { changed.push(measure(radar)); changedReferences.push(measure(reference)); }
             if (r.placements() !== before + 1) placedEach = false;
         }
+        // Zooming in a step at a time to 4x and fitting again works the places out for the zoom's screen scale (G51).
+        var zoomed = [], zoomedReferences = [], scopeEl = r.node.querySelector('.radar-scope'), zoomPlaced = false;
+        function zoomKey(k) { return function () { scopeEl.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); }; }
+        for (var zc = 0; zc < `+strconv.Itoa(sampleCount)+`; zc++) {
+            await frame();
+            var step = zoomKey(zc % 5 === 4 ? '0' : '+'), placedBefore = r.placements();
+            if (zc % 2) { zoomedReferences.push(measure(reference)); zoomed.push(measure(step)); }
+            else { zoomed.push(measure(step)); zoomedReferences.push(measure(reference)); }
+            if (r.placements() > placedBefore) zoomPlaced = true;
+        }
         var result = { Samples: samples, Reference: references, Changed: changed, ChangedReference: changedReferences, Kept: kept, PlacedEach: placedEach,
+            Zoomed: zoomed, ZoomedReference: zoomedReferences, ZoomPlaced: zoomPlaced,
             Options: r.node.querySelectorAll('[role=option]').length,
             ReferenceOptions: rows.querySelectorAll('[role=option]').length,
             ReferenceRows: rows.querySelectorAll('button').length };
@@ -699,7 +711,7 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || len(got.Changed) != sampleCount || len(got.ChangedReference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
+	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || len(got.Changed) != sampleCount || len(got.ChangedReference) != sampleCount || len(got.Zoomed) != sampleCount || len(got.ZoomedReference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
 		t.Fatalf("incomplete performance samples: %+v", got)
 	}
 	if !got.Kept || !got.PlacedEach {
@@ -739,6 +751,15 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	t.Logf("1,000-blip update with one blip moved, placed from scratch: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Changed), slices.Max(got.Changed), got.Changed, got.ChangedReference, changedBudget, changedRatio)
 	if budgets && changedRatio > 1 {
 		t.Errorf("1,000 blips with one moved: budget ratio %.3f, want at most 1", changedRatio)
+	}
+	if !got.ZoomPlaced {
+		t.Errorf("zooming a thousand blips works their places out for the zoom (G51)")
+	}
+	zoomedBudget := max(100.0, 2*median(got.ZoomedReference))
+	zoomedRatio := median(got.Zoomed) / zoomedBudget
+	t.Logf("1,000-blip zoom step, placed for the zoom: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Zoomed), slices.Max(got.Zoomed), got.Zoomed, got.ZoomedReference, zoomedBudget, zoomedRatio)
+	if budgets && zoomedRatio > 1 {
+		t.Errorf("1,000 blips zooming: budget ratio %.3f, want at most 1", zoomedRatio)
 	}
 	frameRate := func() float64 {
 		rate, err := chromedp.Run(ctx, evaluate[float64](`(async function () {
@@ -820,7 +841,7 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	if got := read(`(document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent`); got != read(`window.__navBadge`) {
 		t.Errorf("the navigation's Inbox badge changed from %q to %q", read(`window.__navBadge`), got)
 	}
-	// The attention control, the last of the bar, names the rows of Needs attention in place: in the controls' own style with the
+	// The attention count, the readout's first, names the rows of Needs attention in place: in the readout's own style with the
 	// first row on screen, in amber while they are off screen; Details stays "Details".
 	read(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'}), ''`)
 	waitFor(attentionControlIs("shown") + ` && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)

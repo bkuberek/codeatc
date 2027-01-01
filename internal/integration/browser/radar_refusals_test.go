@@ -104,7 +104,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		p.read(guardProbes)
 		r.openComposer()
 		r.typeMessage("Pause new launches.")
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 		// The change and what follows it happen in one task: the preview of the new selection is not asked for yet, so
 		// Send is off and a submit confirms nothing.
 		var got struct {
@@ -117,12 +117,12 @@ func TestRadarBroadcastGuards(t *testing.T) {
       s.value = 'coordinators'; s.dispatchEvent(new Event('change'));
       const b = document.querySelector('.bc-send'), disabled = b.disabled;
       __browserClick(b); document.querySelector('.bc-form').requestSubmit();
-      return { disabled: disabled, label: b.textContent, confirm: !!document.querySelector('dialog.bc-confirm[open]') };
+      return { disabled: disabled, label: b.getAttribute('aria-label'), confirm: !!document.querySelector('dialog.bc-confirm[open]') };
     })()`, &got)
 		if !got.Disabled || got.Confirm {
 			r.t.Errorf("right after the selection changed: Send disabled %v, a confirmation open %v (label %q)", got.Disabled, got.Confirm, got.Label)
 		}
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 1' && !document.querySelector('.bc-send').disabled && document.querySelector('.bc-count').textContent === '1 session'`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 1 session' && !document.querySelector('.bc-send').disabled && document.querySelector('.bc-count').textContent === '1 session'`)
 		if p.read(`String(!!document.querySelector('dialog.bc-confirm[open]'))`) != "false" {
 			t.Error("a confirmation opened for a send the owner never pressed")
 		}
@@ -139,16 +139,16 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		p.read(guardProbes)
 		r.openComposer()
 		r.typeMessage("Pause new launches.")
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 		// A session joins; the read the live feed asks for is held, and Send stays on for the preview that shows.
 		p.read(`window.__hold = true, ''`)
 		w.seatMore("late", "Late worker", true)
 		p.waitFor(`window.__held >= 1`)
-		if got := p.read(`document.querySelector('.bc-send').textContent + '|' + document.querySelector('.bc-send').disabled`); got != "Send to 4|false" {
+		if got := p.read(`document.querySelector('.bc-send').getAttribute('aria-label') + '|' + document.querySelector('.bc-send').disabled`); got != "Send to 4 sessions|false" {
 			t.Errorf("Send while the refresh is read = %s", got)
 		}
 		p.read(`window.__release(), ''`)
-		p.waitFor(`document.querySelector('.bc-count').textContent === '5 sessions' && document.querySelector('.bc-send').textContent === 'Send to 5' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-count').textContent === '5 sessions' && document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 5 sessions' && !document.querySelector('.bc-send').disabled`)
 		if errs := p.errs(); len(errs) > 0 {
 			t.Fatal(errs)
 		}
@@ -164,7 +164,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		noRoute, pending := w.skipped("noroute", reasonNoRoute), w.skipped("pending", reasonNotStarted)
 		r.recipients(4, w.ordered("coordinator", "reviewer", "workerA", "workerB"), []string{noRoute, pending})
 		r.typeMessage("Check in with a one-line status.")
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 
 		// A session joins while the owner holds a preview of four: the page's preview goes stale, and the console
 		// resolves the selection again at the send.
@@ -177,7 +177,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		r.pressAndWait("dialog.bc-confirm button[type=submit]", "the refusal to show the fresh preview",
 			`document.querySelector('.bc-error')?.textContent === 'The recipients changed. Check them and send again.' && document.querySelector('.bc-count').textContent === '5 sessions'`)
 		r.recipients(5, w.ordered("coordinator", "reviewer", "workerA", "workerB", "late"), []string{noRoute, pending})
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 5' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 5 sessions' && !document.querySelector('.bc-send').disabled`)
 		if got := p.read(`document.querySelector('.bc-text').value`); got != "Check in with a one-line status." {
 			t.Errorf("the refusal took the text: %q", got)
 		}
@@ -250,7 +250,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		p.read(guardProbes)
 		r.openComposer()
 		r.typeMessage("Report in.")
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 		arrived, release := holdBroadcast(w)
 		r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 		r.press("dialog.bc-confirm button[type=submit]")
@@ -281,7 +281,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		p.waitFor(`document.querySelector('dialog.broadcast-dialog[open] .bc-count')?.textContent === '4 sessions'`)
 		r.pressAndWait("dialog.broadcast-dialog .bc-text", "the message to take the focus", `document.activeElement === document.querySelector('dialog.broadcast-dialog .bc-text')`)
 		p.keys("Stand by.")
-		p.waitFor(`document.querySelector('dialog.broadcast-dialog .bc-send').textContent === 'Send to 4' && !document.querySelector('dialog.broadcast-dialog .bc-send').disabled`)
+		p.waitFor(`document.querySelector('dialog.broadcast-dialog .bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('dialog.broadcast-dialog .bc-send').disabled`)
 		arrived, release := holdBroadcast(w)
 		r.pressAndWait("dialog.broadcast-dialog .bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 		r.press("dialog.bc-confirm button[type=submit]")
@@ -317,7 +317,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
 		p.read(guardProbes)
 		r.openComposer()
 		r.typeMessage("The thirtieth.")
-		p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+		p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 		if got := p.read(`String(document.querySelector('.bc-info').textContent.includes('broadcasts in the last hour'))`); got != "false" {
 			t.Error("the preview names a limit that is not reached")
 		}
@@ -367,7 +367,7 @@ func TestRadarKeepsTheComposerThroughAFailedRead(t *testing.T) {
   })()`)
 	r.openComposer()
 	r.typeMessage("Keep this text.")
-	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+	p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 	p.read(`document.querySelector('.bc-text').__kept = 1, document.querySelector('.radar-scope').__kept = 1, ''`)
 	shown := w.live
 
@@ -540,7 +540,7 @@ func TestRadarToastsShowInFullScreen(t *testing.T) {
 
 			// The 50 chosen go in one broadcast, and its toast shows too.
 			r.typeMessage("Check in with a one-line status.")
-			p.waitFor(`/^Send to \d+$/.test(document.querySelector('.bc-send').textContent) && !document.querySelector('.bc-send').disabled`)
+			p.waitFor(`/^Send to \d+ sessions?$/.test(document.querySelector('.bc-send').getAttribute('aria-label')) && !document.querySelector('.bc-send').disabled`)
 			r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 			r.pressAndWait("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
 			p.waitFor(`window.__toasts.some((t) => /^Sent to \d+ sessions\.$/.test(t.text))`)
@@ -600,7 +600,7 @@ func TestRadarShowsHostileMarkupAsText(t *testing.T) {
 	r.press(r.item("hostile"), chromedp.ModifierShift)
 	r.chosen("hostile")
 	r.typeMessage(mine)
-	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 1' && !document.querySelector('.bc-send').disabled`)
+	p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 1 session' && !document.querySelector('.bc-send').disabled`)
 	r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 	r.pressAndWait("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
 	id := r.sentBroadcast("Sent to 1 session.")

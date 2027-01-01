@@ -57,6 +57,9 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
 
+// LedgerEarlierCleanup is an earlier launch's pending child cleanup that an entry holds until it succeeds.
+type LedgerEarlierCleanup = earlierCleanup
+
 // Reap runs one upkeep pass synchronously.
 func (h *Handler) Reap() { h.reap(h.ctx) }
 

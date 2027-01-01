@@ -60,6 +60,9 @@ type applier struct {
 	// typed are the pending commands the batch deleted as typed, each [lane, command], told to the
 	// CommandListeners once the batch commits.
 	typed [][2]string
+	// waiting are the reasons atcd gave, in the batch, why pending commands wait, each with its lane, told to the
+	// CommandListeners once the batch commits.
+	waiting []CommandWaitingReport
 }
 
 func (c *Console) newApplier(m store.Machine) *applier {

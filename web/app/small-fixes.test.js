@@ -182,3 +182,21 @@ test('the service worker answers a brand file from its cache when the network fa
   assert.equal(ask('https://console.example.ts.net/ui/brand/favicon.svg?x=1'), null, 'a query is never kept');
   assert.equal(ask('https://console.example.ts.net/ui/other/favicon.svg'), null, 'other directories are not kept');
 });
+
+// X167: the Web Push devices panel tells an Android owner to install the app, not a shortcut, whose alerts show as Chrome.
+test('the Web Push devices help says to choose Install on Android, not Create shortcut', async () => {
+  const { document, ctx, run } = ui(['util.js', 'ui.js']);
+  const state = { destinations: [], devices: [], rules: { global: { kinds: ['message'], destinations: [] } }, links_available: true, pending: 0, failed: 0, last_results: {} };
+  ctx.LabAPI = { notificationRequest: (method, suffix) => Promise.resolve(method === 'GET' && suffix === '' ? state : { entries: [] }) };
+  run('notifications.js');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  ctx.LabNotifications.render(host);
+  await tick();
+  const enable = host.byTag('button').find((b) => b.textContent === 'Enable on this device');
+  assert.ok(enable, 'the devices panel is drawn');
+  const help = enable.parentNode.byClass('note').map((n) => n.textContent).join(' ');
+  assert.match(help, /On Android, choose Install in Chrome's menu, not Create shortcut/);
+  assert.match(help, /a shortcut's alerts show as Chrome/);
+  assert.match(help, /enable this device again from the installed app/);
+});

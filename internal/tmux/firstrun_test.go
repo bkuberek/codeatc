@@ -134,16 +134,62 @@ func TestReadFirstRunOtherDialogs(t *testing.T) {
 	}
 }
 
-// A narrow pane wraps a path at any character, so the rows are compared with their blanks taken out, and a path that
-// differs from the dialog's only by a blank matches it. Claude Code shows its own working directory there, which is
-// atcd's own path for the launch, so this cannot name a directory atcd did not choose; the test pins the behavior.
-func TestReadFirstRunTrustIgnoresBlanks(t *testing.T) {
-	d, ok := tmux.ReadFirstRun(firstRunCapture(t, "trust-plain"))
+// A blank inside a row is part of the path: a path that differs from the dialog's by a blank there is another path
+// (Q9: "project a" and "projecta" are two directories). Only where a row breaks may a blank be lost, so a break reads
+// as nothing or as one blank, and the caller settles which directory that is (terminal.md, "First-run dialogs").
+func TestReadFirstRunTrustKeepsBlanks(t *testing.T) {
+	plain := plainCapture(t, "trust-plain")
+	d, ok := tmux.ReadFirstRun(plain)
 	if !ok {
 		t.Fatal("the capture is not a trust dialog")
 	}
-	if !d.Names("", captureRoot+"pl ain") {
-		t.Fatal("a path that differs by a blank no longer matches: update terminal.md, First-run dialogs")
+	if d.Names("", captureRoot+"pl ain") || d.Names("", captureRoot+"plain ") || d.Names("", " "+captureRoot+"plain") {
+		t.Fatal("a path that differs by a blank inside a row matches")
+	}
+	spaced, ok := tmux.ReadFirstRun(strings.Replace(plain, captureRoot+"plain", captureRoot+"project a", 1))
+	if !ok {
+		t.Fatal("the spaced screen is not a trust dialog")
+	}
+	if !spaced.Names("", captureRoot+"project a") || spaced.Names("", captureRoot+"projecta") {
+		t.Fatal("a blank inside a row is not read as the path has it")
+	}
+	// The same path broken where its blank is: both readings, and no other.
+	broken, ok := tmux.ReadFirstRun(strings.Replace(plain, captureRoot+"plain", captureRoot+"project\n a", 1))
+	if !ok {
+		t.Fatal("the broken screen is not a trust dialog")
+	}
+	_, rows, _ := broken.PathRows()
+	if len(rows) != 2 || rows[0] != captureRoot+"project" || rows[1] != "a" {
+		t.Fatalf("PathRows = %q", rows)
+	}
+	for path, want := range map[string]bool{
+		captureRoot + "project a": true, captureRoot + "projecta": true,
+		captureRoot + "project  a": false, captureRoot + "project\ta": false, captureRoot + "projec ta": false,
+	} {
+		if got := broken.Names("", path); got != want {
+			t.Errorf("Names(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// A repository dialog is split at its one "Opened from" row; two such rows, or none, leave the paths unknown.
+func TestReadFirstRunTrustOpenedFromIsOneRow(t *testing.T) {
+	screen := plainCapture(t, "trust-worktree")
+	d, _ := tmux.ReadFirstRun(screen)
+	repository, folder, ok := d.PathRows()
+	if !ok || len(repository) != 1 || repository[0] != captureRoot+"repo" || len(folder) != 1 || folder[0] != captureRoot+"wt" {
+		t.Fatalf("PathRows = %q, %q, %v", repository, folder, ok)
+	}
+	twice := strings.Replace(screen, " "+captureRoot+"repo\n", " "+captureRoot+"repo\n Opened from "+captureRoot+"x\n", 1)
+	if twice == screen {
+		t.Fatal("the capture's repository row was not found")
+	}
+	d, ok = tmux.ReadFirstRun(twice)
+	if !ok {
+		t.Fatal("the screen is not a trust dialog")
+	}
+	if _, _, ok := d.PathRows(); ok || d.Names(captureRoot+"repo", captureRoot+"x") || d.Names(captureRoot+"repo", captureRoot+"wt") {
+		t.Fatal("a repository dialog with two \"Opened from\" rows was read")
 	}
 }
 
@@ -182,7 +228,7 @@ func TestReadFirstRunLoginLookalikes(t *testing.T) {
 // StartDialog sees them, as it sees every dialog ReadFirstRun reads. A prompt, a permission menu and a conversation
 // that quotes such a dialog are not start dialogs.
 func TestStartDialog(t *testing.T) {
-	for _, capture := range []string{"adddir", "mcp", "trust-worktree", "trust-narrow", "theme", "login", "apikey"} {
+	for _, capture := range []string{"adddir", "mcp", "trust-worktree", "trust-narrow", "theme", "login", "apikey", "bypass", "bypass-narrow"} {
 		if !tmux.StartDialog(firstRunCapture(t, capture)) {
 			t.Errorf("%s: not a start dialog", capture)
 		}
@@ -208,5 +254,110 @@ func TestStartDialog(t *testing.T) {
 		if tmux.StartDialog(string(raw)) {
 			t.Errorf("%s: a start dialog", name)
 		}
+	}
+}
+
+// autoModeScreen is the auto mode dialog of Claude Code 2.1.353, rebuilt from the screen an X156 capture printed with
+// its blank rows taken out (a signed-in account sees it once, so it cannot be captured again on demand), with the blank
+// rows of Claude Code's other two-choice dialogs put back; the bypass warning captures show that layout.
+func autoModeScreen(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "first-run", "claude-2.1.353-automode.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// The one verbatim capture of the offer (claude-2.1.353-automode-manual.ansi): Claude Code 2.1.353 in a disposable tmux
+// server under a temporary home on December 28, 2026, 120 columns, in "default" (manual) mode, so its choice is "No,
+// keep manual mode". It shows the layout the rebuilt fixture assumes: the blank rows, no numbers, the footer last.
+func TestReadFirstRunAutoModeCapture(t *testing.T) {
+	for name, s := range map[string]string{"plain": plainCapture(t, "automode-manual"), "styled": firstRunCapture(t, "automode-manual")} {
+		d, ok := tmux.ReadFirstRun(s)
+		if !ok || d.Kind != tmux.DialogAutoMode || !d.Yes || d.Keep != "manual mode" {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", name, d, ok)
+		}
+		if !tmux.StartDialog(s) {
+			t.Errorf("%s: not a start dialog", name)
+		}
+	}
+}
+
+func TestReadFirstRunAutoMode(t *testing.T) {
+	screen := autoModeScreen(t)
+	var squeezed []string // as the X156 capture printed it: no blank rows
+	for _, row := range strings.Split(screen, "\n") {
+		if strings.TrimSpace(row) != "" {
+			squeezed = append(squeezed, row)
+		}
+	}
+	for name, s := range map[string]string{"capture": screen, "no blank rows": strings.Join(squeezed, "\n"),
+		"esc to cancel": strings.Replace(screen, "esc to decline", "esc to cancel", 1)} {
+		d, ok := tmux.ReadFirstRun(s)
+		if !ok || d.Kind != tmux.DialogAutoMode || !d.Yes || d.Keep != "bypass permissions" {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", name, d, ok)
+		}
+		if !tmux.StartDialog(s) {
+			t.Errorf("%s: not a start dialog", name)
+		}
+	}
+	moved := strings.NewReplacer("❯ Yes, set", "  Yes, set", "    No, keep", "  ❯ No, keep").Replace(screen)
+	if d, ok := tmux.ReadFirstRun(moved); !ok || d.Kind != tmux.DialogAutoMode || d.Yes {
+		t.Errorf("selection on No: ReadFirstRun = %+v, %v", d, ok)
+	}
+	for name, s := range map[string]string{
+		"no selection":     strings.Replace(screen, "❯ Yes, set", "  Yes, set", 1),
+		"two selections":   strings.Replace(screen, "    No, keep", "  ❯ No, keep", 1),
+		"no title":         strings.Replace(screen, "Make auto mode your default permission mode?", "Make it so?", 1),
+		"other choice":     strings.Replace(screen, "No, keep bypass permissions", "Not now", 1),
+		"quoted in a chat": screen + "\n────────────────\n❯ \n────────────────\n  ? for shortcuts\n",
+		"other footer":     strings.Replace(screen, "esc to decline", "esc to go back", 1),
+	} {
+		if d, ok := tmux.ReadFirstRun(s); ok && d.Kind == tmux.DialogAutoMode {
+			t.Errorf("%s: read as %+v", name, d)
+		}
+	}
+}
+
+func TestReadFirstRunBypassWarning(t *testing.T) {
+	for _, capture := range []string{"bypass", "bypass-narrow"} {
+		d, ok := tmux.ReadFirstRun(firstRunCapture(t, capture))
+		if !ok || d.Kind != tmux.DialogBypass || d.Yes {
+			t.Errorf("%s: ReadFirstRun = %+v, %v", capture, d, ok)
+		}
+		if d.Names("", "/") {
+			t.Errorf("%s: the bypass warning names a path", capture)
+		}
+	}
+	accepted := strings.NewReplacer("❯ No, exit", "  No, exit", "    Yes, I accept", "  ❯ Yes, I accept").Replace(plainCapture(t, "bypass"))
+	if d, ok := tmux.ReadFirstRun(accepted); !ok || d.Kind != tmux.DialogBypass || !d.Yes {
+		t.Errorf("selection on Yes: ReadFirstRun = %+v, %v", d, ok)
+	}
+	if d, ok := tmux.ReadFirstRun(strings.Replace(plainCapture(t, "bypass"), "Bypass Permissions mode\n", "Something else\n", 1)); ok {
+		t.Errorf("a two-choice dialog with another title: read as %+v", d)
+	}
+}
+
+// A path row that holds only the box border is still the trust dialog, so the watch refuses it at once and discovery
+// still sees a dialog, but its paths cannot be read: PathRows is not ok and it names no path.
+func TestReadFirstRunTrustBorderOnlyRowIsUnreadable(t *testing.T) {
+	plain := plainCapture(t, "trust-plain")
+	screen := strings.Replace(plain, captureRoot+"plain\n", captureRoot+"plain\n │\n", 1)
+	if screen == plain {
+		t.Fatal("the capture's path row was not found")
+	}
+	d, ok := tmux.ReadFirstRun(screen)
+	if !ok || d.Kind != tmux.DialogTrust {
+		t.Fatalf("ReadFirstRun = %+v, %v: a trust dialog with a border-only row is not recognized", d, ok)
+	}
+	if _, _, ok := d.PathRows(); ok {
+		t.Error("PathRows read a dialog with a border-only row")
+	}
+	if d.Names("", captureRoot+"plain") {
+		t.Error("a dialog with a border-only row names its path")
+	}
+	if !tmux.StartDialog(screen) {
+		t.Error("StartDialog does not see a trust dialog with a border-only row")
 	}
 }

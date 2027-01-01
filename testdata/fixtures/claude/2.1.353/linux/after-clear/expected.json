@@ -1,0 +1,125 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1764181507069,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 3704088,
+            "process_started_at": 1764181412000,
+            "provider_session_id": "ae444361-f356-4cec-882c-d44a67b3893b",
+            "cwd": "/tmp/p766256/p1802b4/p3624f7/p457140/p582815/p1641ec",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/p339d14",
+            "tmux_target": "p2eaedf:@0.%0",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-opus-5-5",
+            "cli_version": "2.1.353",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1764181502069,
+            "started_at": 1764181413712,
+            "last_activity_at": 1764181502069,
+            "messaging": {
+              "socket_path": "/run/user/1000/cc-socks/3704088.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield",
+                "stops_memory_move"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1764181538069,
+          "lane_id": "01HF7YAT00000000000000118R",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT00000000000000118R",
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 3704088,
+            "process_started_at": 1764181412000,
+            "provider_session_id": "ae444361-f356-4cec-882c-d44a67b3893b",
+            "cwd": "/tmp/p766256/p1802b4/p3624f7/p457140/p582815/p1641ec",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/p339d14",
+            "tmux_target": "p2eaedf:@0.%0",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-opus-5-5",
+            "cli_version": "2.1.353",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1764181502069,
+            "started_at": 1764181413712,
+            "last_activity_at": 1764181502069,
+            "messaging": {
+              "socket_path": "/run/user/1000/cc-socks/3704088.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield",
+                "stops_memory_move"
+              ]
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1764181507069,
+          "lane_id": "01HF7YAT00000000000000118R",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "ae444361-f356-4cec-882c-d44a67b3893b",
+            "method": "registry"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1764181507069,
+          "lane_id": "01HF7YAT00000000000000118R",
+          "generation": 1,
+          "data": {
+            "provider": "claude",
+            "generation": 1,
+            "model": "claude-opus-5-5",
+            "input_tokens": 2,
+            "output_tokens": 187,
+            "cache_read_tokens": 21365,
+            "cache_creation_tokens": 46327,
+            "reasoning_tokens": 0,
+            "context_tokens": 67694,
+            "source": "transcript",
+            "context_used_tokens": 67694,
+            "context_window_tokens": 1000000,
+            "context_pct": 6.77
+          }
+        }
+      ]
+    }
+  ]
+}

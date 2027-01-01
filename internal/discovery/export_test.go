@@ -14,3 +14,16 @@ func (e *Engine) AbandonedLanes() int {
 	defer e.mu.Unlock()
 	return len(e.abandoned)
 }
+
+// PendingUsageMaxAge and MaxPendingUsage bound the retired generations whose final scans wait.
+const (
+	PendingUsageMaxAge = pendingUsageMaxAge
+	MaxPendingUsage    = maxPendingUsage
+)
+
+// PendingUsage returns how many retired generations wait for their final scans.
+func (e *Engine) PendingUsage() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.lanes.pendingUsage)
+}

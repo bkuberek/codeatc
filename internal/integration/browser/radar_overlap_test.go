@@ -446,3 +446,51 @@ func TestRadarManySatellites(t *testing.T) {
 		})
 	}
 }
+
+// projectSectorBlips are sessions at full progress (at the tower, where room is smallest) in three project sectors of
+// uneven size, as the Sessions radar draws them with sectors by project: 21 in one, 7 in the next and 1 in the last.
+const projectSectorBlips = `() => {
+  const out = [];
+  [['viral', 21], ['codeatc', 7], ['homelab', 1]].forEach(([key, n]) => {
+    for (let i = 0; i < n; i++) {
+      const id = key + '-' + String(i).padStart(2, '0');
+      out.push({ id, sector: key, r: 0, tone: 'ok', roleInfo: LabRadar.roleInfo('worker'), ring: '#a855f7', marks: ['#d97757'], label: id, sub: 'example · ' + key, text: id + ', Worker' });
+    }
+  });
+  return out;
+}`
+
+// With sectors by project, a session never leaves its project's sector (console-api.md, "A blip", No overlap), however
+// crowded the centre is: the sessions of a big sector at full progress that find no free place in it gather in its
+// group and are not drawn in the smaller sectors beside it (X168).
+func TestRadarBlipsStayInTheirProjectSector(t *testing.T) {
+	chromium(t)
+	w := newWorld(t)
+	c := w.signIn()
+	cookie := &network.Cookie{Name: c.Name, Value: c.Value}
+	p := openProbe(t, w, cookie, "desk", "dark", true)
+	p.prefix = "radar-project-sectors"
+	p.read(probeScope(600, projectSectorBlips))
+	p.read(`(window.__probeKeys = ['viral', 'codeatc', 'homelab'], __blipScope.update(window.__probeBlips(), window.__probeKeys.map((k) => ({ key: k, name: k })), 'Probe'), '')`)
+	p.waitFor(`!!__discs()`)
+	var got struct{ Strays []string }
+	p.decode(`(() => {
+	  const secs = LabRadar.sectors(window.__probeKeys), box = document.querySelector('#radar-probe .radar-scope canvas').getBoundingClientRect(), TAU = Math.PI * 2, strays = [];
+	  const cx = box.width / 2, cy = box.height / 2, groupOf = {};
+	  __blipScope.groups().forEach((g) => g.ids.forEach((id) => { groupOf[id] = true; }));
+	  const within = (sec, x, y) => { const a = Math.atan2(y - cy, x - cx), rel = (((a - sec.start) % TAU) + TAU) % TAU; return rel <= sec.width + 1e-6; };
+	  __blipData.blips.forEach((b) => {
+	    const p = __blipScope.position(b.id), sec = secs.find((s) => s.key === b.sector);
+	    if (p && !p.group && !within(sec, p.x, p.y)) strays.push(b.id + ' is drawn outside the ' + b.sector + ' sector');
+	  });
+	  __blipScope.groups().forEach((g) => { const sec = secs.find((s) => s.key === g.id.replace('group:', '')); if (!within(sec, g.x, g.y)) strays.push(g.id + ' is drawn outside its sector'); });
+	  return { Strays: strays };
+	})()`, &got)
+	p.shoot("project-sectors")
+	if len(got.Strays) > 0 {
+		t.Fatalf("blips left their project's sector: %v", got.Strays)
+	}
+	if errs := p.errs(); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+}

@@ -53,7 +53,9 @@ func drop(t *testing.T, dir, sid string, mutate func(map[string]any)) string {
 func windowsByName(s Scan) map[string]Reading {
 	out := map[string]Reading{}
 	for _, w := range s.Windows {
-		out[w.Window.WindowName] = w
+		if old, seen := out[w.Window.WindowName]; !seen || w.ObservedAt > old.ObservedAt {
+			out[w.Window.WindowName] = w
+		}
 	}
 	return out
 }

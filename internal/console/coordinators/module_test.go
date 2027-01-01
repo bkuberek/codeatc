@@ -44,6 +44,7 @@ type rig struct {
 	ckie  *http.Cookie
 	coord *coordinators.Module
 	term  *terminal.Module
+	con   *console.Console
 }
 
 func newRig(t *testing.T, opts ...coordinators.Option) *rig {
@@ -74,7 +75,7 @@ func newRigWithStore(t *testing.T, storeOpts []store.Option, opts ...coordinator
 	srv := httptest.NewServer(con.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(con.Close)
-	r := &rig{t: t, st: st, clock: clock, srv: srv, owner: &http.Client{}, coord: coord, term: term}
+	r := &rig{t: t, st: st, clock: clock, srv: srv, owner: &http.Client{}, coord: coord, term: term, con: con}
 	got := r.do(http.MethodPost, "/v1/session", map[string]string{"token": ownerToken})
 	if got.status != http.StatusOK {
 		t.Fatalf("sign-in = %d %s", got.status, got.body)
@@ -1131,7 +1132,12 @@ func TestProjectGoalValidation(t *testing.T) {
 					body["slug"], body["name"] = "invalid-goal", "Invalid goal"
 				}
 				got := r.do(method, target, body)
-				if got.status != http.StatusBadRequest || !bytes.Contains(got.body, []byte("coordinator_brief")) {
+				// The body decoder refuses a null character and names no field (X126); the size is the field's own check.
+				want := "coordinator_brief"
+				if tc.name == "null_character" {
+					want = "null character"
+				}
+				if got.status != http.StatusBadRequest || !bytes.Contains(got.body, []byte(want)) {
 					t.Fatalf("%s goal validation = %d %s", method, got.status, got.body)
 				}
 			}

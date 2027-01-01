@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -23,54 +24,54 @@ func seedFleet(t *testing.T, f *fixture) (machine, project, slug string) {
 	now := f.ms()
 	for _, table := range []string{"usage_slot", "sessions", "session_generations", "events", "usage_minute", "usage_daily", "usage_daily_project",
 		"approvals", "owner_requests", "schedules", "schedule_runs"} {
-		rawExec(t, url, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+		seedExec(t, url, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	machines := "ARRAY['" + fleet[0].ID + "','" + fleet[1].ID + "','" + fleet[2].ID + "','" + fleet[3].ID + "']"
 	projects := "ARRAY['" + ps[0].ID + "','" + ps[1].ID + "','" + ps[2].ID + "']"
 	slugs := "ARRAY['p1','p2','p3']"
-	rawExec(t, url, `INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_at, handle, handle_set_at,
+	seedExec(t, url, `INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_at, handle, handle_set_at,
   started_at, ended_at, end_reason, created_at, updated_at)
 SELECT 'L' || i, (`+machines+`)[1 + i % 4], (`+projects+`)[1 + i % 3], 'claude',
   CASE WHEN i % 5 = 0 THEN 'observed' ELSE 'managed' END, 'worker', 'ended', $1::bigint - i * 1728000,
   'h-' || i, 1, $1::bigint - i * 1728000 - 3600000, $1::bigint - i * 1728000, 'exited', $1::bigint - i * 1728000 - 3600000, 1
 FROM generate_series(1::bigint, 20000) i`, now)
-	rawExec(t, url, `INSERT INTO session_generations (lane_id, generation, start_reason, started_at, ended_at, end_reason)
+	seedExec(t, url, `INSERT INTO session_generations (lane_id, generation, start_reason, started_at, ended_at, end_reason)
 SELECT 'L' || i, 1, CASE WHEN i % 5 = 0 THEN 'discovered' ELSE 'initial' END, $1::bigint - i * 1728000 - 3600000, $1::bigint - i * 1728000, 'exited'
 FROM generate_series(1::bigint, 20000) i`, now)
-	rawExec(t, url, `INSERT INTO events (id, type, actor_kind, actor_id, subject_kind, subject_id, data, recorded_at)
+	seedExec(t, url, `INSERT INTO events (id, type, actor_kind, actor_id, subject_kind, subject_id, data, recorded_at)
 SELECT 'E' || lpad(i::text, 25, '0'),
   CASE WHEN i % 1000 = 0 THEN 'session.launch_failed' ELSE 'session.state_changed' END,
   'system', 'console', 'session', 'L' || (1 + i % 20000), '{"code":"cli_missing"}', $1::bigint - (120000 - i) * 129600::bigint
 FROM generate_series(1::bigint, 120000) i`, now)
-	rawExec(t, url, `INSERT INTO events (id, type, actor_kind, actor_id, subject_kind, subject_id, recorded_at)
+	seedExec(t, url, `INSERT INTO events (id, type, actor_kind, actor_id, subject_kind, subject_id, recorded_at)
 SELECT 'M' || lpad(i::text, 25, '0'), (ARRAY['machine.unreachable','machine.reachable','machine.session_opened'])[1 + i % 3],
   'system', 'console', 'machine', (`+machines+`)[1 + i % 4], $1::bigint - (2400 - i) * 6480000
 FROM generate_series(1::bigint, 2400) i`, now)
-	rawExec(t, url, `INSERT INTO usage_minute (machine_id, provider, provider_session_id, model, minute_at, project_id, input_tokens)
+	seedExec(t, url, `INSERT INTO usage_minute (machine_id, provider, provider_session_id, model, minute_at, project_id, input_tokens)
 SELECT (`+machines+`)[1 + i % 4], 'claude', 's' || (i % 7), 'opus', ($1::bigint / 60000 - i / 3) * 60000, (`+slugs+`)[1 + i % 3], 10
 FROM generate_series(1::bigint, 129600) i ON CONFLICT DO NOTHING`, now)
-	rawExec(t, url, `INSERT INTO usage_daily (machine_id, provider, day, model, source, input_tokens, updated_at)
+	seedExec(t, url, `INSERT INTO usage_daily (machine_id, provider, day, model, source, input_tokens, updated_at)
 SELECT m, p, current_date - d::int, mo, 'rollup', 10, 1
 FROM unnest(`+machines+`) m, unnest(ARRAY['claude','codex']) p, generate_series(1::bigint, 400) d, unnest(ARRAY['opus','sonnet','haiku']) mo`)
-	rawExec(t, url, `INSERT INTO usage_daily_project (project, day, machine_id, provider, input_tokens, updated_at)
+	seedExec(t, url, `INSERT INTO usage_daily_project (project, day, machine_id, provider, input_tokens, updated_at)
 SELECT s, current_date - d::int, m, p, 10, 1
 FROM unnest(`+slugs+`) s, unnest(`+machines+`) m, unnest(ARRAY['claude','codex']) p, generate_series(1::bigint, 400) d`)
-	rawExec(t, url, `INSERT INTO approvals (id, project_id, kind, launch_id, request, state, decided_at, created_at, expires_at)
+	seedExec(t, url, `INSERT INTO approvals (id, project_id, kind, launch_id, request, state, decided_at, created_at, expires_at)
 SELECT 'A' || i, (`+projects+`)[1 + i % 3], 'launch', 'A' || i, '{}', 'approved', $1::bigint - i * 5184000, $1::bigint - i * 5184000 - 60000, $1::bigint
 FROM generate_series(1::bigint, 3000) i`, now)
-	rawExec(t, url, `INSERT INTO owner_requests (id, asker_lane_id, asker_generation, project_id, kind, question, options, state, answered_by,
+	seedExec(t, url, `INSERT INTO owner_requests (id, asker_lane_id, asker_generation, project_id, kind, question, options, state, answered_by,
   created_at, expires_at, closed_at, updated_at)
 SELECT 'R' || i, 'L' || i, 1, (`+projects+`)[1 + i % 3], 'decision', 'q', '[]', 'answered', 'owner',
   $1::bigint - i * 5184000 - 60000, $1::bigint, $1::bigint - i * 5184000, 1
 FROM generate_series(1::bigint, 3000) i`, now)
-	rawExec(t, url, `INSERT INTO schedules (id, name, cron, action, created_at, updated_at)
+	seedExec(t, url, `INSERT INTO schedules (id, name, cron, action, created_at, updated_at)
 SELECT 'S' || i, 'schedule-' || i, '0 3 * * *', jsonb_build_object('kind', 'launch', 'project', (`+projects+`)[1 + i % 3]), 1, 1
 FROM generate_series(1::bigint, 20) i`)
-	rawExec(t, url, `INSERT INTO schedule_runs (id, schedule_id, trigger, due_at, fired_at, outcome)
+	seedExec(t, url, `INSERT INTO schedule_runs (id, schedule_id, trigger, due_at, fired_at, outcome)
 SELECT 'X' || s || '-' || i, 'S' || s, 'schedule', $1::bigint - i * 3600000, $1::bigint - i * 3600000, 'done'
 FROM generate_series(1::bigint, 20) s, generate_series(1::bigint, 1000) i`, now)
 	// This fixture bypasses ingestion; mirror its minute rows into retained slots.
-	rawExec(t, url, `INSERT INTO usage_slot(machine_id,provider,provider_session_id,model,project_id,slot_at,from_ms,to_ms,input_tokens,updated_at)
+	seedExec(t, url, `INSERT INTO usage_slot(machine_id,provider,provider_session_id,model,project_id,slot_at,from_ms,to_ms,input_tokens,updated_at)
  SELECT machine_id,provider,provider_session_id,model,coalesce(project_id,''),(minute_at/900000)*900000,
  (minute_at/900000)*900000,(minute_at/900000)*900000+900000,sum(input_tokens),$1
  FROM usage_minute GROUP BY 1,2,3,4,5,6,7,8`, now)
@@ -79,10 +80,10 @@ FROM generate_series(1::bigint, 20) s, generate_series(1::bigint, 1000) i`, now)
 	// subject_id (600 events each) out of the most common values and estimate a dozen rows, and R2 then took a
 	// bitmap plan. A target whose sample exceeds every seeded table reads them whole, so the statistics are exact
 	// and the plans the same on every run; autovacuum is kept off them so it cannot sample them again.
-	if _, err := f.RollupUsageDaily(f.ctx); err != nil {
+	if _, err := seedStore(t, url).RollupUsageDaily(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	rawExec(t, url, `SET default_statistics_target = 10000; ANALYZE`)
+	seedExec(t, url, `SET default_statistics_target = 10000; ANALYZE`)
 	return fleet[0].ID, ps[0].ID, "p1"
 }
 
@@ -143,5 +144,48 @@ func TestStatsQueriesUseTheirIndexes(t *testing.T) {
 	plan = explain(t, f.DatabaseURL(), store.StatsSQL["H2"], true, []string{"S1", "S4"}, month, now)
 	if !strings.Contains(plan, "schedule_runs_fired") && !strings.Contains(plan, "schedule_runs_schedule") {
 		t.Errorf("H2 uses neither index of schedule_runs:\n%s", plan)
+	}
+}
+
+// seedStore opens a store for seeding the plan fixtures, with the statement timeout off. The store sets
+// StatementTimeout on every connection so that a stalled disk fails a query instead of holding its connection; a
+// fixture's bulk INSERT or ANALYZE over a hundred thousand rows is not such a query, and on a loaded runner one of
+// them ran past 15 s and failed the test (ledger #218, SQLSTATE 57014). One connection, so the SET holds for every
+// statement run through it.
+func seedStore(t *testing.T, url string) *store.Store {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.Open(ctx, url, store.WithMaxConns(1), store.WithoutFileLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.RawExec(ctx, `SET statement_timeout = 0`); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// seedExec runs one statement of a fixture's seed as rawExec does, without the statement timeout.
+func seedExec(t *testing.T, url, sql string, args ...any) {
+	t.Helper()
+	if err := seedStore(t, url).RawExec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The seed of the plan tests is not bound by the statement timeout that bounds the console's own queries.
+func TestThePlanFixturesSeedWithoutAStatementTimeout(t *testing.T) {
+	storetest.RequirePostgres(t, "it reads a Postgres setting")
+	f := newFixture(t)
+	var seed, console string
+	if err := seedStore(t, f.DatabaseURL()).RawQueryRow(f.ctx, `SHOW statement_timeout`).Scan(&seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RawQueryRow(f.ctx, `SHOW statement_timeout`).Scan(&console); err != nil {
+		t.Fatal(err)
+	}
+	if seed != "0" || console == "0" {
+		t.Errorf("statement_timeout: seed %q (want 0), console %q (want its own limit)", seed, console)
 	}
 }

@@ -17,6 +17,13 @@ const (
 	DialogLogin = "login"
 	// DialogAPIKey asks whether to use an API key found in the environment.
 	DialogAPIKey = "api_key"
+	// DialogAutoMode asks "Make auto mode your default permission mode?", once per signed-in account, in a session
+	// that starts in another mode; its choices are "Yes, set auto mode as my default permission mode" (selected) and
+	// "No, keep <the session's mode>".
+	DialogAutoMode = "auto_mode"
+	// DialogBypass is the warning of a configuration that has not accepted Bypass Permissions mode: "No, exit"
+	// (selected) or "Yes, I accept".
+	DialogBypass = "bypass"
 )
 
 // FirstRun is a first-run dialog open at the bottom of a screen.
@@ -26,27 +33,83 @@ type FirstRun struct {
 	// Repository says a trust dialog asks about a repository, whose rows name the repository and the folder it was
 	// opened from, rather than a folder.
 	Repository bool
-	// Yes says a trust dialog's selection is on its "Yes, I trust this …" choice, and not on "No, exit".
+	// Yes says the selection is on the dialog's "Yes" choice: "Yes, I trust this …" of a trust dialog, "Yes, set auto
+	// mode as my default permission mode" of the auto mode dialog, or "Yes, I accept" of the bypass warning.
 	Yes bool
-	// named is the text of a trust dialog's path rows, joined, with every blank and box border taken out.
-	named string
+	// Keep is the mode the auto mode dialog's "No, keep …" choice keeps, as it reads ("bypass permissions").
+	Keep string
+	// rows are a trust dialog's path rows, top to bottom, joined by newlines: each without its box border and the
+	// blanks at its edges, with the blanks inside it kept.
+	rows string
+	// blankRow says a path row held nothing but its box border: a row of the path cannot be empty, so the paths cannot
+	// be read (PathRows is not ok), though the dialog is still the trust dialog.
+	blankRow bool
 }
 
-// Names says a trust dialog names exactly these paths: the folder, or for a repository dialog the repository and the
-// folder it was opened from. A narrow pane wraps a long path inside a box, so the rows are compared joined, with
-// every blank taken out of both sides.
+// openedFrom starts the row of a repository trust dialog that names the folder the repository was opened from.
+const openedFrom = "Opened from"
+
+// PathRows are the rows a trust dialog shows its paths in, top to bottom, each without its box border and the blanks
+// at its edges: for a repository dialog the repository's rows and the folder's, without "Opened from"; for a folder
+// dialog the folder's alone. ok is false for any other dialog, for a trust dialog with a path row that holds only its
+// box border, and for a repository dialog whose rows cannot be told apart: none, or more than one, starts "Opened
+// from", or it is the first.
+func (d FirstRun) PathRows() (repository, folder []string, ok bool) {
+	if d.Kind != DialogTrust || d.rows == "" || d.blankRow {
+		return nil, nil, false
+	}
+	rows := strings.Split(d.rows, "\n")
+	if !d.Repository {
+		return nil, rows, true
+	}
+	split := -1
+	for i, row := range rows {
+		if row == openedFrom || strings.HasPrefix(row, openedFrom+" ") {
+			if split >= 0 {
+				return nil, nil, false
+			}
+			split = i
+		}
+	}
+	if split < 1 {
+		return nil, nil, false
+	}
+	if first := strings.TrimSpace(strings.TrimPrefix(rows[split], openedFrom)); first != "" {
+		folder = append(folder, first)
+	}
+	folder = append(folder, rows[split+1:]...)
+	if len(folder) == 0 {
+		return nil, nil, false
+	}
+	return rows[:split], folder, true
+}
+
+// Names says a trust dialog's rows read as exactly these paths: the folder, or for a repository dialog the repository
+// and the folder it was opened from. A narrow pane wraps a long path inside a box at any character, and a blank where
+// a row breaks is lost at its edge, so each break between two rows of a path reads as nothing or as one blank; every
+// other blank must be where the path has it. Two directories whose paths differ only by a blank where the rows break
+// read alike: the rows alone cannot tell them apart, which the caller must settle (terminal.md, "First-run dialogs").
 func (d FirstRun) Names(repository, folder string) bool {
-	if d.Kind != DialogTrust || folder == "" {
+	if folder == "" {
 		return false
 	}
-	want := folder
-	if d.Repository {
-		if repository == "" {
-			return false
-		}
-		want = repository + "Opened from " + folder
+	repo, dir, ok := d.PathRows()
+	if !ok || !wrapsTo(dir, folder) {
+		return false
 	}
-	return d.named != "" && d.named == squeeze(want)
+	return !d.Repository || repository != "" && wrapsTo(repo, repository)
+}
+
+// wrapsTo says rows read as path: path is the rows in order, with nothing or one blank at each break between them.
+func wrapsTo(rows []string, path string) bool {
+	if len(rows) == 0 || !strings.HasPrefix(path, rows[0]) {
+		return false
+	}
+	rest := path[len(rows[0]):]
+	if len(rows) == 1 {
+		return rest == ""
+	}
+	return wrapsTo(rows[1:], rest) || strings.HasPrefix(rest, " ") && wrapsTo(rows[1:], rest[1:])
 }
 
 var (
@@ -54,10 +117,17 @@ var (
 	trustNo     = regexp.MustCompile(`^(❯ )?No, exit$`)
 	trustYes    = regexp.MustCompile(`^(❯ )?Yes, I trust this (folder|repository)$`)
 	loginChoice = regexp.MustCompile(`^(❯ )?([1-9])\. \S`)
+	autoYes     = regexp.MustCompile(`^(❯ )?Yes, set auto mode as my default permission mode$`)
+	autoNo      = regexp.MustCompile(`^(❯ )?No, keep (\S.*)$`)
+	bypassNo    = regexp.MustCompile(`^(❯ )?No, exit$`)
+	bypassYes   = regexp.MustCompile(`^(❯ )?Yes, I accept$`)
+	// autoFooter is the auto mode dialog's key hint: "esc to decline" in the capture, "esc to cancel" as the other
+	// dialogs read.
+	autoFooter = regexp.MustCompile(`^enter to confirm · esc to (decline|cancel)$`)
 	// startFooter is the key hint under the dialogs of Claude Code's that take the whole screen before its prompt:
-	// the trust and API key dialogs end "esc to cancel", the added directory dialog "esc to exit", and the MCP
-	// server dialog "esc to reject".
-	startFooter = regexp.MustCompile(`^enter to confirm · esc to (cancel|exit|reject)$`)
+	// the trust, bypass warning and API key dialogs end "esc to cancel", the added directory dialog "esc to exit",
+	// the MCP server dialog "esc to reject", and the auto mode dialog "esc to decline".
+	startFooter = regexp.MustCompile(`^enter to confirm · esc to (cancel|exit|reject|decline)$`)
 	// oscLink is an OSC 8 hyperlink mark, which Claude Code puts around its "Learn more" link.
 	oscLink = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 )
@@ -68,6 +138,9 @@ const (
 	themeFooter = "↑/↓ to navigate · enter to continue"
 	// trustWarning starts the row under a trust dialog's paths.
 	trustWarning = "Files here can run code without asking."
+	// autoTitle and bypassTitle are the titles of the auto mode dialog and the bypass warning.
+	autoTitle   = "Make auto mode your default permission mode?"
+	bypassTitle = "WARNING: Claude Code running in Bypass Permissions mode"
 	// trustPathRows and trustNoteRows bound the rows of a trust dialog's paths and of its warning.
 	trustPathRows = 8
 	trustNoteRows = 3
@@ -94,10 +167,18 @@ func ReadFirstRun(screen string) (FirstRun, bool) {
 		return FirstRun{}, false
 	}
 	bottom := strings.TrimSpace(rows[last])
+	if autoFooter.MatchString(bottom) {
+		if yes, no, ok := readChoices(rows, last, autoYes, autoNo, autoTitle); ok {
+			return FirstRun{Kind: DialogAutoMode, Yes: yes[1] != "", Keep: no[2]}, true
+		}
+	}
 	switch {
 	case bottom == trustFooter:
 		if d, ok := readTrust(rows, last); ok {
 			return d, true
+		}
+		if _, yes, ok := readChoices(rows, last, bypassNo, bypassYes, bypassTitle); ok {
+			return FirstRun{Kind: DialogBypass, Yes: yes[1] != ""}, true
 		}
 		if above(rows, last, "Detected a custom API key in your environment") && above(rows, last, "Do you want to use this API key?") {
 			return FirstRun{Kind: DialogAPIKey}, true
@@ -152,11 +233,18 @@ func readTrust(rows []string, last int) (FirstRun, bool) {
 	if len(paths) == 0 || m == nil || m[1] != yes[2] || !rule(text(i-2)) {
 		return FirstRun{}, false
 	}
-	var named strings.Builder
+	named := make([]string, 0, len(paths))
+	blankRow := false
 	for j := len(paths) - 1; j >= 0; j-- {
-		named.WriteString(squeeze(strings.TrimPrefix(paths[j], "│")))
+		row := strings.TrimSpace(strings.TrimPrefix(paths[j], "│"))
+		if row == "" {
+			blankRow = true // still the trust dialog, whose paths cannot be read: refused, not unrecognized
+		}
+		named = append(named, row)
 	}
-	return FirstRun{Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, named: named.String()}, true
+	return FirstRun{
+		Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, rows: strings.Join(named, "\n"), blankRow: blankRow,
+	}, true
 }
 
 // readLogin reads the login menu whose last choice is row last, by its layout: choices numbered from 1 with no row
@@ -219,12 +307,20 @@ func above(rows []string, last int, text string) bool {
 
 func rule(line string) bool { return line != "" && strings.Trim(line, "─") == "" }
 
-// squeeze takes every blank out of s.
-func squeeze(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, s)
+// readChoices reads a two-choice dialog whose footer is row last: the upper and lower choices on two rows next to each
+// other, with exactly one selection marker, at most one blank row under them, and the title within firstRunRows above
+// them. It answers each choice's submatches.
+func readChoices(rows []string, last int, upper, lower *regexp.Regexp, title string) (up, low []string, ok bool) {
+	i := last - 1
+	if i >= 0 && strings.TrimSpace(rows[i]) == "" {
+		i--
+	}
+	if i < 1 {
+		return nil, nil, false
+	}
+	up, low = upper.FindStringSubmatch(strings.TrimSpace(rows[i-1])), lower.FindStringSubmatch(strings.TrimSpace(rows[i]))
+	if up == nil || low == nil || (up[1] != "") == (low[1] != "") || !above(rows, i-1, title) {
+		return nil, nil, false
+	}
+	return up, low, true
 }

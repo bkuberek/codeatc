@@ -266,7 +266,7 @@ test('fair shares follow the caps of the reachable machines allowed workers, and
   assert.strictEqual(runway.over,true);
   assert.strictEqual(runway.blocked,false);
   assert.match(runway.description,/8\/10 workers, over its fair share of 4\.0 — available/);
-  assert.deepStrictEqual(R.sectorNames('alpha',0,runway),['alpha · 8 of 10 workers · over fair share','alpha · 8/10 workers · over fair share','alpha · 8/10']);
+  assert.deepStrictEqual(R.sectorNames('alpha',0,runway,{coordinators:0,others:0}),['alpha · 8/10 W'],'the rim shows the short form; the description says over its fair share');
   assert.strictEqual(R.machineRunway(m('beta',1,4),4,shares.beta).over,false);
   assert.strictEqual(R.machineRunway(m('beta',1,4),4).over,false,'no share given: not over');
 });
@@ -314,7 +314,7 @@ test('the role is the shape: a coordinator a station, a project role a hexagon, 
   assert.strictEqual(kind('worker'), 'dot');
   assert.strictEqual(kind('driven'), 'dot');
   assert.strictEqual(kind(null), 'dot');
-  assert.strictEqual(kind('worker', { marks: ['#10a37f'] }), 'dot', 'Codex is a dot like Claude Code');
+  assert.strictEqual(kind('worker', { marks: [R.providerMark('codex')] }), 'dot', 'Codex is a dot like Claude Code');
   assert.strictEqual(kind('worker', { satellite: true }), 'satellite');
   assert.strictEqual(R.blipKind({ shape: 'square' }), 'square', 'a Work page\'s owner item');
   assert.strictEqual(R.blipSize({ roleInfo: R.roleInfo('coordinator') }, false), 7.5);
@@ -417,6 +417,79 @@ test('a saturated sector gathers the blips with no free place into one group, wh
   }
 });
 
+test('the zoom the blips are placed for follows the view with a hysteresis, never above it (G51)', () => {
+  const H = R.GROUP_HYSTERESIS;
+  assert.ok(H > 1);
+  assert.strictEqual(R.placementZoom(1, 1), 1, 'at 1x the blips are placed as they always were');
+  // The controls' steps place for the step itself, both ways.
+  let zp = 1;
+  for (const z of [1.5, 2, 3, 4]) { zp = R.placementZoom(zp, z); assert.strictEqual(zp, z, 'zoom in to ' + z); }
+  for (const z of [3, 2, 1.5, 1]) { zp = R.placementZoom(zp, z); assert.strictEqual(zp, z, 'zoom out to ' + z); }
+  // A pinch that trembles about a size keeps the places: no split and merge over and over.
+  zp = R.placementZoom(1, 2.6);
+  assert.strictEqual(zp, 2.6);
+  const trembles = [2.55, 2.62, 2.5, 2.58, 2.52, 2.6, 2.51];
+  const seen = new Set();
+  for (const z of trembles) { zp = R.placementZoom(zp, z); seen.add(zp); assert.ok(zp <= z + 1e-9, 'placed for ' + zp + ' at ' + z + ': discs would overlap'); }
+  assert.ok(seen.size <= 1, 'a trembling pinch places once at most: ' + [...seen]);
+  // It never places for more than the view's zoom, so the discs keep their gap on the screen.
+  for (let z = 1; z <= 4; z += 0.05) for (const from of [1, 1.3, 2, 2.7, 4]) assert.ok(R.placementZoom(from, z) <= z + 1e-9);
+  assert.strictEqual(R.placementZoom(2, 2 * H * H - 0.01), 2, 'a little more zoom keeps the places');
+  assert.strictEqual(R.placementZoom(2, 2 * H * H), 2 * H * H, 'enough more places again');
+  assert.strictEqual(R.placementZoom(2.6, 2.5), 2.5 / H, 'a little less places for less still, with room to tremble');
+});
+
+test('a group splits into blips on the screen scale of a zoom that gives them room, and gathers again at 1x (G51)', () => {
+  // The scope places on the screen's scale: the rim and the tower at the zoom, the discs at their own size.
+  const geo = { R: 100, T: 10, group: 10 }, items = crowd(40, [0.6], null, 3);
+  const at = (z) => R.spread(items, { R: geo.R * z, T: geo.T * z, group: geo.group });
+  const one = at(1);
+  assert.strictEqual(one.groups.length, 1, 'at 1x the sector is full: a group');
+  const four = at(4), all = discs(items, four, { R: geo.R * 4, T: geo.T * 4 });
+  assert.deepStrictEqual(four.groups, [], 'at 4x every member has room of its own');
+  assert.deepStrictEqual(overlaps(all), [], 'and none overlaps another on the screen');
+  const two = at(2);
+  assert.ok(two.groups.length === 0 || two.groups[0].ids.length < one.groups[0].ids.length, 'at 2x the group is smaller or gone');
+  assert.deepStrictEqual(at(1), one, 'back at 1x the same group returns');
+});
+
+test('a blip near the centre stays inside its sector when the sector\'s fan is full (X168)', () => {
+  // Many sectors make each narrow: its central fan fills, and the blips that do not fit must group, not take a place
+  // in another sector.
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], secs = R.sectors(keys), items = [];
+  secs.forEach((sec, k) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < 40; i++) {
+      const id = 'lane-' + k + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: i % 2 ? 0.05 : 0.2, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const out = R.spread(items, GEO), byId = new Map(items.map((it) => [it.id, it]));
+  assert.ok(out.groups.length > 0, 'the fans are full, so some blips group');
+  const TAU = Math.PI * 2;
+  Object.keys(out.places).forEach((id) => {
+    const it = byId.get(id), rel = (((out.places[id].a - it.lo) % TAU) + TAU) % TAU;
+    assert.ok(rel <= it.hi - it.lo + 1e-9, id + ' left its sector');
+  });
+});
+
+test('sessions at full progress in a big sector stay out of the small sectors beside it (X168)', () => {
+  const secs = R.sectors(['alpha', 'beta', 'gamma']), counts = { alpha: 21, beta: 7, gamma: 1 }, items = [];
+  secs.forEach((sec) => {
+    const pad = Math.min(sec.width * 0.12, 0.22);
+    for (let i = 0; i < counts[sec.key]; i++) {
+      const id = sec.key + '-' + String(i).padStart(2, '0');
+      items.push({ id, sector: sec.key, r: 0, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 8.4, tier: 2 });
+    }
+  });
+  const geo = { R: 160, T: 14, group: 10 }, out = R.spread(items, geo), TAU = Math.PI * 2;
+  items.forEach((it) => {
+    const p = out.places[it.id];
+    if (p) assert.ok((((p.a - it.lo) % TAU) + TAU) % TAU <= it.hi - it.lo + 1e-9, it.id + ' left its sector');
+  });
+  out.groups.forEach((g) => g.ids.forEach((id) => assert.ok(id.startsWith(g.sector + '-'), id + ' is in the group of ' + g.sector)));
+});
+
 test('a saturated central fan groups its done blips round the tower without overlap', () => {
   const geo = { R: 100, T: 10, group: 10 };
   const items = crowd(200, [0], () => ({ tier: 3 }), 3);
@@ -432,14 +505,14 @@ test('a scope with no free place for a group makes room: the blips placed last j
     const sec = secs[i % 4], pad = Math.min(sec.width * 0.12, 0.22), id = 'x-' + String(i).padStart(4, '0');
     items.push({ id, sector: sec.key, r: (i % 41) / 40, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 3.5, tier: sec.key === 'alpha' ? 2 : 1 });
   }
-  const sectorOf = new Map(items.map((it) => [it.id, it.sector]));
   const geo = { R: 60, T: 10, group: 10 }, out = R.spread(items, geo);
   assert.deepStrictEqual(overlaps(discs(items, out, geo)), []);
   const alpha = out.groups.find((g) => g.sector === 'alpha');
-  assert.ok(alpha.ids.some((id) => sectorOf.get(id) !== 'alpha'), 'blips of the other sectors made room for alpha\'s group');
-  // A group as wide as the scope's free room: the blips join the first group there is.
+  // A sector's own blips leave first (X168: no blip takes a place in another sector), so alpha's group needs no other sector's room.
+  assert.ok(alpha.ids.every((id) => items.find((it) => it.id === id).sector === 'alpha'));
+  // A group as wide as the scope's free room: the blips gather into the few groups there is room for.
   const wide = { R: 60, T: 10, group: 25 }, packed = R.spread(items, wide);
-  assert.strictEqual(packed.groups.length, 1);
+  assert.ok(packed.groups.length >= 1 && packed.groups.length <= 2, 'few groups: ' + packed.groups.length);
   assert.deepStrictEqual(overlaps(discs(items, packed, wide)), []);
 });
 
@@ -494,6 +567,22 @@ function pen() {
   return g;
 }
 const COL = { ok: '#4de3c1', warn: '#ffb547', bad: '#ff6b6b', info: '#7aa2ff', idle: '#8d9bb8', done: '#4de3c1', ended: '#5b6b8c', faint: '#5b6b8c' };
+
+test('the provider mark is a round dot for Claude Code and a square for Codex, so that the provider shows without its colour', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../usage/usage.css'), 'utf8');
+  for (const p of ['claude', 'codex']) assert.strictEqual(R.providerMark(p), css.match(new RegExp('--' + p + ': (#[0-9a-f]{6})'))[1], p + '\'s fallback is the token of usage.css');
+  const marks = (provider) => {
+    const g = pen();
+    R.drawBlip(g, { id: 'w', tone: 'ok', roleInfo: R.roleInfo('worker'), marks: [R.providerMark(provider)] }, 0, 0, { col: COL, alpha: 1 });
+    return { squares: g.calls.filter((c) => c.op === 'fillRect' && c.fillStyle === R.providerMark(provider)), dots: g.calls.filter((c) => c.op === 'arc' && c.args[2] === 2 && c.fillStyle === R.providerMark(provider)) };
+  };
+  const claude = marks('claude'), codex = marks('codex');
+  assert.strictEqual(claude.dots.length, 1, 'Claude Code: one round dot');
+  assert.strictEqual(claude.squares.length, 0, 'Claude Code: no square');
+  assert.strictEqual(codex.squares.length, 1, 'Codex: one square');
+  assert.deepStrictEqual(codex.squares[0].args.slice(2), [4, 4], 'Codex: 4 px, as wide as the dot');
+  assert.strictEqual(codex.dots.length, 0, 'Codex: no round dot');
+});
 
 test('a selected, chosen and paused satellite keeps the reticle, the chosen ring and the pause bars', () => {
   const g = pen();
@@ -600,13 +689,37 @@ test('a glyph whose marks reach past its tile is scaled down whole to fit it', (
   assert.strictEqual(R.glyphScale(station, 36), 1, 'a station fits the card\'s 36 px tile');
 });
 
-test('sector names offer their units in words first, then a fraction of workers, then the bare counts', () => {
-  const runway = { workers: 2, cap: 6 };
-  assert.deepStrictEqual(R.sectorNames('alpha', 3, runway), ['alpha · 3 sessions · 2 of 6 workers', 'alpha · 3 sessions · 2/6 workers', 'alpha · 3 · 2/6']);
-  assert.deepStrictEqual(R.sectorNames('alpha', 1, { workers: 0, cap: 1 }), ['alpha · 1 session · 0 of 1 workers', 'alpha · 1 session · 0/1 workers', 'alpha · 1 · 0/1']);
-  assert.deepStrictEqual(R.sectorNames('beta', 0, runway), ['beta · 2 of 6 workers', 'beta · 2/6 workers', 'beta · 2/6'], 'a machine with no session leaves out its count');
-  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4 sessions', 'example · 4'], 'a project has no runway, and equal forms are given once');
+test('sector names take the short form only: workers over the cap, coordinators, other sessions', () => {
+  const runway = { workers: 6, cap: 12 };
+  assert.deepStrictEqual(R.sectorNames('alpha', 11, runway, { coordinators: 3, others: 2 }), ['alpha · 6/12 W · 3 C · +2']);
+  assert.deepStrictEqual(R.sectorNames('alpha', 6, runway, { coordinators: 0, others: 0 }), ['alpha · 6/12 W'], 'a part that is 0 is left out');
+  assert.deepStrictEqual(R.sectorNames('beta', 0, { workers: 0, cap: 4 }, { coordinators: 0, others: 0 }), ['beta · 0/4 W'], 'the runway shows with no session');
+  assert.deepStrictEqual(R.sectorNames('beta', 1, null, { coordinators: 1, others: 0 }), ['beta · 1 C'], 'no runway: no W');
+  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4'], 'a project has its name and its sessions');
   assert.deepStrictEqual(R.sectorNames('beta', 0, null), ['beta']);
+  assert.doesNotMatch(R.sectorNames('alpha', 9, runway, { coordinators: 3, others: 0 })[0], /session|worker/, 'no unit in words');
+});
+
+test('each session is in one bucket of its machine sector: worker (cap-counted), coordinator, other or ended', () => {
+  const s = (over) => ({ machine_id: 'alpha', state: 'working', kind: 'managed', role: 'worker', ...over });
+  assert.strictEqual(R.sessionBucket(s()), 'worker');
+  assert.strictEqual(R.sessionBucket(s({ role: 'reviewer' })), 'worker', 'a project role counts against the cap');
+  assert.strictEqual(R.sessionBucket(s({ role: 'coordinator' })), 'coordinator');
+  assert.strictEqual(R.sessionBucket(s({ role: 'driven' })), 'other', 'started by the owner');
+  assert.strictEqual(R.sessionBucket(s({ kind: 'observed', role: '' })), 'other', 'observed');
+  assert.strictEqual(R.sessionBucket(s({ parent_lane_id: 'L1' })), 'other', 'nested');
+  assert.strictEqual(R.sessionBucket(s({ state: 'ended', role: 'coordinator' })), 'ended');
+  const [alpha] = R.machineSectors([{ id: 'alpha', name: 'alpha' }], [s(), s({ role: 'reviewer' }), s({ role: 'coordinator' }), s({ role: 'driven' }), s({ state: 'ended' })]);
+  assert.deepStrictEqual(alpha, { key: 'alpha', name: 'alpha', count: 5, coordinators: 1, others: 1 });
+});
+
+test('a machine sector' + "'" + 's description says what its short name counts', () => {
+  const runway = { workers: 6, cap: 12, note: ' — available' };
+  assert.strictEqual(R.sectorDescription('alpha', runway, { coordinators: 3, others: 2 }), 'alpha: 6 of 12 workers, 3 coordinators, 2 other sessions — available');
+  assert.strictEqual(R.sectorDescription('alpha', null, { coordinators: 1, others: 1 }), 'alpha: 1 coordinator, 1 other session');
+  assert.strictEqual(R.sectorDescription('beta', null, { coordinators: 0, others: 0 }), 'beta: no sessions');
+  const m = { id: 'alpha', name: 'alpha', reachable: true, allow_workers: true, capacity_available: true, live_workers: 8, effective_worker_cap: 10, report: { machine: { memory_available_bytes: 8 } } };
+  assert.strictEqual(R.sectorDescription('alpha', R.machineRunway(m, 4, { fair: 4, over: true }), { coordinators: 1, others: 0 }), 'alpha: 8 of 10 workers, 1 coordinator, over its fair share of 4.0 — available');
 });
 
 test('the sweep lights what it has just passed and never what is ahead of it', () => {
@@ -723,15 +836,15 @@ test('the circle is half the square less 26 px, or 20 px under 420 px, and no co
   assert.strictEqual(R.rimOf(390), 175);
 });
 
-test('the bar is 48 px thick, or 56 px for a coarse pointer', () => {
-  assert.strictEqual(R.barThickness(false), 48);
-  assert.strictEqual(R.barThickness(true), 56);
+test('the bar is 44 px thick, or 48 px for a coarse pointer', () => {
+  assert.strictEqual(R.barThickness(false), 44);
+  assert.strictEqual(R.barThickness(true), 48);
 });
 
 test('the corners hold the bar clear only on a large square, and the place never depends on the counts', () => {
   const model = R.barModel(false, SESSION_WORDS, 4);
-  assert.strictEqual(model.readout.h, 7 * 28, 'a full column of counts, each 28 px');
-  assert.strictEqual(model.controls.w, 4 * 36 + 3 * 2 + 8);
+  assert.strictEqual(model.readout.h, 8 * 28 + 7 * 4, 'a full column of counts, the attention count and every state, each 28 px, 4 px apart so that their 32 px hit areas meet');
+  assert.strictEqual(model.controls.w, 4 * 32 + 3 * 2 + 8);
   const clear = [];
   for (let side = 240; side <= 2400; side++) clear.push(R.cornersHold(side, model));
   const first = clear.indexOf(true) + 240;
@@ -755,29 +868,35 @@ test('the corners hold the bar clear only on a large square, and the place never
 
 test('a coarse pointer has larger controls and counts in the model', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 4);
-  assert.strictEqual(coarse.readout.h, 7 * 36);
-  assert.strictEqual(coarse.controls.w, 4 * 44 + 3 * 2 + 8);
+  assert.strictEqual(coarse.readout.h, 8 * 36 + 7 * 8, 'counts 36 px, 8 px apart for 44 px hit areas');
+  assert.strictEqual(coarse.controls.w, 4 * 40 + 3 * 4 + 8, 'a coarse pointer has 40 px controls 4 px apart, whose 44 px hit areas meet');
   assert.ok(coarse.controls.h > fine.controls.h);
   assert.ok(R.barModel(false, SESSION_WORDS, 3).controls.w < fine.controls.w, 'Work has no Message sessions control');
 });
 
 test('Below: an upright frame has the square at the full width, with a row above it where the corners do not hold the bar', () => {
   const phone = R.layoutFrame(frame({ width: 390, height: 700 }));
-  // A row is two lines: the readout's (36 px) above the controls' (B).
-  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48 + 36, 0]);
-  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 84 - 16, 20 * 16), 'the room left, or 20 rem');
-  assert.strictEqual(phone.height, 84 + 390 + 16 + phone.panelHeight);
+  // A row is one line, B tall: the readout at its left and the controls at its right.
+  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 44, 0]);
+  // The zoom controls are in the square's corner for a fine pointer; a coarse one pinches and drags and has none.
+  assert.strictEqual(phone.zoom, 'corner');
+  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 44 - 16, 20 * 16), 'the room left, or 20 rem');
+  assert.strictEqual(phone.height, 44 + 390 + 16 + phone.panelHeight);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).zoom, 'none');
   assert.strictEqual(phone.panelShown, true, 'a Below panel is shown unless the owner hid it');
   // H ≥ 0.85 W is the line: a frame as tall as that is Below, a shade shorter is not.
   assert.strictEqual(R.layoutFrame(frame({ width: 1000, height: 850 })).layout, 'below');
   assert.notStrictEqual(R.layoutFrame(frame({ width: 1000, height: 849 })).layout, 'below');
   const tablet = R.layoutFrame(frame({ width: 768, height: 1000 }));
-  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 84], 'a 768 px square is under what the corners need');
+  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 44], 'a 768 px square is under what the corners need');
   const huge = R.layoutFrame(frame({ width: 1400, height: 1400 }));
   assert.deepStrictEqual([huge.layout, huge.dock, huge.size, huge.bar], ['below', 'over', 1400, 0]);
   assert.strictEqual(huge.panelHeight, 20 * 16, 'a panel is at least 20 rem tall');
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56 + 44);
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 84 + 390, 'a hidden panel takes no room');
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 48);
+  // A Below panel takes the room the window gives it once the page is scrolled to it, so that a card shows whole.
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 600, panelRoom: 544 })).panelHeight, 544);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 600, panelRoom: 200 })).panelHeight, 20 * 16, 'never under 20 rem');
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 44 + 390, 'a hidden panel takes no room');
 });
 
 test('an upright window is Below whatever room is left under the frame, so an upright frame is never a drawer', () => {
@@ -791,8 +910,8 @@ test('an upright window is Below whatever room is left under the frame, so an up
 
 test('a rail is one column where it holds the controls and every count, else two where the width spares the second', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 5);
-  assert.strictEqual(fine.rail, 7 * 35, 'a rail count is its dot above its number, 35 px');
-  assert.strictEqual(coarse.rail, 7 * 36, 'or 36 px for a coarse pointer');
+  assert.strictEqual(fine.rail, 42 + 7 * 35 + 7 * 4 + 6, 'the attention count is its glyph above its number, 42 px; a state count its dot above its number, 35 px; and the readout has 3 px of padding at each end');
+  assert.strictEqual(coarse.rail, 42 + 7 * 36 + 7 * 8 + 8, 'a state count is 36 px for a coarse pointer');
   // One column holds 6 + the controls + 6 + every count + 6.
   const need = 6 + coarse.controls.w + 6 + coarse.rail + 6;
   assert.strictEqual(R.railHolds(need, coarse), true);
@@ -800,54 +919,54 @@ test('a rail is one column where it holds the controls and every count, else two
   // An Android phone on its side in Chrome (1040 x 300) and in the app (1040 x 420): two columns, the square the full height.
   for (const height of [292, 412]) {
     const fit = R.layoutFrame(frame({ width: 992, height, coarse: true, controls: 5 }));
-    assert.deepStrictEqual([fit.layout, fit.dock, fit.columns, fit.rail, fit.size], ['beside', 'side', 2, 112, height], 'height ' + height);
+    assert.deepStrictEqual([fit.layout, fit.dock, fit.columns, fit.rail, fit.size], ['beside', 'side', 2, 96, height], 'height ' + height);
   }
-  // 844 x 390: a second column would take 56 px from the square, so the rail keeps one and the readout scrolls with its cue.
+  // 844 x 390: a second column would take 48 px from the square, so the rail keeps one and the readout scrolls with its cue.
   const narrow = R.layoutFrame(frame({ width: 804, height: 382, coarse: true, controls: 5 }));
-  assert.deepStrictEqual([narrow.columns, narrow.rail, narrow.size], [1, 56, 380]);
+  assert.deepStrictEqual([narrow.columns, narrow.rail, narrow.size], [1, 48, 382]);
   // A rail that holds everything keeps one column.
   const desk = R.layoutFrame(frame({ width: 1392, height: 760 }));
-  assert.deepStrictEqual([desk.columns, desk.rail], [1, 48]);
+  assert.deepStrictEqual([desk.columns, desk.rail], [1, 44]);
   // A drawer's second column takes no width from the square either.
   const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
-  assert.deepStrictEqual([drawer.layout, drawer.columns, drawer.rail, drawer.size], ['drawer', 2, 96, 400]);
+  assert.deepStrictEqual([drawer.layout, drawer.columns, drawer.rail, drawer.size], ['drawer', 2, 88, 400]);
   // Over the corners and in a row there are no columns.
-  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1200 })).columns, 0);
+  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1300 })).columns, 0);
   assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700 })).columns, 0);
 });
 
 test('Beside: a 22 rem panel and a square of at least 85% of min(H, 480 px) fit side by side', () => {
   const panel = 22 * 16 + 16;
   // The line between Beside and Drawer, at the width the rail leaves: W - B - P ≥ 0.85 × min(H, 480).
-  const line = Math.ceil(0.85 * 480) + panel + 48;
+  const line = Math.ceil(0.85 * 480) + panel + 44;
   assert.strictEqual(R.layoutFrame(frame({ width: line, height: 600 })).layout, 'beside');
   assert.strictEqual(R.layoutFrame(frame({ width: line - 1, height: 600 })).layout, 'drawer');
   // The square is min(H, W - B - P) beside the panel, and the rail is B wide.
   const desk = R.layoutFrame(frame({ width: 1392, height: 760 }));
-  assert.deepStrictEqual([desk.layout, desk.dock, desk.size, desk.rail, desk.bar], ['beside', 'side', 760, 48, 0]);
+  assert.deepStrictEqual([desk.layout, desk.dock, desk.size, desk.rail, desk.bar], ['beside', 'side', 760, 44, 0]);
   assert.strictEqual(desk.panelHeight, 760);
   assert.strictEqual(desk.height, 760);
   const narrow = R.layoutFrame(frame({ width: 900, height: 600 }));
-  assert.deepStrictEqual([narrow.layout, narrow.dock, narrow.size], ['beside', 'side', 900 - 48 - panel], 'the width is the limit');
+  assert.deepStrictEqual([narrow.layout, narrow.dock, narrow.size], ['beside', 'side', 900 - 44 - panel], 'the width is the limit');
   // Hiding Details gives the square the panel's width, up to H.
   const hidden = R.layoutFrame(frame({ width: 900, height: 600, panelShown: false }));
   assert.deepStrictEqual([hidden.layout, hidden.size, hidden.panelShown], ['beside', 600, false]);
 });
 
 test('Beside with a very large square holds the bar over the corners, and the rail is what the other places use', () => {
-  const wide = R.layoutFrame(frame({ width: 2500, height: 1200 }));
-  assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1200, 0]);
+  const wide = R.layoutFrame(frame({ width: 2500, height: 1300 }));
+  assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1300, 0]);
   // With the bar over the corners the panel takes the width, and no rail takes any: the square is min(H, W - P).
-  const limited = R.layoutFrame(frame({ width: 1500, height: 1200 }));
-  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1500 - 22 * 16 - 16]);
+  const limited = R.layoutFrame(frame({ width: 1700, height: 1400 }));
+  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1700 - 22 * 16 - 16]);
   // The same frame a little narrower cannot hold it over the corners, so the bar is a rail, which takes its width from the square.
   const railed = R.layoutFrame(frame({ width: 1400, height: 1150 }));
-  assert.deepStrictEqual([railed.layout, railed.dock, railed.size], ['beside', 'side', 1400 - 48 - 22 * 16 - 16]);
+  assert.deepStrictEqual([railed.layout, railed.dock, railed.size], ['beside', 'side', 1400 - 44 - 22 * 16 - 16]);
 });
 
 test('Drawer: the square takes the room and the panel is a drawer over its right side', () => {
   const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
-  assert.deepStrictEqual([drawer.layout, drawer.dock, drawer.size, drawer.rail, drawer.panelShown], ['drawer', 'side', 400, 96, false], 'a Drawer starts hidden');
+  assert.deepStrictEqual([drawer.layout, drawer.dock, drawer.size, drawer.rail, drawer.panelShown], ['drawer', 'side', 400, 88, false], 'a Drawer starts hidden');
   assert.strictEqual(drawer.height, 400);
   assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).panelShown, true);
   assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).size, 400, 'the drawer covers the square, it takes no width');
@@ -881,7 +1000,7 @@ test('a layout that is no square larger than the frame lets no part of the bar l
           assert.ok(fit.size >= R.BAR_OVER && fit.bar === 0 && fit.rail === 0, JSON.stringify([width, height, fit]));
           assert.ok(R.cornersHold(fit.size, R.barModel(coarse, SESSION_WORDS, 4)), JSON.stringify([width, height, fit]));
         } else {
-          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse) + R.readoutLine(coarse), 'a row is B and the readout line');
+          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse), 'a row is one line, B tall');
           else assert.strictEqual(fit.rail, fit.columns * R.barThickness(coarse), 'a rail is B a column');
           // A rail of one column holds the controls and every count, or a second column would cost the square or the layout.
           if (fit.dock === 'side' && fit.columns === 1 && !R.railHolds(fit.size, R.barModel(coarse, SESSION_WORDS, 4))) {
@@ -987,7 +1106,7 @@ test('the place with a memory is still a place the corners hold, or a row or a r
           assert.ok(R.cornersHold(fit.size, R.barModel(false, SESSION_WORDS, 4)), JSON.stringify([width, height, dock, fit]));
           assert.ok(fit.bar === 0 && fit.rail === 0);
         } else {
-          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 48 + 36 : 48 * fit.columns);
+          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 44 : 44 * fit.columns);
         }
       }
     }
@@ -1230,4 +1349,39 @@ test("a turned glyph's box holds its turned corners", () => {
   assert.ok(Math.abs(side.w - 14) < 1e-9 && Math.abs(side.h - 6) < 1e-9);
   const slant = R.glyphBox(0, 0, 10, 10, Math.PI / 4);
   assert.ok(Math.abs(slant.w - 10 * Math.SQRT2) < 1e-9 && Math.abs(slant.x + 5 * Math.SQRT2) < 1e-9);
+});
+
+test('the zoom steps through 1x to 4x, and its view is a clamped transform of the scope', () => {
+  assert.deepStrictEqual(R.ZOOM_STEPS, [1, 1.5, 2, 3, 4]);
+  assert.strictEqual(R.zoomStep(1, 1), 1.5);
+  assert.strictEqual(R.zoomStep(1.7, 1), 2);
+  assert.strictEqual(R.zoomStep(4, 1), 4);
+  assert.strictEqual(R.zoomStep(2.5, -1), 2);
+  assert.strictEqual(R.zoomStep(1.5, -1), 1);
+  assert.strictEqual(R.zoomStep(1, -1), 1);
+  // The pan keeps the zoomed square over the square: at most side/2 × (z − 1) either way, none at 1x.
+  assert.deepStrictEqual(R.clampView({ z: 2, x: 500, y: -500 }, 400), { z: 2, x: 200, y: -200 });
+  assert.deepStrictEqual(R.clampView({ z: 1, x: 30, y: 30 }, 400), { z: 1, x: 0, y: 0 });
+  assert.deepStrictEqual(R.clampView({ z: 9, x: 0, y: 0 }, 400), { z: 4, x: 0, y: 0 });
+  assert.deepStrictEqual(R.clampView({ z: 0.5, x: 0, y: 0 }, 400), { z: 1, x: 0, y: 0 });
+  // Zooming about a point keeps that point of the scope where it is on the screen.
+  const side = 400, view = R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 2, 300, 120);
+  const under = R.scopePoint(view, side, 300, 120);
+  assert.ok(Math.abs(under.x - 300) < 1e-9 && Math.abs(under.y - 120) < 1e-9);
+  const back = R.viewPoint(view, side, under.x, under.y);
+  assert.ok(Math.abs(back.x - 300) < 1e-9 && Math.abs(back.y - 120) < 1e-9);
+  // The centre of a view zoomed about the centre stays the centre.
+  assert.deepStrictEqual(R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 3, 200, 200), { z: 3, x: 0, y: 0 });
+  // A zoom near an edge is clamped so that the scope does not leave the square.
+  const edge = R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 4, 0, 0);
+  assert.deepStrictEqual(edge, { z: 4, x: 600, y: 600 });
+  // The controls: a row of round buttons in the bottom-left corner, 10 px in, of three while zoomed and two at 1x, 24 px
+  // across and 8 px apart (28 px, 16 px apart for a coarse pointer), so that their 32 px (44 px) hit areas meet.
+  assert.deepStrictEqual(R.zoomRect(400, false, 3), { x: 10, y: 400 - 10 - 24, w: 3 * 24 + 2 * 8, h: 24 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 3), { x: 10, y: 400 - 10 - 28, w: 3 * 28 + 2 * 16, h: 28 });
+  assert.deepStrictEqual(R.zoomRect(400, false, 2), { x: 10, y: 400 - 10 - 24, w: 56, h: 24 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 2), { x: 10, y: 400 - 10 - 28, w: 72, h: 28 });
+  // Where they go: the corner for a fine pointer; a coarse one has no buttons (owner, G50: pinch and drag).
+  assert.strictEqual(R.zoomPlace(false), 'corner');
+  assert.strictEqual(R.zoomPlace(true), 'none');
 });
