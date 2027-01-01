@@ -57,6 +57,16 @@ test('roleBody refuses what the console would', () => {
   assert.throws(() => R.roleBody(Object.assign({}, v, { description: 'two\nlines' }), null, project), /one line/);
 });
 
+// The store refuses any control character in a name and a description (unicode.IsControl), so the form does too.
+test('roleBody refuses every control character in a name and a description', () => {
+  const v = { slug: 'planner', name: 'Planner', home: 'lyra', max_sessions: 1 };
+  for (const c of ['\t', '\0', '\x1b', '\x7f', '\x85', '\x9f', '\n', '\r']) {
+    assert.throws(() => R.roleBody(Object.assign({}, v, { name: 'a' + c + 'b' }), null, project), /name is one line/, JSON.stringify(c));
+    assert.throws(() => R.roleBody(Object.assign({}, v, { description: 'a' + c + 'b' }), null, project), /description is one line/, JSON.stringify(c));
+  }
+  assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { name: 'Plänner é', description: 'a, b' }), null, project));
+});
+
 test('a card offers what its role allows', () => {
   const standing = { lifecycle: 'standing', max_sessions: 1, sessions: [] };
   assert.deepEqual(R.actions(standing), ['start', 'adopt', 'edit', 'delete']);
@@ -122,4 +132,10 @@ test('roleBody refuses a name, description or instructions over the store’s by
   assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { name: 'é'.repeat(100) }), null, project));
   assert.throws(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(22000) }), null, project), /64 KiB/);
   assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(21845) }), null, project));
+});
+
+// Go's strings.TrimSpace strips U+0085 (next line); the form trims the same, so the store sees what the form checked.
+test('roleBody trims U+0085 as the store does', () => {
+  const b = R.roleBody(Object.assign({ slug: 'planner', lifecycle: 'standing', home: 'lyra', mode: 'checkout', provider: 'claude', max_sessions: '1' }, { name: '\u0085Lead\u0085' }), null, project);
+  assert.equal(b.name, 'Lead');
 });
