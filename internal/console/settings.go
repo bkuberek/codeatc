@@ -157,6 +157,7 @@ type SettingsValues struct {
 	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
 	UnreadBadge               bool            `json:"unread_badge"`
 	AutoPlacement             bool            `json:"auto_placement"`
+	CommandWaitNoticeMinutes  int             `json:"command_wait_notice_minutes"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -167,12 +168,13 @@ type MachineRefView struct {
 
 // SettingDefaults are what a reset gives. time_zone has none.
 type SettingDefaults struct {
-	DefaultWorktreeRoot   string `json:"default_worktree_root"`
-	DefaultWorkerCap      int    `json:"default_worker_cap"`
-	MemoryFloorBytes      int64  `json:"memory_floor_bytes"`
-	NewMachinesRunWorkers bool   `json:"new_machines_run_workers"`
-	UnreadBadge           bool   `json:"unread_badge"`
-	AutoPlacement         bool   `json:"auto_placement"`
+	DefaultWorktreeRoot      string `json:"default_worktree_root"`
+	DefaultWorkerCap         int    `json:"default_worker_cap"`
+	MemoryFloorBytes         int64  `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers    bool   `json:"new_machines_run_workers"`
+	UnreadBadge              bool   `json:"unread_badge"`
+	AutoPlacement            bool   `json:"auto_placement"`
+	CommandWaitNoticeMinutes int    `json:"command_wait_notice_minutes"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -212,12 +214,14 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
+			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
 			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
+			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 		},
 		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
@@ -317,6 +321,12 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		n, ok := jsonInt(raw, store.MaxWorkerCap)
 		if !ok {
 			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxWorkerCap)
+		}
+		return int(n), nil
+	case store.SettingCommandWaitNoticeMinutes:
+		n, ok := jsonInt(raw, store.MaxCommandWaitNoticeMinutes)
+		if !ok {
+			return nil, protocol.Invalid("%s is a number of minutes from 0 (never) to %d", key, store.MaxCommandWaitNoticeMinutes)
 		}
 		return int(n), nil
 	case store.SettingMemoryFloorBytes:

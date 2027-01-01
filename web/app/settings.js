@@ -81,6 +81,8 @@
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
       var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
       var autoPlacement = h('input', { type: 'checkbox', checked: s.auto_placement !== false, 'aria-label': 'Place launches without a machine automatically', 'data-focus-key': 'auto-placement' });
+      var commandWait = h('input', { type: 'number', min: '0', max: '1440', step: '1', 'aria-label': 'Queued command notice (minutes)', 'data-focus-key': 'command-wait' });
+      commandWait.value = s.command_wait_notice_minutes == null ? (defaults.command_wait_notice_minutes == null ? 10 : defaults.command_wait_notice_minutes) : s.command_wait_notice_minutes;
       var current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
       var coordinator = h('select', { 'data-focus-key': 'coordinator' },
         [h('option', { value: '', text: 'None', selected: current === '' })].concat(machines.map(function (m) {
@@ -90,7 +92,7 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, autoPlacement, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
+      [zone, cap, floor, runs, autoPlacement, commandWait, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
@@ -111,11 +113,22 @@
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
         if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
         if (autoPlacement.checked !== (s.auto_placement !== false)) patch.auto_placement = autoPlacement.checked;
+        if (commandWait.value !== '' && Number(commandWait.value) !== s.command_wait_notice_minutes) patch.command_wait_notice_minutes = Number(commandWait.value);
         return patch;
+      }
+
+      // A notice bound the field cannot read as a number (badInput: e, -), or an empty one, is refused beside the field
+      // rather than left out of the save without a word.
+      function commandWaitUnread() {
+        return (commandWait.validity && commandWait.validity.badInput) || commandWait.value.trim() === '';
       }
 
       function save(patch) {
         Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
+        if (commandWaitUnread()) {
+          errors.command_wait_notice_minutes.textContent = 'The notice is a whole number of minutes from 0 to 1440; 0 never tells.';
+          return;
+        }
         if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
         API.updateSettings(patch).then(function (r) {
           // The answer is the settings now: the panel compares the next change with it until load draws it anew.
@@ -136,7 +149,7 @@
         });
       }
 
-      drafts.push(function () { return Object.keys(changes()).length > 0; });
+      drafts.push(function () { return Object.keys(changes()).length > 0 || commandWaitUnread(); });
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
@@ -145,6 +158,7 @@
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
         row('auto_placement', 'Place launches without a machine automatically', autoPlacement, h('p', { class: 'note', text: 'A worker launch that names no machine, or auto, goes to the allowed machine with the fewest workers against its cap, then the most free memory. Off: such a launch is refused. A launch that names a machine always goes there.' })),
+        row('command_wait_notice_minutes', 'Queued command notice (minutes)', commandWait, h('p', { class: 'note', text: 'A command a coordinator queued for when its worker is idle (atc command --when-idle) that is still not typed after this long: the coordinator is told once why it waits. 0 never tells. The default is ' + (defaults.command_wait_notice_minutes == null ? 10 : defaults.command_wait_notice_minutes) + '.' })),
         row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
         row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));

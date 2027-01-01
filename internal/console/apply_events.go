@@ -251,6 +251,13 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 			a.typed = append(a.typed, [2]string{string(ev.LaneID), p.CommandID})
 		}
 		return err
+	case *protocol.CommandWaiting:
+		// Kept in memory by the coordinators module, which tells the coordinator past the wait bound; the event stays.
+		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
+			return err
+		}
+		a.waiting = append(a.waiting, CommandWaitingReport{LaneID: string(ev.LaneID), CommandWaiting: *p})
+		return nil
 	case *protocol.UsageSubscription:
 		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email)
 	case *protocol.UsageSession:
