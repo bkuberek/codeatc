@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -160,6 +161,10 @@ func hostsText(h protocol.Hosts) string {
 			for _, w := range p.Windows {
 				if w.UsedPct != nil {
 					text += fmt.Sprintf(" %s %.0f%%", w.Window, *w.UsedPct)
+					if w.EvenPct != nil {
+						// The pace: where use would be now on an even pace through the window.
+						text += fmt.Sprintf(" (pace %.0f%%)", *w.EvenPct)
+					}
 				}
 			}
 			providers = append(providers, text)
@@ -214,6 +219,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Effort, "effort", "", "the effort, when not the CLI's default")
 	flags.StringVar(&req.Tier, "tier", "", "light, standard or deep: the project's tier to take the model and effort from; the default tier when absent")
 	flags.StringVar(&req.TierReason, "tier-reason", "", "one line on why this tier")
+	flags.StringVar(&req.Escalates, "escalates", "", "the failed attempt (handle or lane ID) this launch escalates: its tier must be above that attempt's")
+	findingsFile := flags.String("findings-file", "", "with --escalates: a file of what the failed attempt tried, what failed and the last review's points (at most 3 KB)")
 	flags.StringVar(&req.Mode, "mode", "", "worktree, checkout or directory")
 	flags.StringVar(&req.Directory, "dir", "", "the working directory, an absolute path on the machine (implies -mode directory)")
 	flags.StringVar(&req.Folder, "folder", "", "a folder of the project, by slug: the session runs in it")
@@ -232,6 +239,13 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return usageError(stderr, err)
 	}
 	req.AddDirs, req.CodexConfig, req.Folders = opts.AddDirs, opts.CodexConfig, folders.values
+	if *findingsFile != "" {
+		findings, err := os.ReadFile(*findingsFile)
+		if err != nil {
+			return usageError(stderr, fmt.Errorf("--findings-file: %w", err))
+		}
+		req.Findings = string(findings)
+	}
 	if req.Prompt, err = bodyOf(words, in); err != nil {
 		return usageError(stderr, fmt.Errorf("a launch needs an opening prompt: %w", err))
 	}
@@ -605,6 +619,9 @@ func tiersText(t protocol.ProjectTiers) string {
 	}
 	fmt.Fprintf(&b, "tiers        choice %s, default %s; risk labels %s\norder        %s\n", t.TierChoice, orDash(t.DefaultTier),
 		orDash(strings.Join(labels, ", ")), order)
+	if t.ReviewSizing {
+		b.WriteString("reviews      sized to the work: at its tier, after green CI, a fix round on the fix's range\n")
+	}
 	return b.String()
 }
 

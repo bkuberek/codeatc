@@ -114,6 +114,26 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 	return m.supervise(ctx, p, handsOff, nil)
 }
 
+// NoticeGuardWindows runs the budget guard's notification pass once.
+func NoticeGuardWindows(ctx context.Context, m *Module, projects []store.Project) error {
+	return m.noticeGuardWindows(ctx, projects)
+}
+
+// ForgetGuardNotices forgets the budget guard's notifications the module remembers, as a restart does.
+func ForgetGuardNotices(m *Module) {
+	m.estimates.mu.Lock()
+	defer m.estimates.mu.Unlock()
+	m.estimates.notified, m.estimates.noticedAt = nil, 0
+}
+
+// ExpectedPoints is the budget guard's expected cost of a launch of the project on the window.
+func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.ProviderWindow) (float64, error) {
+	return m.expectedPoints(ctx, m.st.Queries, p, w, m.nowMs())
+}
+
+// QueueCompactions runs one tick of the compaction of coordinators between tasks.
+func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }
+
 // ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
 // command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.
 func ArmCommandTimer(m *Module) {

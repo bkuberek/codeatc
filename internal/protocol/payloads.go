@@ -105,6 +105,8 @@ type SessionLaunchRequested struct {
 	TierReason        string   `json:"tier_reason,omitempty"`
 	TierOverride      []string `json:"tier_override,omitempty"`
 	TierEffortDropped bool     `json:"tier_effort_dropped,omitempty"`
+	// Escalates is the lane of the failed attempt the launch escalates to a higher tier (coordinators.md, "Escalation").
+	Escalates string `json:"escalates,omitempty"`
 }
 
 // LaunchStarted is the data of session.launch_started, uploaded by atcd when the tmux session exists.
@@ -479,6 +481,18 @@ type CommandSent struct {
 	Command           string `json:"command"`
 	Generation        int    `json:"generation"`
 	InstructionsBytes int    `json:"instructions_bytes"`
+}
+
+// CompactionQueued is the data of session.compaction_queued: the console queued /compact for a coordinator between
+// tasks (coordinators.md, "Compaction"). It counts the instructions, never their text.
+type CompactionQueued struct {
+	Command           string `json:"command"`
+	Generation        int    `json:"generation"`
+	InstructionsBytes int    `json:"instructions_bytes"`
+	ContextUsedTokens int64  `json:"context_used_tokens"`
+	ThresholdTokens   int64  `json:"threshold_tokens"`
+	TriggerLaneID     string `json:"trigger_lane_id"`
+	TriggerReason     string `json:"trigger_reason"`
 }
 
 // WorkChanged is the data of session.work_changed: a session's atc_progress changed what it says about its work

@@ -138,6 +138,11 @@ type LaunchRequest struct {
 	TierOverride []string `json:"-"`
 	// TierEffortDropped says the tier's effort was dropped on a machine whose atcd cannot apply one, for the record.
 	TierEffortDropped bool `json:"-"`
+	// Escalates names the lane of a failed attempt the launch escalates to a higher tier, and Findings what it tried and
+	// what failed (coordinators.md, "Escalation"); escalatedFrom is that lane once checked, for the store.
+	Escalates     string `json:"escalates,omitempty"`
+	Findings      string `json:"findings,omitempty"`
+	escalatedFrom string
 	// keepTier is a relaunch: the lane keeps the tier, model and effort of its last generation.
 	keepTier bool
 }
@@ -174,6 +179,9 @@ func (m *Module) Launch(ctx context.Context, req LaunchRequest, by store.Actor) 
 		return Launched{}, err
 	}
 	if req, err = withTier(req, machine, project); err != nil {
+		return Launched{}, err
+	}
+	if req, err = m.withEscalation(ctx, req, project); err != nil {
 		return Launched{}, err
 	}
 	if req.LaunchID == "" {
@@ -231,6 +239,9 @@ func (m *Module) Prepare(ctx context.Context, req LaunchRequest, by store.Actor)
 	if req, err = withTier(req, machine, project); err != nil {
 		return store.LaunchRequest{}, err
 	}
+	if req, err = m.withEscalation(ctx, req, project); err != nil {
+		return store.LaunchRequest{}, err
+	}
 	if !protocol.ValidULID(req.LaunchID) {
 		return store.LaunchRequest{}, protocol.Invalid("launch_id is a ULID")
 	}
@@ -279,7 +290,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
 		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID,
 		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
-		Tier: req.Tier, TierReason: req.TierReason, TierOverride: req.TierOverride, TierEffortDropped: req.TierEffortDropped,
+		Tier: req.Tier, TierReason: req.TierReason, TierOverride: req.TierOverride, TierEffortDropped: req.TierEffortDropped, EscalatedFromLaneID: req.escalatedFrom,
 		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
 		Override: item.OwnerOverride, Overridden: overridden,
 	}, nil
@@ -624,7 +635,7 @@ func (m *Module) launchCheck(safety Safety, coordinator bool) func(context.Conte
 			return err
 		}
 		if m.launchLimits != nil {
-			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, coordinator); err != nil {
+			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, r.IssueRef, coordinator); err != nil {
 				return err
 			}
 		}

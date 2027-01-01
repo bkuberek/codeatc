@@ -32,6 +32,7 @@ const (
 	EventSessionRoleChanged          = "session.role_changed"
 	EventSessionHandleChanged        = "session.handle_changed"
 	EventSessionCommandSent          = "session.command_sent"
+	EventSessionCompactionQueued     = "session.compaction_queued"
 	EventSessionCommandQueued        = "session.command_queued"
 	EventSessionCommandReplaced      = "session.command_replaced"
 	EventSessionCommandFailed        = "session.command_failed"
@@ -141,7 +142,8 @@ var catalog = []EventInfo{
 	entry[StopRequested](EventSessionStopRequested, WriterConsole, SubjectSession, ActorOwner, ActorSession),
 	entry[SessionRoleChanged](EventSessionRoleChanged, WriterConsole, SubjectSession, ActorOwner, ActorSystem),
 	entry[SessionHandleChanged](EventSessionHandleChanged, WriterConsole, SubjectSession, ActorOwner),
-	entry[CommandSent](EventSessionCommandSent, WriterConsole, SubjectSession, ActorSession),
+	entry[CommandSent](EventSessionCommandSent, WriterConsole, SubjectSession, ActorSession, ActorSystem),
+	entry[CompactionQueued](EventSessionCompactionQueued, WriterConsole, SubjectSession, ActorSystem),
 	entry[CommandQueued](EventSessionCommandQueued, WriterConsole, SubjectSession, ActorSession),
 	entry[CommandReplaced](EventSessionCommandReplaced, WriterConsole, SubjectSession, ActorSession),
 	entry[CommandTyped](EventSessionCommandTyped, WriterFact, SubjectSession, ActorMachine),

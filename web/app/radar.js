@@ -1185,6 +1185,21 @@
     return rows;
   }
 
+  // guardRows are the owner's rows of Needs attention for the windows the budget guard flags (coordinators.md, "Budget
+  // guard"): each window past hard, past soft or ahead of pace, linked to Usage. They follow inboxRows.
+  function guardRows(alerts) {
+    var names = { claude: 'Claude', codex: 'Codex' };
+    return (alerts || []).map(function (a) {
+      var win = String(a.window || '').replace(/_/g, ' ');
+      var used = Math.round(a.used_pct) + '%';
+      var why = a.level === 'hard' ? 'is past the hard threshold at ' + used
+        : a.ahead ? 'is ahead of pace at ' + used + (a.even_pct === null || a.even_pct === undefined ? '' : ' (pace ' + Math.round(a.even_pct) + '%)')
+          : 'is past the soft threshold at ' + used;
+      return { key: 'guard:' + a.machine + ':' + a.provider + ':' + a.window, badge: 'Budget', href: '#/usage',
+        text: (names[a.provider] || a.provider) + ' ' + win + ' window on ' + a.machine + ' ' + why };
+    });
+  }
+
   // attentionLabel is the name of the attention control: the number of rows of Needs attention.
   function attentionLabel(n) {
     if (!n) return 'Nothing needs your attention';
@@ -3448,7 +3463,7 @@
   }
 
   var Radar = {
-    providerMark: providerMark, itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
+    providerMark: providerMark, itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows, guardRows: guardRows,
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sectorDescription: sectorDescription, sessionBucket: sessionBucket, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,

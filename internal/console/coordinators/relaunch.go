@@ -118,7 +118,7 @@ func (m *Module) coordinatorRelaunch(ctx context.Context, c caller, in protocol.
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, host, target.Provider); err != nil {
+		if err := m.checkLimits(ctx, p, host, target.Provider, guardLaunch{IssueRef: deref(target.IssueRef)}); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestRelaunchApproval(ctx, p, host, c.session, target, in, opts)

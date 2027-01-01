@@ -30,6 +30,9 @@ const (
 	DefaultDigestMaxItems = 10
 	MaxDigestHoldMinutes  = 1440
 	MaxDigestMaxItems     = 100
+	// MaxContextTokens bounds the context thresholds of coordinators.md: coordinator_compact_above_tokens and
+	// reuse_below_tokens.
+	MaxContextTokens = 10_000_000
 )
 
 // Economy is a project's economy settings, read from projects.economy: one JSON object whose absent keys take their
@@ -41,8 +44,23 @@ type Economy struct {
 	DigestMaxItems int `json:"digest_max_items"`
 	// DigestClasses are the Digest classes the console holds; the rest wake. Every class by default.
 	DigestClasses []string `json:"digest_classes"`
+	// CoordinatorCompactAboveTokens has the console compact an idle coordinator between tasks once its context is at or
+	// above it (coordinators.md, "Compaction"); 0, the default, is off.
+	CoordinatorCompactAboveTokens int64 `json:"coordinator_compact_above_tokens"`
+	// ReuseBelowTokens is the context under which the coordinator may give a finished worker its next task
+	// (coordinators.md, "Rules in the coordinator brief"); 0, the default, keeps the rule without a threshold.
+	ReuseBelowTokens int64 `json:"reuse_below_tokens"`
+	// ReviewSizing sizes reviews to the work they review (slice E3, economy_review.go): the reviewer at the work's
+	// tier, CI first, fix-range reviews. Off by default.
+	ReviewSizing bool `json:"review_sizing"`
 	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
 	Tiering
+	// Escalating is slice E3's escalation settings (economy_escalation.go).
+	Escalating
+	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
+	BudgetGuard
+	// Preset is the preset the owner applied last in the Models and tiers panel, "" for none (economy_preset.go).
+	Preset string `json:"preset"`
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -52,8 +70,10 @@ func (e Economy) Holds(class string) bool {
 
 // economyKeys are the keys projects.economy may hold, each with its check. A later slice adds its keys here.
 var economyKeys = map[string]func(json.RawMessage) error{
-	"digest_hold_minutes": intIn("digest_hold_minutes", 0, MaxDigestHoldMinutes),
-	"digest_max_items":    intIn("digest_max_items", 1, MaxDigestMaxItems),
+	"digest_hold_minutes":              intIn("digest_hold_minutes", 0, MaxDigestHoldMinutes),
+	"digest_max_items":                 intIn("digest_max_items", 1, MaxDigestMaxItems),
+	"coordinator_compact_above_tokens": intIn("coordinator_compact_above_tokens", 0, MaxContextTokens),
+	"reuse_below_tokens":               intIn("reuse_below_tokens", 0, MaxContextTokens),
 	"digest_classes": func(raw json.RawMessage) error {
 		var classes []string
 		if err := json.Unmarshal(raw, &classes); err != nil || classes == nil {
@@ -91,11 +111,21 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
 	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
 	e.Tiering = parseTiering(doc)
+	e.ReviewSizing = parseReviewSizing(doc)
+	e.Escalating = parseEscalating(doc)
+	e.BudgetGuard = parseBudgetGuard(doc)
+	e.Preset = parsePreset(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}
 	if v, ok := doc["digest_max_items"]; ok {
 		_ = json.Unmarshal(v, &e.DigestMaxItems)
+	}
+	if v, ok := doc["coordinator_compact_above_tokens"]; ok {
+		_ = json.Unmarshal(v, &e.CoordinatorCompactAboveTokens)
+	}
+	if v, ok := doc["reuse_below_tokens"]; ok {
+		_ = json.Unmarshal(v, &e.ReuseBelowTokens)
 	}
 	if v, ok := doc["digest_classes"]; ok {
 		var classes []string
@@ -148,7 +178,7 @@ func ValidateEconomy(doc map[string]json.RawMessage) error {
 			return err
 		}
 	}
-	return nil
+	return validateBudgetGuard(doc)
 }
 
 // ClassWake marks a message that always wakes its coordinator: NewMessage.Class for the console's own notices that

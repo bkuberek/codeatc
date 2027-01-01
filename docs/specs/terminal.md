@@ -283,6 +283,25 @@ A dotted key (`a.b`) is refused unless the allowlist names it whole. The model s
 
 Every nonempty launch prompt, for Claude Code and Codex including resumes, is written to `~/.local/state/atcd/launch/<launch_id>/prompt.md` (mode `0600`), and the last argument is `Read your assignment in <that path> and follow it.` The brief itself never appears in launch argv, avoiding process-list disclosure and accidental process-pattern matches. An empty prompt creates no file and adds no argument.
 
+### Lean launch profile
+
+No launch option yet makes a Claude Code session lean; spike S-E1 of [proposal 0011](../proposals/0011-economy.md#short-contexts) measured what one would save, and the option (`lean_profile`, per tier) waits for the tiers of slice E1.
+
+**What was measured** (Claude Code 2.1.353, Linux, December 2026). The first request body of `claude -p` was recorded against a local stand-in for the API, under a temporary home and a stand-in API key; tokens are the body's bytes at 3.0 to 4.0 bytes per token.
+
+| Profile | First request | Tokens |
+|---|---|---|
+| The CLI alone: empty home, empty directory | 49.6 KB | 12k to 17k |
+| Lean: `--strict-mcp-config --mcp-config <the atc MCP server> --setting-sources project,local`, in a repository with its `CLAUDE.md` and `AGENTS.md` | 59.3 KB, the same on an empty home and on a home with the owner's skills, plugins, agents, output style and instructions | 15k to 20k |
+| A copy of an owner's `~/.claude` (instructions, skills, agents, commands, output style, two plugins; hooks off, no MCP server but `atc`) | 86.1 KB | 22k to 29k |
+| The first request of real worker sessions on the same machine (17 sessions, token counts from their transcripts, launch prompt of 2,000 to 4,500 tokens included) | | 46k to 65k, mean 51k |
+
+The lean profile comes near Codex's baseline of about 17,000 tokens and saves about 31,000 to 34,000 tokens on every request: about 1M tokens over a median 32-request run, roughly a tenth of its estimated cost, and the same 31,000 on every request of every coordinator wake.
+
+**What does not work.** `--bare` authenticates only with an API key or an `apiKeyHelper`, never a subscription's sign-in. `--safe-mode` drops the project's `CLAUDE.md` as well. `--disable-slash-commands` removes the skills but makes the Workflow tool carry its 18 KB reference, so the request grows.
+
+**What lean removes**, which the option must settle before it is built: the owner's skills, plugins and their hooks (a memory plugin's context at session start included), custom agents, the output style, every MCP server but `atc` (the server of the project's memory, such as Engram, too), the claude.ai connectors, the user settings' permission rules, and the user settings' `env`, where [metrics.md](./metrics.md#native-telemetry-settings) puts the OTLP export to `atcd`: a lean launch must pass that environment itself, or its usage leaves the console.
+
 ## First-run dialogs
 
 Claude Code can stop before its first prompt at a dialog that no one answers in an unattended worker, and nothing else reports it: the process has written no registry file, so the session shows `starting`. On December 26, 2026, four workers of one machine sat at "Trust this repository?" for up to two hours after the owner signed in a new subscription. These dialogs, captured from Claude Code 2.1.353 in a disposable tmux server under a temporary home (`internal/tmux/testdata/first-run`), are recognized by `tmux.ReadFirstRun` only when the dialog's last row is the last row with text on the screen:

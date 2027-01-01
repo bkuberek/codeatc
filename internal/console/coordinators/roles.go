@@ -496,10 +496,14 @@ func (m *Module) forLane(ctx context.Context, p store.Project, value string) (*s
 }
 
 // roleProvider is the provider a launch of the role runs: the one named, else the role's, with other resolved
-// against the session the launch serves (Claude Code when it serves none), and random picked uniformly.
-func (m *Module) roleProvider(r store.Role, named string, served *store.Session) string {
+// against the session the launch serves (Claude Code when it serves none), and random picked uniformly, unless the
+// budget guard picked one by headroom (providerByHeadroom).
+func (m *Module) roleProvider(r store.Role, named string, served *store.Session, headroom string) string {
 	provider := cmpOr(named, r.Provider)
 	if provider == protocol.ProviderRandom {
+		if headroom != "" {
+			return headroom
+		}
 		pick := rand.IntN
 		if m.randomIntN != nil {
 			pick = m.randomIntN
@@ -539,6 +543,24 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	if err != nil {
 		return terminal.LaunchRequest{}, machine, err
 	}
+	headroom := ""
+	if r.Provider == protocol.ProviderRandom && !in.resolvedProvider {
+		if headroom, err = m.providerByHeadroom(ctx, p); err != nil {
+			return terminal.LaunchRequest{}, machine, err
+		}
+	}
+	// Review sizing comes first (coordinators.md, "Review sizing"): a role bound to a tier is checked against the
+	// work's tier, so an approval that holds the sized model and effort passes its own check again.
+	tier := in.Tier
+	sized, isSized := reviewSizedTier(p, r, served, in.Tier, in.Model)
+	if isSized {
+		if r.CoordinatorChooses {
+			tier = sized
+		} else {
+			// A role bound to a tier runs at the work's in place of its own, as its binding.
+			r.Tier, tier = sized, ""
+		}
+	}
 	provider := ""
 	if in.coordinatorLane != "" {
 		if in.Provider != "" && !protocol.ValidProvider(in.Provider) {
@@ -551,7 +573,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			if in.resolvedProvider && r.Provider == protocol.ProviderRandom && protocol.ValidProvider(in.Provider) {
 				provider = in.Provider
 			} else {
-				provider = m.roleProvider(r, "", served)
+				provider = m.roleProvider(r, "", served, headroom)
 			}
 			if in.Provider != "" && in.Provider != provider {
 				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds provider to %s; coordinator_chooses is false", r.Slug, provider)
@@ -569,7 +591,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		}
 	}
 	if provider == "" {
-		provider = m.roleProvider(r, in.Provider, served)
+		provider = m.roleProvider(r, in.Provider, served, headroom)
 	}
 	if in.coordinatorLane != "" && r.CoordinatorChooses && !in.approved {
 		if err := checkFixedOptions(p, provider, in.Model, in.Effort); err != nil {
@@ -590,7 +612,12 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		Role: r.Slug, Name: in.Name, CoordinatorLaneID: in.coordinatorLane, TierReason: in.TierReason,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
 	}
-	resolved := resolveRoleTier(p, r, machine, provider, in.Tier, in.Model, in.Effort)
+	if isSized {
+		if req.TierReason == "" {
+			req.TierReason = "review sizing: the tier of " + served.Handle
+		}
+	}
+	resolved := resolveRoleTier(p, r, machine, provider, tier, in.Model, in.Effort)
 	req.Tier, req.Model, req.Effort, req.TierOverride, req.TierEffortDropped = resolved.tier, resolved.model, resolved.effort, resolved.override, resolved.dropped
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
@@ -701,7 +728,7 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 		if err != nil {
 			return store.Session{}, err
 		}
-		if (r.Provider == protocol.ProviderRandom || current.Provider == m.roleProvider(r, "", nil)) && current.MachineID == machine.ID {
+		if (r.Provider == protocol.ProviderRandom || current.Provider == m.roleProvider(r, "", nil, "")) && current.MachineID == machine.ID {
 			s, err = m.relaunchRole(ctx, p, r, *current, in, by)
 			if err == nil {
 				m.forgetGaveUp(s.LaneID)
@@ -1056,10 +1083,15 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider); err != nil {
+		if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider, guardLaunch{}); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		in.Machine, in.Provider, in.Model, in.Effort = target.Name, req.Provider, req.Model, req.Effort
+		if req.ServedLaneID != "" && in.Tier == "" && req.Tier != r.Tier {
+			// A sized review (coordinators.md, "Review sizing"): the approval holds the work's tier beside the sized
+			// model and effort, so approving it sizes it the same way.
+			in.Tier = req.Tier
+		}
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
 	launched, err := m.term.Launch(ctx, req, c.actor(m.owner))
@@ -1124,6 +1156,24 @@ type resolvedTier struct {
 	tier, model, effort string
 	override            []string
 	dropped             bool
+}
+
+// reviewSizedTier is the tier a launch of the reviewer role takes from the work it reviews, with review_sizing on
+// (coordinators.md, "Review sizing"): the for_lane session's tier, when the role runs at a tier at all and the launch
+// names neither another tier nor, without a tier, a model (a named model wins). A launch that names the work's own
+// tier is sized as well: that is how an approval holds a sized launch. A role bound to its own model and effort keeps
+// them, so it takes none.
+func reviewSizedTier(p store.Project, r store.Role, served *store.Session, tier, model string) (string, bool) {
+	if served == nil || !r.Reviews || !p.EconomySettings().ReviewSizing {
+		return "", false
+	}
+	if !slices.Contains(protocol.LaunchTiers, served.Tier) || (!r.CoordinatorChooses && r.Tier == "") {
+		return "", false
+	}
+	if (tier != "" && tier != served.Tier) || (tier == "" && model != "") {
+		return "", false
+	}
+	return served.Tier, true
 }
 
 func orCLIDefault(s string) string { return cmpOr(s, "(the CLI's default)") }

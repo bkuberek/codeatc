@@ -348,6 +348,7 @@ var columnsAfterStreams = []struct{ table, name, def string }{
 	{"projects", "economy", "JSONB NOT NULL DEFAULT '{}'"},  // 0057: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
 	{"sessions", "tier_reason", "TEXT NOT NULL DEFAULT ''"}, // 0058
 	{"project_roles", "tier", "TEXT NOT NULL DEFAULT ''"},   // 0058
+	{"sessions", "escalated_from_lane_id", "TEXT"},          // 0059: no foreign key, so it drops on SQLite
 }
 
 // laterColumnsAfterStreams adds or drops columnsAfterStreams.

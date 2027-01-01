@@ -45,3 +45,30 @@ func TestBriefNamesUseOnlyMatchingOpenSnapshot(t *testing.T) {
 		t.Fatal("name lookup opened a hub or relay")
 	}
 }
+
+func TestCachedItemPriorityReadsOnlyAnOpenSnapshot(t *testing.T) {
+	two, zero := 2, 0
+	snapshot := protocol.NewWorkSnapshot(1, []protocol.WorkItem{{ID: "E-1", Priority: &two}, {ID: "E-2", Priority: &zero}, {ID: "E-3"}}, 0, nil)
+	h := &hub{snapshot: &snapshot}
+	m := New()
+	m.hubs["project"] = h
+	for _, tc := range []struct {
+		project, item string
+		want          int
+		known         bool
+	}{
+		{"project", "E-1", 2, true}, {"project", "E-2", 0, true}, {"project", "E-3", 0, false},
+		{"project", "E-9", 0, false}, {"project", "", 0, false}, {"absent", "E-1", 0, false},
+	} {
+		if got, known := m.CachedItemPriority(tc.project, tc.item); got != tc.want || known != tc.known {
+			t.Errorf("%s/%s = %d, %v; want %d, %v", tc.project, tc.item, got, known, tc.want, tc.known)
+		}
+	}
+	h.closed = true
+	if _, known := m.CachedItemPriority("project", "E-1"); known {
+		t.Fatal("a closed hub knows a priority")
+	}
+	if len(m.hubs) != 1 || len(m.relays) != 0 {
+		t.Fatal("the lookup opened a hub or relay")
+	}
+}

@@ -219,7 +219,7 @@ func checkTiers(raw json.RawMessage) error {
 	return nil
 }
 
-// Project is the tier settings as atc_project shows them.
+// Project is the tier settings as atc_project shows them, without the review settings.
 func (t Tiering) Project() protocol.ProjectTiers {
 	return protocol.ProjectTiers{
 		Tiers: t.Tiers, TierChoice: t.TierChoice, DefaultTier: t.DefaultTier, RiskLabels: t.RiskLabels, BugsFirst: t.BugsFirst,

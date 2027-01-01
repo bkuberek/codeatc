@@ -68,7 +68,7 @@ func directoryText(d protocol.Directory) string {
 		if s.CanReceive {
 			receives = "yes"
 		}
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, dash(s.Tier), state, receives)
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, tierCell(s), state, receives)
 	}
 	_ = table.Flush()
 	if len(d.Projects) > 0 {
@@ -93,4 +93,13 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// tierCell is a session's TIER: its tier, and for an escalation the attempt it escalated (coordinators.md,
+// "Escalation").
+func tierCell(s protocol.DirectorySession) string {
+	if s.EscalatedFrom == "" {
+		return dash(s.Tier)
+	}
+	return dash(s.Tier) + ", escalated from " + s.EscalatedFrom
 }
