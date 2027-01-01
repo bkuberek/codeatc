@@ -219,6 +219,29 @@
     return 'Custom';
   }
 
+  // WORKER_CAP_CEILING is the project_worker_cap_max setting's default, for an answer that names no ceiling.
+  var WORKER_CAP_CEILING = 20;
+
+  function capCeiling(ceiling) { return typeof ceiling === 'number' && ceiling >= 1 ? ceiling : WORKER_CAP_CEILING; }
+
+  // workerCapProblem says why Concurrent workers cannot be saved, or '' when it can (data-model.md, "Projects"): a
+  // whole number from 0 to the ceiling, the project_worker_cap_max setting. The cap the project has already always
+  // can: lowering the ceiling changes no project, so only a new value must fit.
+  function workerCapProblem(value, stored, ceiling) {
+    var c = capCeiling(ceiling), n = Number(value);
+    if (String(value === null || value === undefined ? '' : value).trim() === '' || !Number.isInteger(n) || n < 0) return 'max_workers is a whole number from 0 to ' + c + '.';
+    if (n === stored || n <= c) return '';
+    return 'max_workers is at most ' + c + ', the project_worker_cap_max setting (Most workers a project may allow, in Settings).';
+  }
+
+  // workerCapHelp is the help of Concurrent workers: the ceiling, and that a cap above it stays until it is changed.
+  function workerCapHelp(stored, ceiling) {
+    var c = capCeiling(ceiling);
+    var text = 'Workers of the project at a time, at most ' + c + ' (Settings: Most workers a project may allow).';
+    if (typeof stored === 'number' && stored > c) text += ' ' + stored + ' is above that ceiling: it stays until you change it, and a new value must be at most ' + c + '.';
+    return text;
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
@@ -259,7 +282,7 @@
     };
   }
 
-  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, escalationPatch: escalationPatch, reviewsPatch: reviewsPatch, guardPatch: guardPatch, presetValues: presetValues, presetDiffers: presetDiffers, presetStatus: presetStatus, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, escalationPatch: escalationPatch, reviewsPatch: reviewsPatch, guardPatch: guardPatch, presetValues: presetValues, presetDiffers: presetDiffers, presetStatus: presetStatus, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, workerCapProblem: workerCapProblem, workerCapHelp: workerCapHelp, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -1366,7 +1389,7 @@
     };
   }
 
-  function settingsFields(p, machines, presets) {
+  function settingsFields(p, machines, presets, ceiling) {
     var repos = p.repositories || [];
     var fields = [{ name: 'name', label: 'Name', value: p.name, required: true }].concat(repos.length ? [
       { name: 'home_repository', label: 'Home repository', type: 'select', value: p.home_repository || '', options: repos.map(function (r) { return [r.slug, r.name + ' (' + r.slug + ')']; }), help: 'The coordinator runs in it, and launches that name no repository use it.' },
@@ -1375,7 +1398,9 @@
       { name: 'merge_policy', label: 'Merging', type: 'select', value: p.merge_policy, options: MERGE },
       reviewPolicyField(p),
       allowedMachinesField(p, machines),
-      { name: 'max_workers', label: 'Concurrent workers', type: 'number', min: 0, max: 20, value: p.max_workers },
+      // No max attribute: the browser would refuse a cap the project keeps above a lowered ceiling, in its own words;
+      // Save checks the ceiling with workerCapProblem instead.
+      { name: 'max_workers', label: 'Concurrent workers', type: 'number', min: 0, value: p.max_workers, help: workerCapHelp(p.max_workers, ceiling) },
       { name: 'stop_idle_workers_after_minutes', label: 'Stop idle workers after', type: 'number', min: 0, max: 10080, value: p.stop_idle_workers_after_minutes, help: 'Minutes idle before warning the coordinator, then stopping the worker after a five-minute grace period. 0: off. Standing roles are excluded.' },
       { name: 'launches_per_hour', label: 'Launches per hour', type: 'number', min: 0, max: 1000, value: p.launches_per_hour, help: 'How many workers the coordinator may launch in an hour. 0: no limit.' },
       { name: 'subscription_ceiling_pct', label: 'Subscription ceiling (%)', type: 'number', min: 1, max: 100, value: p.subscription_ceiling_pct, help: 'No new launches when a provider’s window is above this.' },
@@ -1578,7 +1603,10 @@
         var p = r[0].project || r[0];
         // A refresh that reads what is already on the page (a reconnect, the poll, an event for another field) leaves
         // the form alone, so a Test connection result, focus and scroll survive; Discard and Save always rebuild.
-        var signature = settingsSignature(p, r[1].machines);
+        // The ceiling of a worker cap rides along with the project (console-api.md, "Economy presets"); a change of it
+        // redraws the form, whose help and check name it.
+        var ceiling = r[0].project_worker_cap_max;
+        var signature = settingsSignature(p, r[1].machines) + '|' + ceiling;
         if (!force && signature === shown && form && form.isConnected) return;
         shown = signature;
         positioning = true;
@@ -1587,7 +1615,7 @@
         root.cancelAnimationFrame(positionFrame);
         if (observer) observer.disconnect();
         if (saveObserver) saveObserver.disconnect();
-        fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }), r[0].economy_presets);
+        fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }), r[0].economy_presets, ceiling);
         groups = []; panels = {}; links = [];
         U.clear(host);
         host.appendChild(h('div', { class: 'page-head' }, h('div', null,
@@ -1609,7 +1637,7 @@
             panel = root.LabNotifications.render(form, p.id, { help: section[2] });
             ready.push(panel.atcReady);
           } else if (section[0] === 'streams' && root.LabStreams) {
-            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p)));
+            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p, ceiling)));
           } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
@@ -1649,6 +1677,8 @@
           if (saving || !dirty) return;
           var changes = patch();
           if (changes.color !== undefined && U.normalizeColor(changes.color) === null) { showError(new Error('color: A colour is # and six hex digits, such as #2563eb.')); return; }
+          var capProblem = changes.max_workers === undefined ? '' : workerCapProblem(changes.max_workers, p.max_workers, ceiling);
+          if (capProblem) { showError(new Error(capProblem)); return; }
           saving = true; changed(); error.textContent = '';
           API.updateProject(p.id, changes).then(function () { return load(true); }).catch(showError).finally(function () { saving = false; if (!gone) changed(); });
         });

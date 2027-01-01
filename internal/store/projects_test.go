@@ -57,7 +57,7 @@ func TestCreateProjectConstraints(t *testing.T) {
 	}{
 		"duplicate slug":   {store.NewProject{Slug: "dup", Name: "x"}, store.ErrConflict},
 		"bad slug":         {store.NewProject{Slug: "Bad Slug", Name: "x"}, store.ErrInvalid},
-		"too many workers": {store.NewProject{Slug: "w", Name: "x", MaxWorkers: ptr(21)}, store.ErrInvalid},
+		"negative workers": {store.NewProject{Slug: "w", Name: "x", MaxWorkers: ptr(-1)}, store.ErrInvalid},
 		"bad autonomy":     {store.NewProject{Slug: "a", Name: "x", Autonomy: "reckless"}, store.ErrInvalid},
 		"bad ceiling":      {store.NewProject{Slug: "c", Name: "x", SubscriptionCeilingPct: 101}, store.ErrInvalid},
 	}
