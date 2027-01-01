@@ -76,15 +76,15 @@ func (p *terminalPage) removeAbove(id string) {
 	p.read(fmt.Sprintf(`document.getElementById(%q).remove(), ''`, id))
 }
 
-// The bar's place does not flap (console-api.md, "The bar"). At 2560x1300 on Sessions the corners need a square of about
-// 1,080 px and the window leaves little more, so a banner above the radar (a 52 px block stands in) used to move the bar to a
+// The bar's place does not flap (console-api.md, "The bar"). At 2560x1440 on Sessions the corners need a square of about
+// 1,248 px and the window leaves little more, so a banner above the radar (a 52 px block stands in) used to move the bar to a
 // rail and back as it came and went. The bar leaves the corners when they no longer hold it and goes back only when they hold it
 // with 64 px to spare: a banner appearing and going leaves the bar where it was, and a large change of room moves it.
 func TestRadarBarKeepsItsPlace(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
 	w.seedRadar()
-	p := w.openSessionsRadar(t, path, 2560, 1300)
+	p := w.openSessionsRadar(t, path, 2560, 1440)
 	p.waitFor(`document.querySelector('.radar-dock-over')`)
 	// T is the smallest square whose corners hold the bar clear; the window gives this one `spare` px more.
 	const smallest = `(() => { const m = LabRadar.barModel(matchMedia('(pointer: coarse)').matches, LabRadar.READOUT.sessions.map((s) => s[1]), document.querySelectorAll('.radar-actions button').length);
@@ -121,11 +121,11 @@ func TestRadarBarKeepsItsPlace(t *testing.T) {
 	}
 	// A real change of room moves it. 250 px of height give the corners their room; back at the first height the bar keeps
 	// them (they still hold it); 300 px less takes them away.
-	p.resize(2560, 1300+250)
+	p.resize(2560, 1440+250)
 	atSquare(need+spare+250, "over")
-	p.resize(2560, 1300)
+	p.resize(2560, 1440)
 	atSquare(need+spare, "over")
-	p.resize(2560, 1300-300)
+	p.resize(2560, 1440-300)
 	atSquare(need+spare-300, "side")
 	if errs := p.errs(); len(errs) > 0 {
 		t.Fatal(errs)
@@ -140,7 +140,7 @@ func TestRadarReadoutStaysInItsModel(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
 	w.seedRadar()
-	p := w.openSessionsRadar(t, path, 2560, 1300)
+	p := w.openSessionsRadar(t, path, 2560, 1440)
 	p.waitFor(`document.querySelector('.radar-dock-over')`)
 	const model = `(() => { const m = LabRadar.barModel(matchMedia('(pointer: coarse)').matches, LabRadar.READOUT.sessions.map((s) => s[1]), document.querySelectorAll('.radar-actions button').length); return m.readout.w; })()`
 	width := p.number(model)

@@ -1,0 +1,22 @@
+{
+  "provider": "codex",
+  "files": [
+    "cwd.txt",
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 31,
+  "created_by_cli_version": "0.180.0",
+  "running_cli_version": "codex-cli 0.180.0",
+  "lock_present": true,
+  "lock_holder_pids": [
+    79703
+  ],
+  "case": "window-plus-plan",
+  "os": "darwin",
+  "note": "plan plus: a 300-minute primary window and a 10,080-minute secondary window",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle"
+}

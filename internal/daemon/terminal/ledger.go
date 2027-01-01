@@ -1,10 +1,12 @@
 package terminal
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,9 +55,15 @@ type entry struct {
 	// CleanupPending says a stop signaled the launch and its child cleanup has not succeeded yet: upkeep holds the
 	// exit report and the worktree until a retry succeeds (terminal.md, "Stop").
 	CleanupPending bool `json:"cleanup_pending,omitempty"`
+	// EarlierCleanups are the pending child cleanups of the lane's earlier launches, kept when a new launch replaced
+	// their entry: upkeep retries them, and the entry is never forgotten while it holds one (terminal.md, "Stop").
+	EarlierCleanups []earlierCleanup `json:"earlier_cleanups,omitempty"`
 	// FailedAtStart says the start watch journaled the launch's end as session.launch_failed with exited_at_start: a
 	// stop that comes after it writes no second account of that end (terminal.md, "Exit reports").
 	FailedAtStart bool `json:"failed_at_start,omitempty"`
+	// ExitReported says the upkeep retired the entry with a session.process_exited report (journaled, or held in PendingExit
+	// until it is): a stop that comes after it writes no second account of that end (terminal.md, "Exit reports").
+	ExitReported bool `json:"exit_reported,omitempty"`
 	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
 	DeadAt int64 `json:"dead_at,omitempty"`
 	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup
@@ -79,6 +87,29 @@ type pendingExit struct {
 	WorktreeDone bool                   `json:"worktree_done,omitempty"`
 }
 
+// earlierCleanup is what a child cleanup needs of a launch whose entry a new launch of the lane replaced: its
+// identity, its generation (the markers its children carry), its scope and its retained children.
+type earlierCleanup struct {
+	LaunchID         string                `json:"launch_id"`
+	Generation       int                   `json:"generation"`
+	PID              int                   `json:"pid"`
+	ProcessStartedAt int64                 `json:"process_started_at"`
+	Scope            string                `json:"scope,omitempty"`
+	Children         []protocol.ProcessKey `json:"children,omitempty"`
+}
+
+// maxEarlierCleanups bounds the earlier launches' pending cleanups an entry keeps; put drops the oldest beyond it, and
+// logs them (terminal.md, "Stop").
+const maxEarlierCleanups = 8
+
+// entry is the earlier launch's cleanup as the lane's entry it was, with the cleanup pending.
+func (c earlierCleanup) entry(laneID string) entry {
+	return entry{
+		LaneID: laneID, LaunchID: c.LaunchID, Generation: c.Generation, PID: c.PID, ProcessStartedAt: c.ProcessStartedAt,
+		Scope: c.Scope, Children: slices.Clone(c.Children), CleanupPending: true, State: stateClosed,
+	}
+}
+
 // ledgerVersion is the format of launches.json.
 const ledgerVersion = 1
 
@@ -91,6 +122,8 @@ type ledgerFile struct {
 // before it is reported and an entry leaves when nothing is left to do for it. It is safe for concurrent use.
 type ledger struct {
 	path string
+	// logger, when set, hears of the earlier cleanups put drops beyond maxEarlierCleanups.
+	logger *slog.Logger
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -165,17 +198,83 @@ func (l *ledger) save() error {
 	return os.Rename(tmp.Name(), l.path)
 }
 
-// put records an entry, replacing the lane's earlier one (an older generation).
+// put records an entry, replacing the lane's earlier one. What the earlier entry still has to do is kept: see
+// keepUnfinished.
 func (l *ledger) put(e entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if old, ok := l.entries[e.LaneID]; ok && old.PendingExit != nil && e.PendingExit == nil {
-		// An exit report not yet journaled, of this lane's earlier launch, is kept until it is: a new entry of the
-		// lane never drops it.
-		e.PendingExit = old.PendingExit
+	if old, ok := l.entries[e.LaneID]; ok {
+		for _, c := range keepUnfinished(old, &e) {
+			if l.logger != nil {
+				l.logger.Error("the lane holds too many earlier launches' pending child cleanups; the oldest is dropped",
+					"lane", e.LaneID, "launch", c.LaunchID, "kept", maxEarlierCleanups)
+			}
+		}
 	}
 	l.entries[e.LaneID] = &e
 	return l.save()
+}
+
+// keepUnfinished carries into e, the lane's new entry, what its old entry has not finished: an exit report not yet
+// journaled, and a child cleanup that is pending. A rewrite of the same launch keeps its scope, its retained children
+// and its pending mark; a new launch keeps the old launch's pending cleanup in EarlierCleanups (terminal.md, "Stop").
+// EarlierCleanups runs from the oldest launch to the newest, and keeps at most maxEarlierCleanups: it returns those it
+// dropped, the oldest.
+func keepUnfinished(old *entry, e *entry) (dropped []earlierCleanup) {
+	if old.PendingExit != nil && e.PendingExit == nil {
+		pending := *old.PendingExit
+		e.PendingExit = &pending
+	}
+	earlier := slices.Clone(e.EarlierCleanups)
+	carry := func(c earlierCleanup) {
+		if c.LaunchID == e.LaunchID || slices.ContainsFunc(earlier, func(k earlierCleanup) bool { return k.LaunchID == c.LaunchID }) {
+			return
+		}
+		if c.Scope == e.Scope {
+			// Never the new launch's own scope: stopping it as a unit would end the new launch.
+			c.Scope = ""
+		}
+		earlier = append(earlier, c)
+	}
+	for _, c := range old.EarlierCleanups {
+		c.Children = slices.Clone(c.Children)
+		carry(c)
+	}
+	if old.LaunchID == e.LaunchID {
+		e.Scope = cmp.Or(e.Scope, old.Scope)
+		e.Children = mergeChildren(old.Children, e.Children)
+		e.CleanupPending = e.CleanupPending || old.CleanupPending
+	} else if old.CleanupPending {
+		carry(earlierCleanup{
+			LaunchID: old.LaunchID, Generation: old.Generation, PID: old.PID, ProcessStartedAt: old.ProcessStartedAt,
+			Scope: old.Scope, Children: slices.Clone(old.Children),
+		})
+	}
+	if over := len(earlier) - maxEarlierCleanups; over > 0 {
+		dropped = slices.Clone(earlier[:over])
+		earlier = earlier[over:]
+	}
+	e.EarlierCleanups = earlier
+	if len(e.EarlierCleanups) == 0 {
+		e.EarlierCleanups = nil
+	}
+	return dropped
+}
+
+// mergeChildren is the retained children of a launch from two records of it, each once, at most maxRecordedChildren.
+// a, the older record, comes first: its children may have been reparented, so ancestry cannot find them again, and
+// they are the last ones the bound drops.
+func mergeChildren(a, b []protocol.ProcessKey) []protocol.ProcessKey {
+	out := slices.Clone(a)
+	for _, child := range b {
+		if len(out) >= maxRecordedChildren {
+			break
+		}
+		if !slices.Contains(out, child) {
+			out = append(out, child)
+		}
+	}
+	return out
 }
 
 // get returns a copy of a lane's entry.
@@ -193,6 +292,13 @@ func (l *ledger) get(laneID string) (entry, bool) {
 func (e *entry) clone() entry {
 	out := *e
 	out.Children = slices.Clone(e.Children)
+	if e.EarlierCleanups != nil {
+		out.EarlierCleanups = make([]earlierCleanup, len(e.EarlierCleanups))
+		for i, c := range e.EarlierCleanups {
+			c.Children = slices.Clone(c.Children)
+			out.EarlierCleanups[i] = c
+		}
+	}
 	if e.PendingExit != nil {
 		pending := *e.PendingExit
 		out.PendingExit = &pending
@@ -253,11 +359,12 @@ func (l *ledger) closeIf(laneID, launchID string) (bool, error) {
 }
 
 // forget drops the lane's entry, which has nothing left to do, while it is the entry of the launch: a relaunch's entry
-// that replaced it meanwhile stays.
+// that replaced it meanwhile stays. One that holds an earlier launch's pending child cleanup stays until the cleanup
+// succeeds.
 func (l *ledger) forget(laneID, launchID string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.entries[laneID]; !ok || e.LaunchID != launchID {
+	if e, ok := l.entries[laneID]; !ok || e.LaunchID != launchID || len(e.EarlierCleanups) > 0 {
 		return nil
 	}
 	delete(l.entries, laneID)

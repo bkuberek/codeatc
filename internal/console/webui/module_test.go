@@ -1,14 +1,17 @@
 package webui_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -276,5 +279,67 @@ func TestTheUIIsAnInstallableApp(t *testing.T) {
 	// The one frame the UI makes is an HTML artifact's, from the console's own artifact route (messaging.md).
 	if !strings.Contains(webui.PageCSP, "frame-src 'self'") {
 		t.Errorf("the page policy does not let the UI frame an HTML artifact: %q", webui.PageCSP)
+	}
+}
+
+// TestTheAlertsIconAndBadgeReachTheWorkersBrowser checks what Chrome needs to show an alert with the brand's icon:
+// the worker's policy lets images load from the console (the browser checks a notification's icon and badge against
+// it, and under default-src 'none' skips them), the two files answer the owner's identity with no session, and the
+// badge is a white silhouette on transparent, which Android reads for its alpha only. Every other file under the
+// app's own path still needs the session.
+func TestTheAlertsIconAndBadgeReachTheWorkersBrowser(t *testing.T) {
+	u := newUI(t)
+	u.signIn()
+	policy := u.get(webui.PathWorker).Header.Get("Content-Security-Policy")
+	if !slices.Contains(strings.Split(policy, "; "), "img-src 'self'") {
+		t.Errorf("the worker's policy %q does not allow images from the console", policy)
+	}
+	for _, file := range []string{"icon-192.png", "badge-96.png"} {
+		if got := u.do(http.MethodGet, "/ui/brand/"+file, "", false); got.StatusCode != http.StatusOK || got.Header.Get("Content-Type") != "image/png" {
+			t.Errorf("/ui/brand/%s with the identity and no session = %d %s", file, got.StatusCode, got.Header.Get("Content-Type"))
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.srv.URL+"/ui/brand/"+file, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := u.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("/ui/brand/%s without the owner's identity = %d, want 403", file, resp.StatusCode)
+		}
+	}
+	if got := u.do(http.MethodGet, "/ui/app/badge-96.png", "", false); got.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a file under /ui/app/ with no session = %d, want 401", got.StatusCode)
+	}
+
+	raw := u.get("/ui/brand/badge-96.png")
+	img, err := png.Decode(bytes.NewReader([]byte(raw.Body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 96 || b.Dy() != 96 {
+		t.Errorf("badge = %dx%d, want 96x96", b.Dx(), b.Dy())
+	}
+	opaque := 0
+	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+		for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+			r, g, b, a := img.At(x, y).RGBA()
+			switch {
+			case a == 0:
+			case r == a && g == a && b == a: // white at this alpha, premultiplied
+				opaque++
+			default:
+				t.Fatalf("pixel %d,%d is not white on transparent: %d %d %d %d", x, y, r, g, b, a)
+			}
+		}
+	}
+	if opaque < 96*96/10 || opaque > 96*96*7/10 {
+		t.Errorf("badge has %d visible pixels of %d: not a silhouette of the mark", opaque, 96*96)
+	}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Errorf("the badge's corner has alpha %d, want transparent", a)
 	}
 }

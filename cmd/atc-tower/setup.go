@@ -232,7 +232,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 		return err
 	}
 	envNew := !in.env.Exists()
-	secretsChanged, err := in.secrets.Save()
+	secretsChanged, err := in.secrets.SaveForService(in.env.Path())
 	if err != nil {
 		return err
 	}

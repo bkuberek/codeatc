@@ -1,0 +1,5 @@
+53872	1	Wed Nov 26 19:13:02 2025		codex	--listen --managed-daemon
+79703	79699	Wed Nov 26 19:17:32 2025	ttys012	codex	-a -s
+79699	71384	Wed Nov 26 19:17:32 2025	ttys012	sh
+71384	71376	Wed Nov 26 19:13:02 2025	ttys012	-zsh
+71376	1	Wed Nov 26 19:13:02 2025		tmux

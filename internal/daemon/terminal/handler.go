@@ -125,6 +125,7 @@ func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 	if err != nil {
 		h.cfg.Logger.Warn("launches.json", "error", err)
 	}
+	led.logger = h.cfg.Logger
 	h.ledger = led
 	if h.cfg.Discovery != nil {
 		for _, entry := range led.all() {

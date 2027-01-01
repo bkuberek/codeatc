@@ -13,10 +13,11 @@ import (
 
 // The variables that steer a fake Claude Code in "trust" mode (testdata/fakecli).
 const (
-	fakeTrustPathEnv  = "ATC_FAKE_TRUST_PATH"
-	fakeTrustRepoEnv  = "ATC_FAKE_TRUST_REPO"
-	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
-	fakeKeysEnv       = "ATC_FAKE_KEYS"
+	fakeTrustPathEnv   = "ATC_FAKE_TRUST_PATH"
+	fakeTrustRepoEnv   = "ATC_FAKE_TRUST_REPO"
+	fakeTrustBorderEnv = "ATC_FAKE_TRUST_BORDER"
+	fakeTrustStuckEnv  = "ATC_FAKE_TRUST_STUCK"
+	fakeKeysEnv        = "ATC_FAKE_KEYS"
 )
 
 func trustRig(t *testing.T) *rig { return trustRigWaiting(t, 20*time.Second) }
@@ -91,6 +92,12 @@ func TestAClaudeLaunchReportsADialogItLeaves(t *testing.T) {
 		{"the dialog names another repository", protocol.DialogTrust, protocol.DialogOutsideProject, "❯ No, exit",
 			func(rp repo) map[string]string {
 				return map[string]string{fakeModeEnv: "trust", fakeTrustRepoEnv: filepath.Dir(rp.checkout)}
+			}, true},
+		// Its own worktree, but with a path row that is only the box border: still the trust dialog, refused at once
+		// rather than left unrecognized until the deadline.
+		{"a path row holds only the border", protocol.DialogTrust, protocol.DialogOutsideProject, "❯ No, exit",
+			func(rp repo) map[string]string {
+				return map[string]string{fakeModeEnv: "trust", fakeTrustRepoEnv: rp.checkout, fakeTrustBorderEnv: "1"}
 			}, true},
 		{"the theme picker", protocol.DialogTheme, protocol.DialogNotAnswered, "Choose the text style",
 			func(repo) map[string]string { return map[string]string{fakeModeEnv: "theme"} }, true},

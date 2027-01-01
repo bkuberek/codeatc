@@ -19,7 +19,7 @@ const installScope = `((width) => {
   document.body.appendChild(host);
   const proto = CanvasRenderingContext2D.prototype, arc = proto.arc, fillText = proto.fillText, clearRect = proto.clearRect;
   const beginPath = proto.beginPath, stroke = proto.stroke;
-  const rec = window.__scope = { centred: [], blips: [], names: [], strokes: [] };
+  const rec = window.__scope = { centred: [], blips: [], glyphs: [], strokes: [] };
   let path = [];
   proto.beginPath = function (...args) { path = []; return beginPath.apply(this, args); };
   // Each stroke of the static layer: its colour, its width and the centred arcs of its path (none for a tick or spoke).
@@ -30,7 +30,7 @@ const installScope = `((width) => {
   const mine = (ctx) => !ctx.canvas.isConnected || host.contains(ctx.canvas);
   // The static layer is drawn again on a resize or an update; keep only its latest picture.
   proto.clearRect = function (...args) {
-    if (mine(this) && !this.canvas.isConnected) { rec.centred = []; rec.names = []; rec.strokes = []; }
+    if (mine(this) && !this.canvas.isConnected) { rec.centred = []; rec.glyphs = []; rec.strokes = []; }
     return clearRect.apply(this, args);
   };
   proto.arc = function (x, y, r, start, end, ...rest) {
@@ -41,7 +41,8 @@ const installScope = `((width) => {
     return arc.call(this, x, y, r, start, end, ...rest);
   };
   proto.fillText = function (text, ...rest) {
-    if (mine(this) && !this.canvas.isConnected) rec.names.push(String(text));
+    // A sector name is drawn glyph by glyph, each moved to its place and turned: keep where each glyph is, in CSS pixels.
+    if (mine(this) && !this.canvas.isConnected) { const t = this.getTransform(), k = Math.hypot(t.a, t.b); rec.glyphs.push({ x: t.e / k, y: t.f / k, turn: Math.atan2(t.b, t.a), size: this.canvas.width / k }); }
     return fillText.call(this, text, ...rest);
   };
   const keys = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
@@ -77,11 +78,17 @@ const scopeDrawing = `(() => {
   const rimStrokes = rec.strokes.filter((t) => t.arcs.some((a) => a.full && a.r === rim)), rings = rec.strokes.filter((t) => t.arcs.some((a) => a.full && a.r < rim));
   const tracks = rec.strokes.filter((t) => t.arcs.some((a) => !a.full && a.r > rim) && /^rgba\(141, 155, 184/.test(t.style));
   const lines = rec.strokes.filter((t) => t.arcs.length === 0);
-  const forms = window.__scopeForms, named = rec.names.filter((n) => n.startsWith('BETA'));
+  const names = JSON.parse(document.querySelector('#radar-scope-probe .radar-scope').getAttribute('data-sector-names') || '[]');
+  const forms = window.__scopeForms, named = names.filter((n) => n.startsWith('BETA'));
+  // Each glyph of the names: its distance from the centre less the rim, and how far its turn is from the tangent there.
+  const C = rec.glyphs.length ? rec.glyphs[0].size / 2 : 0, wrap = (a) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+  const radii = rec.glyphs.map((q) => Math.round((Math.hypot(q.x - C, q.y - C) - rim) * 100) / 100);
+  const tangent = Math.max(0, ...rec.glyphs.map((q) => { const a = Math.atan2(q.y - C, q.x - C); return Math.min(wrap(q.turn - a - Math.PI / 2), wrap(q.turn - a + Math.PI / 2)); }));
+  const turns = new Set(rec.glyphs.map((q) => q.turn.toFixed(3))).size, upside = rec.glyphs.filter((q) => Math.cos(q.turn) < -Math.SQRT1_2).length;
   return { rim, runways: [...new Set(runways)], runwayArcs: runways.length, named: named[named.length - 1] || '', forms,
     rimContrast: min(rimStrokes), ringContrast: min(rings), rings: rings.length, trackContrast: min(tracks), tracks: tracks.length,
     lineWidths: [...new Set(lines.map((t) => t.width))].sort((a, b) => a - b),
-    lower: rec.names.filter((n) => n !== n.toUpperCase()), bodyAlphas: [...new Set(bodies.map((b) => b.alpha))], bodies: bodies.length, halos };
+    lower: names.filter((n) => n !== n.toUpperCase()), glyphs: rec.glyphs.length, glyphRadii: [...new Set(radii)], tangent, turns, upside, bodyAlphas: [...new Set(bodies.map((b) => b.alpha))], bodies: bodies.length, halos };
 })()`
 
 type scopeRecord struct {
@@ -91,6 +98,11 @@ type scopeRecord struct {
 	Named      string
 	Forms      []string
 	Lower      []string
+	Glyphs     int
+	GlyphRadii []float64
+	Tangent    float64
+	Turns      int
+	Upside     int
 	BodyAlphas []float64
 	Bodies     int
 	Halos      int
@@ -146,6 +158,16 @@ func TestRadarScope(t *testing.T) {
 				}
 				if got.Named != want {
 					t.Errorf("the sector at the right is named %q, want %q (of %q)", got.Named, want, got.Forms)
+				}
+				// The names curve along the rim (G38): every glyph sits on one circle outside the runways (13 px beyond the rim
+				// under a 420 px square, 16 px from it), turned to its tangent, so the glyphs take many turns; none is upside down
+				// (turned more than 45° past upright: a name centred at the left or right side tips its ends past the vertical).
+				wantAt := 16.0
+				if size == "phone" {
+					wantAt = 13
+				}
+				if got.Glyphs < 30 || len(got.GlyphRadii) != 1 || got.GlyphRadii[0] != wantAt || got.Tangent > 1e-3 || got.Turns < 10 || got.Upside > 0 {
+					t.Errorf("%d glyphs at %v px from the rim, %.4f rad off the tangent at most, %d turns, %d upside down; want them on a circle %v px out, along it, curving, upright", got.Glyphs, got.GlyphRadii, got.Tangent, got.Turns, got.Upside, wantAt)
 				}
 				if len(got.Lower) > 0 {
 					t.Errorf("sector names not in upper case: %q", got.Lower)

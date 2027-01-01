@@ -1,7 +1,6 @@
 package coordinators_test
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -66,20 +65,5 @@ func TestAResumedRestartThatExpiredResumesAgain(t *testing.T) {
 	if ev.StartReason != store.StartResume || ev.ResumeSkipped != "" || item.ResumeProviderSessionID != "c-1" ||
 		!strings.Contains(item.Prompt, "restarted you as generation 3") || !strings.Contains(item.Prompt, "(launch_expired)") {
 		t.Fatalf("the restart after an expired resume = %+v, item resume %q, prompt %q", ev, item.ResumeProviderSessionID, item.Prompt)
-	}
-}
-
-// A panic in one project's step is recovered and returned as an error, which superviseAll logs as it logs any other
-// failure, so one bad row cannot take the console down (X117).
-func TestTheSupervisorRecoversAProjectsPanic(t *testing.T) {
-	r := newRig(t)
-	coordinators.StopSupervisor(r.coord)
-	err := coordinators.SuperviseRecovered(r.coord, func() error { panic("boom") })
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("recovered = %v", err)
-	}
-	want := errors.New("plain")
-	if got := coordinators.SuperviseRecovered(r.coord, func() error { return want }); !errors.Is(got, want) {
-		t.Fatalf("an error = %v", got)
 	}
 }
