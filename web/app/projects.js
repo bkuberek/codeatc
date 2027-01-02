@@ -1982,6 +1982,10 @@
         if (drawn !== tab || REDRAWN[tab]) draw();
       }, function (e) {
         if (gone) return;
+        // The panel is cleared, so no tab is drawn: the next read that succeeds draws the chosen tab again, with its kept panel.
+        if (drawn === 'files' && browse) browse.hide();
+        drawn = '';
+        data = null;
         U.clear(panel); U.clear(head);
         head.appendChild(h('h1', { text: 'Project' }));
         panel.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
@@ -2011,7 +2015,7 @@
         h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', UI.link('#/projects/' + encodeURIComponent(p.id), p.slug), ' / Work'),
         h('h1', null, UI.projectDot(p), 'Work · ' + (p.name || p.slug))));
       U.clear(body);
-      work = root.LabWork.panel(p);
+      work = root.LabWork.panel(p, params.query);
       head.appendChild(work.headerControls);
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));

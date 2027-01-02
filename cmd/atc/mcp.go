@@ -26,6 +26,7 @@ const (
 	sendSchema = `{"type":"object","properties":{
 "to":{"type":"string","description":"The address: handle:<handle> (or the bare handle, such as codeatc-worker-3), lane:<id>, name:<name>[@<machine>], coordinator:<project>, project:<project> (every other live session of the project) or owner. Required unless reply_to is set, which then answers the sender of that message; a reply to a message from the console with no to goes to the console, not the owner's inbox. With to=owner it reaches the owner except for notices explicitly marked as asking for acknowledgement (such as the idle-worker grace warning); for those, omit reply_to to reach the owner."},
 "body":{"type":"string","description":"Plain text, at most 8192 bytes. For more, write a file in the repository or save to Engram, and send a reference. Never include a secret."},
+"item":{"type":"string","description":"Tracker item ID, at most 200 bytes on one line. Defaults to the latest progress item, except for coordinators."},
 "reply_to":{"type":"string","description":"The id of the message this answers, from the first line of the message you received."},
 "expires_in":{"type":"string","description":"How long the message may wait to be admitted, such as 30m or 2h. The default is 24h; at most 168h."},
 "kind":{"type":"string","enum":["instruction","notice","answer"],"description":"instruction asks for work, notice informs, answer replies. The default is answer with reply_to and instruction without."},
@@ -85,6 +86,7 @@ func addMessagingTools(server *mcpserver.Server, client *localapi.Client) {
 
 // sendArgs are the arguments of atc_send.
 type sendArgs struct {
+	Item      string `json:"item"`
 	To        string `json:"to"`
 	Body      string `json:"body"`
 	ReplyTo   string `json:"reply_to"`
@@ -101,7 +103,7 @@ func labSend(ctx context.Context, client *localapi.Client, raw json.RawMessage) 
 			return failure("the arguments are to, body, reply_to, expires_in and kind, all strings, and attachments, a list of paths")
 		}
 	}
-	body := protocol.SendBody{ID: protocol.NewULID(), To: in.To, Body: in.Body, ReplyTo: in.ReplyTo, Kind: in.Kind}
+	body := protocol.SendBody{ID: protocol.NewULID(), To: in.To, Item: in.Item, Body: in.Body, ReplyTo: in.ReplyTo, Kind: in.Kind}
 	if in.ExpiresIn != "" {
 		d, err := time.ParseDuration(in.ExpiresIn)
 		if err != nil {

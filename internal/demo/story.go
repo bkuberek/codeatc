@@ -256,6 +256,7 @@ func storyWorker(p *play, pr, summary string) {
 	p.tool(shellTool(s, "gh pr create --fill --base main"), "https://github.com/example/harbor-api/pull/"+pr)
 	p.steps("in_review", "PR #"+pr+" open: "+summary, 3, 4)
 	p.send("coordinator:harbor", "PR #"+pr+" is ready for review: "+summary+". Tests green.", "")
+	p.send("owner", "PR #"+pr+" is ready for review: "+summary+". Tests green; the coordinator has the review.", "notice")
 	p.say("PR #" + pr + " is open and the coordinator knows. Waiting for the review.")
 	p.idle()
 	for p.alive() {

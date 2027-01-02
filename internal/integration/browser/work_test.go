@@ -737,6 +737,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(".project-tabs")
+			wait(".phead-more")
 			eval(`window.originalWatch = LabLive.watch; LabLive.watch = function(opts, fn){
 			if (opts.types.length === 1 && opts.types[0] === 'project.') window.settingsRefresh = fn;
 			return window.originalWatch(opts, fn); };
