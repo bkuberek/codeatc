@@ -438,7 +438,7 @@ The work module (`internal/console/work`) adds these owner routes. `{project}` i
 
 ### Scheduled summaries
 
-While at least one authenticated browser event stream is connected, the console refreshes work summaries on the first connection and every ten minutes, when `work_summaries_auto_refresh` is true (default). Multiple browsers share one schedule and at most one refresh batch. Each batch uses the existing bounded, four-at-a-time once reads, skips archived projects and unreadable trackers, and preserves the last successful summary on error. Disconnecting the last browser stops future batches; an already running once read may finish. Reconnecting does not bypass the ten-minute interval. Explicit Refresh work remains available when the setting is off.
+While at least one authenticated browser event stream is connected, the console refreshes work summaries on the first connection and every ten minutes, when `work_summaries_auto_refresh` is true (default). Multiple browsers share one schedule and at most one refresh batch. Each batch uses the existing bounded, four-at-a-time once reads, skips archived projects and unreadable trackers, and preserves the last successful summary on error. At each slot admission the console checks the setting and browser count again, dropping queued reads when either turns off; an already running once read may finish. Scheduled reads share per-project exclusion with the live Work reader: a live reader prevents a scheduled read and takes precedence by ending an existing scheduled read before starting. Reconnecting does not bypass the ten-minute interval. Explicit Refresh work remains available when the setting is off.
 
 ## The Work view
 

@@ -448,3 +448,24 @@ func (q *Queries) SetMessageStateRaw(ctx context.Context, id, state string) erro
 	_, err := q.exec(ctx, "UPDATE messages SET state = $2 WHERE id = $1", id, state)
 	return err
 }
+
+// ProjectWaitingPlan explains the production grouped query on either backend.
+func (s *Store) ProjectWaitingPlan(ctx context.Context) ([]string, error) {
+	if s.Backend() == "sqlite" {
+		return s.QueryPlan(ctx, projectWaitingCountsSQL)
+	}
+	rs, err := s.db.Query(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+projectWaitingCountsSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var plan []string
+	for rs.Next() {
+		var detail string
+		if err := rs.Scan(&detail); err != nil {
+			return nil, err
+		}
+		plan = append(plan, detail)
+	}
+	return plan, rs.Err()
+}

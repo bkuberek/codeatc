@@ -26,3 +26,13 @@ A shared temporary filesystem's per-user quota caused SQLite I/O failures and a 
 ## Not done
 
 The Projects card list belongs to the parallel list slice. It was absent from the base, so its switch to the combined read is left to that slice. No prototype code is merged.
+
+## Review corrections
+
+Queued scheduled reads now recheck browser presence and the setting at slot admission and relay reservation. Turning either off drops unstarted reads. The live Work hub shares admission with scheduled reads, excludes new scheduled reads and preempts an existing scheduled relay before starting its own reader. Regression tests exercise both queue transitions and both live-reader transitions using real tracker relays and batch-completion conditions.
+
+Waiting counts use grouped queries for all projects, and only owner-waiting threads need project membership joins. Query-plan coverage seeds 100 projects and 100,000 retained session messages on both backends. SQLite statistics sampling is bounded for this fixture. Repeated SQLite checks use independent database files copied from one fully populated template, avoiding repeated bulk index construction while preserving the complete schema and dataset.
+
+The summary cache also keys the latest committed event revision. This conservatively invalidates the shared batch on any event, including request, approval, message, launch-queue and session changes; usage-only changes retain the minute expiry. An owner-answer regression reads one request before answering and zero immediately afterward, without advancing the clock. Session-state coverage now expects immediate invalidation.
+
+Review validation reran the complete store, console, coordinators and work packages with `-race` on SQLite and Postgres 16, the Settings and Work browser flows on both backends, all web unit tests, lint and hygiene. Mutation probes remove the queue guards and live exclusion independently: the tests fail with five admitted reads instead of four, and one scheduled read beside the live reader.
