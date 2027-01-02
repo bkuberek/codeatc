@@ -52,7 +52,17 @@ func TestOwnerAttachmentNoteDrafts(t *testing.T) {
 }
 
 func TestOwnerAnswerCarriesNotesOnlyToAsker(t *testing.T) {
+	for _, inbox := range []bool{false, true} {
+		t.Run(fmt.Sprintf("inbox=%t", inbox), func(t *testing.T) {
+			ownerAnswerCarriesNotesOnlyToAsker(t, inbox)
+		})
+	}
+}
+
+func ownerAnswerCarriesNotesOnlyToAsker(t *testing.T, inbox bool) {
+	t.Helper()
 	r := newRig(t)
+	r.approvalsInInbox(inbox)
 	tm := newTeam(r)
 	up := tm.m.upload(tm.m.from(tm.worker), map[string][]byte{"review.txt": []byte("hello\n")})
 	a := ask("Review?")
@@ -60,6 +70,12 @@ func TestOwnerAnswerCarriesNotesOnlyToAsker(t *testing.T) {
 	asked, err := tm.m.ask(tm.m.from(tm.worker), a)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := tm.m.escalate(tm.m.from(tm.coordinator), asked.RequestID, "Owner review"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _, _ := r.inboxOf(t); !inbox && len(ids) != 0 {
+		t.Fatalf("unexpected inbox copies: %v", ids)
 	}
 	path := protocol.PathOwnerAttachments + "/" + up[0].ID + "/notes"
 	got := r.owner.send(http.MethodPost, path, map[string]any{"anchor": "file", "text": "Use a heading"})

@@ -90,13 +90,7 @@ func (m *Module) notice(ctx context.Context, msg store.NewMessage, text string) 
 	}
 	ctx = context.WithoutCancel(ctx)
 	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
-		if err != nil {
-			return err
-		}
-		msg.FromKind, msg.FromID, msg.SenderSeq, msg.Kind, msg.Body = store.FromSystem, store.SystemActor.ID, seq, store.MsgNotice, text
-		_, _, err = tx.CreateMessage(ctx, msg)
-		return err
+		return writeNotice(ctx, tx, msg, text)
 	})
 	if err != nil {
 		m.log.Warn("a notice of the console could not be written", "address", msg.Address, "error", err)
@@ -124,4 +118,18 @@ func (m *Module) notifyOwnerOperational(ctx context.Context, s store.Session, te
 		m.log.Warn("operational notice could not be stored")
 	}
 	m.hub.Poke()
+}
+
+// writeNotice uses the caller's transaction so a notice can commit with the fact it reports.
+func writeNotice(ctx context.Context, tx *store.Tx, msg store.NewMessage, text string) error {
+	if len(text) > store.MaxBodyBytes {
+		text = text[:store.MaxBodyBytes]
+	}
+	seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+	if err != nil {
+		return err
+	}
+	msg.FromKind, msg.FromID, msg.SenderSeq, msg.Kind, msg.Body = store.FromSystem, store.SystemActor.ID, seq, store.MsgNotice, text
+	_, _, err = tx.CreateMessage(ctx, msg)
+	return err
 }

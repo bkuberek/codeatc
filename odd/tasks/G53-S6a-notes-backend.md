@@ -59,23 +59,39 @@ fixture is an original uniform canvas generated for this regression.
 Validation:
 
 - Whole packages with `go test -race`: `internal/store`, `internal/store/storetest`,
-  `internal/console/messaging`, `internal/console/requests`,
-  `internal/console/schedules` and `internal/integration` on SQLite and
-  Postgres; `internal/mcpserver`, `internal/protocol` and
-  `internal/protocol/link` also pass.
-- `scripts/stress.sh`: 20 repetitions under CPU load with `-race` on both
-  backends for the changed owner-note routes and the render regressions.
+  `internal/console`, `internal/console/messaging`, `internal/console/requests`,
+  `internal/console/coordinators`, `internal/console/notifications`,
+  `internal/console/schedules` and `internal/integration` on SQLite and Postgres 16
+  with tmpfs storage; `cmd/atc`, `internal/mcpserver`, `internal/protocol`,
+  `internal/protocol/link` and `internal/daemon` also pass.
+- `make stress`: 20 repetitions with `-race` on both backends for the selected
+  owner-note, render, migration and copy-order tests. Six busy loops share two
+  pinned CPUs with each gate. Alert answer regressions also pass 20 loaded runs.
+  Render regressions include `TestOwnerReplyOmitsRepeatedScanJPEG`,
+  `TestNoteRenderRejectsRepeatedJPEGScans` and
+  `TestOwnerNoteRenderDoesNotBlockConsoleWrites`.
+- `node --test web/app/*.test.js` passes.
 - golangci-lint 2.15.0, including the browser build tag, passes. The package
   classification check and `make hygiene` pass.
 
-The final local SQLite integration rerun used a temporary Go overlay that moved
-three fixture roots from `/tmp` to `/var/tmp` after a storage quota was exhausted.
-Production code and test assertions were unchanged; the overlay is not committed.
-The original SQLite run and the Postgres run also passed without this overlay.
+Review validation uses the real contiguous migrations, without overlays.
 
-Local tests used uncommitted placeholder migrations 0062 and 0063, assigned to
-parallel slices. Only migration 0064 belongs to this change. No UI changed,
+Initial validation used uncommitted placeholder migrations 0062 and 0063.
+Review integration merges the real approval-notice and message-item migrations
+from main, so migration 0064 now follows the contiguous real schema. No UI changed,
 so browser screenshots and browser runs are outside this slice.
+
+## Review integration
+
+Merge the approval alert actions, optional inbox copies, and task conversations
+from main. Preserve notification source auditing through the owner notes answer
+path and accept the explicit notes flag on the new owner-specific answer body.
+Keep item validation and progress provenance unchanged. Notes on owner replies
+honor an explicit item; they never infer one from the parent message. Regression
+coverage answers an escalated request with inbox copies both enabled and disabled,
+checking that only the asker receives notes and generated files. The annotation
+store fixture now creates its own delivery message instead of relying on a
+request having an inbox copy; both database backends caught that assumption.
 
 ## Not done
 

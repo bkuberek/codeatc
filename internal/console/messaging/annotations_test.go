@@ -30,6 +30,7 @@ func TestOwnerReplyNotesStayWithOneLane(t *testing.T) {
 	}
 	send := to("owner", "Review this")
 	send.Attachments = []string{upload.Attachments[0].ID}
+	send.Item = "TASK-1"
 	incoming, err := alpha.as(asker.LaneID, send)
 	if err != nil {
 		t.Fatal(err)
@@ -85,13 +86,16 @@ func TestOwnerReplyNotesStayWithOneLane(t *testing.T) {
 		t.Fatal("default reply consumed notes")
 	}
 	// The browser's real reply carries text and an ordinary notes.md attachment.
-	body := protocol.SendBody{IncludeNotes: true, ID: protocol.NewULID(), ReplyTo: parent, Body: "Use these notes"}
+	body := protocol.SendBody{Item: "TASK-2", IncludeNotes: true, ID: protocol.NewULID(), ReplyTo: parent, Body: "Use these notes"}
 	got = r.owner.send(http.MethodPost, protocol.PathOwnerMessages, body)
 	if got.StatusCode != http.StatusCreated {
 		t.Fatalf("reply = %d %s", got.StatusCode, got.Body)
 	}
 	got.json(t, &sent)
 	answer := r.stored(sent.Messages[0].ID)
+	if answer.Item == nil || *answer.Item != "TASK-2" {
+		t.Fatalf("reply item = %v", answer.Item)
+	}
 	if answer.ToLaneID == nil || *answer.ToLaneID != asker.LaneID || !strings.Contains(answer.Body, "review.txt, line 1: Owner-only feedback") {
 		t.Fatalf("answer = %+v", answer)
 	}

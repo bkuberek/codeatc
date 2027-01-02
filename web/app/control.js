@@ -36,6 +36,9 @@
     var relaunch = a.kind === 'relaunch';
     var project = ctx.projectsById[a.project_id];
     var machine = req.machine || (ctx.machines.filter(function (m) { return m.id === req.machine_id; })[0] || {}).name;
+    var defaultPermission = project && project[req.provider === 'codex' ? 'codex_permission_mode' : 'claude_permission_mode'];
+    var permission = req.permission_mode || defaultPermission;
+    if (req.permission_mode && defaultPermission) permission += ' (project default ' + defaultPermission + ')';
     var pending = a.state === 'pending';
     var now = Date.now();
     var card = h('article', { class: 'message' + (pending ? ' needs-answer' : '') },
@@ -47,7 +50,9 @@
       UI.facts((relaunch ? relaunchFacts(a, req, machine) : [
         ['Launch', h('span', null, req.provider ? UI.providerBadge(req.provider) : null, ' ' + [machine ? 'on ' + machine : '', req.mode].filter(Boolean).join(' '))],
         ['Queue if blocked', req.queue ? 'Yes, for up to ' + (req.ttl || '30m') + ' after approval' : ''],
-        ['Name', req.name], ['Stream', req.lead && req.stream ? req.stream + ' (a lead of the stream)' : req.stream], ['Directory', req.directory], ['Issue', req.issue_ref || req.beads_issue], ['Branch', req.branch], ['Model', req.model],
+        ['Repository', req.repository || (req.role ? 'the role’s home' : req.directory ? '' : 'the home repository')],
+        ['Role', req.role], ['For lane', req.for_lane], ['Permission mode', permission],
+        ['Name', req.name], ['Stream', req.inherited_stream ? req.inherited_stream + ' (inherited from the session it serves)' : req.lead && req.stream ? req.stream + ' (a lead of the stream)' : req.stream], ['Directory', req.directory], ['Issue', req.issue_ref || req.beads_issue], ['Branch', req.branch], ['Model', req.model],
       ].concat(LL.optionsFacts({ add_dirs: req.add_dirs, codex_config: req.codex_config }))).concat([
         ['Asked by', a.requested_by_lane_id ? UI.link('#/sessions/' + a.requested_by_lane_id, 'coordinator ' + U.shortId(a.requested_by_lane_id)) : ''],
         ['Decided', a.decided_at ? U.clock(a.decided_at) + (a.decided_by ? ' by ' + a.decided_by : '') : ''],

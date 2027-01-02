@@ -56,7 +56,7 @@ func SubmitQueueWithoutApproval(ctx context.Context, m *Module, launch terminal.
 	}
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
-	return m.submitQueue(ctx, queueRequest{Launch: launch, Input: raw, TTL: "1m"}, by, nil, "", "")
+	return m.submitQueue(ctx, queueRequest{Launch: launch, Input: raw, TTL: "1m"}, by, nil, ownerDecision{})
 }
 
 // StopSupervisor cancels and joins the original loop before a simulated restart.
@@ -141,3 +141,8 @@ func ArmCommandTimer(m *Module) {
 	defer m.mu.Unlock()
 	m.armCommandTimerLocked()
 }
+
+// WithNoticesRead holds a settlement pass after it reads its approval snapshot.
+func WithNoticesRead(f func()) Option { return func(m *Module) { m.noticesRead = f } }
+
+func WithNoticeCommitted(f func()) Option { return func(m *Module) { m.noticeCommitted = f } }

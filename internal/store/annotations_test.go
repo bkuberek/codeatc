@@ -56,6 +56,14 @@ func TestAnnotationStoreRetentionAndAtomicSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A request need not have an inbox copy; sent notes reference a real delivery.
+	message, _, err := f.CreateMessage(f.ctx, store.NewMessage{
+		FromKind: store.FromOwner, FromID: owner, Address: protocol.AddressLane + rig.worker.LaneID,
+		ToLaneID: rig.worker.LaneID, Kind: store.MsgAnswer, Body: "Owner answer", RequestID: request.Request.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	n, err := f.SaveAnnotation(f.ctx, store.Annotation{AttachmentID: upload.ID, Anchor: "file", Text: "Owner feedback"}, owner)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +80,7 @@ func TestAnnotationStoreRetentionAndAtomicSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
-		return tx.SendAnnotations(ctx, []store.Annotation{old}, request.Request.ID, owner)
+		return tx.SendAnnotations(ctx, []store.Annotation{old}, message.ID, owner)
 	})
 	if !errors.Is(err, store.ErrInvalid) {
 		t.Fatalf("stale send = %v", err)
@@ -84,7 +92,7 @@ func TestAnnotationStoreRetentionAndAtomicSend(t *testing.T) {
 	// A downstream error rolls back sent state and audit events.
 	rollback := errors.New("rollback")
 	err = f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
-		if err := tx.SendAnnotations(ctx, listed, request.Request.ID, owner); err != nil {
+		if err := tx.SendAnnotations(ctx, listed, message.ID, owner); err != nil {
 			return err
 		}
 		return rollback
@@ -96,7 +104,7 @@ func TestAnnotationStoreRetentionAndAtomicSend(t *testing.T) {
 	if err != nil || listed[0].State != "draft" {
 		t.Fatalf("rollback notes = %+v %v", listed, err)
 	}
-	if err := f.SendAnnotations(f.ctx, listed, request.Request.ID, owner); err != nil {
+	if err := f.SendAnnotations(f.ctx, listed, message.ID, owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.DeleteAnnotation(f.ctx, upload.ID, n.ID, owner); !errors.Is(err, store.ErrInvalid) {

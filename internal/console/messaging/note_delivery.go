@@ -25,7 +25,7 @@ import (
 )
 
 // AnswerWithNotes keeps the owner's drafts, answer and generated files atomic.
-func (m *Module) AnswerWithNotes(ctx context.Context, id string, index int, comment string, include bool) (store.Request, error) {
+func (m *Module) AnswerWithNotes(ctx context.Context, id string, index int, comment string, include bool, source string) (store.Request, error) {
 	var out store.Request
 	var generated []string
 	var drafts []store.Annotation
@@ -61,7 +61,7 @@ func (m *Module) AnswerWithNotes(ctx context.Context, id string, index int, comm
 		if len(notes) > 0 {
 			extra = &store.RequestNotes{Body: body, Attachments: files, Annotations: notes}
 		}
-		out, err = tx.AnswerRequest(ctx, id, store.RequestAnswer{Index: index, Comment: comment, Owner: m.owner, Notes: extra})
+		out, err = tx.AnswerRequest(ctx, id, store.RequestAnswer{Index: index, Comment: comment, Owner: m.owner, Notes: extra, Source: source})
 		return err
 	})
 	if err != nil {
