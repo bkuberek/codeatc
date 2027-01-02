@@ -81,6 +81,10 @@ type Module struct {
 	resumeReads atomic.Int64
 	// stageHook, when set, is called as each stage of the loop begins (the tests).
 	stageHook func(context.Context, string)
+	// noticesRead lets tests hold concurrent settlement passes after their snapshots.
+	noticesRead func()
+	// noticeCommitted lets tests inspect a winning settlement before delivery is poked.
+	noticeCommitted func()
 	// selfAttempts counts, for each stored command of a coordinator for itself, the attempts that typed nothing
 	// (selfcommand.go).
 	selfAttempts map[string]selfAttempt

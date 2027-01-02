@@ -121,3 +121,60 @@ func TestDispatchPutsTheAnswerOnAWebPushAlert(t *testing.T) {
 		t.Fatalf("private alert exposed launch metadata: %+v", private)
 	}
 }
+
+// Hiding a copy during collection or the first upgrade sweep is not owner attention.
+func TestHidingApprovalCopiesStillDispatchesThePendingPush(t *testing.T) {
+	for _, upgrade := range []bool{false, true} {
+		name := "setting off"
+		if upgrade {
+			name = "upgrade sweep"
+		}
+		t.Run(name, func(t *testing.T) {
+			clock := storetest.NewClock(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
+			st := storetest.New(t, store.WithClock(clock.Now))
+			ctx := t.Context()
+			v, err := openVault(t.TempDir(), false)
+			must(t, err)
+			var sent []envelope
+			m := &Module{st: st, v: v, now: clock.Now, sent: func(_ store.NotificationDestination, p envelope) sendResult {
+				sent = append(sent, p)
+				return sendResult{Status: 201}
+			}}
+			must(t, m.loadKeys(ctx))
+			raw, _ := json.Marshal(credentials{Subscription: &webpush.Subscription{Endpoint: "https://fcm.googleapis.com/fcm/send/example", Keys: webpush.Keys{P256dh: "key", Auth: "auth"}}})
+			id := st.NewID()
+			secret, err := v.seal(id, "webpush", raw)
+			must(t, err)
+			must(t, st.SaveNotificationDestination(ctx, store.NotificationDestination{ID: id, Provider: "webpush", Label: "Example phone", Enabled: true, Primary: true, Secret: secret}, true, store.SystemActor))
+			p, err := st.CreateProject(ctx, store.NewProject{Slug: "example", Name: "Example", Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "https://github.com/example/repo.git"}}}, "owner")
+			must(t, err)
+			if !upgrade {
+				_, err = st.ChangeSettings(ctx, map[string]any{store.SettingApprovalsInInbox: true}, "owner", nil)
+				must(t, err)
+			}
+			a, _, err := st.CreateApproval(ctx, store.NewApproval{ProjectID: p.ID, LaunchID: "example-launch", Request: json.RawMessage(`{"machine_name":"alpha"}`)})
+			must(t, err)
+			_, _, err = st.CreateMessage(ctx, store.NewMessage{ID: a.ID, Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgInstruction, Body: "Pending launch"})
+			must(t, err)
+			clock.Advance(5 * time.Second)
+			if !upgrade {
+				_, err = st.ChangeSettings(ctx, map[string]any{store.SettingApprovalsInInbox: false}, "owner", nil)
+				must(t, err)
+			}
+			n, err := st.HideApprovalCopies(ctx)
+			must(t, err)
+			if n != 1 {
+				t.Fatalf("hidden = %d", n)
+			}
+			must(t, m.dispatch(ctx))
+			if len(sent) != 0 {
+				t.Fatal("push sent before collection ended")
+			}
+			clock.Advance(10 * time.Second)
+			must(t, m.dispatch(ctx))
+			if len(sent) != 1 || sent[0].Kind != "approval" || sent[0].Answer == nil || sent[0].Answer.ID != a.ID {
+				t.Fatalf("pending push = %+v", sent)
+			}
+		})
+	}
+}

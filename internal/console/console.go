@@ -267,6 +267,14 @@ func (c *Console) Sweep(ctx context.Context) error {
 		c.log.Info("approvals expired", "count", n)
 		c.hub.Poke()
 	}
+	// With approvals_in_inbox off, the inbox holds no message that waits on an approval or an owner request: this hides
+	// the copies an earlier release wrote, and any a change of the setting left.
+	if n, err := c.st.HideApprovalCopies(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("hide approval copies: %w", err))
+	} else if n > 0 {
+		c.log.Info("approvals moved off the inbox", "count", n)
+		c.hub.Poke()
+	}
 	if err := c.SweepDialogNotices(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("dialog notices: %w", err))
 	}
