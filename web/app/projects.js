@@ -1807,6 +1807,7 @@
     var id = params.id;
     var PP = root.LabProjectPage;
     var query = params.query || {};
+    var tab = PP.logic.tabOf(query, PP.keptTab(id));
     var head = h('div', { class: 'phead-host' }, UI.loading());
     var panel = h('div', { class: 'project-tab-panel', id: 'project-tab-panel', role: 'tabpanel' });
     var bar = PP.tabBar({ id: id }, function (key) { pick(key, true); });
@@ -1814,16 +1815,15 @@
     host.appendChild(bar.node);
     host.appendChild(panel);
     // The threads of the project's sessions and of its project: and coordinator: addresses: the Inbox tab.
-    var messages = root.LabMessages.threadsPanel({ project: id }, { empty: 'No message in this project yet.' });
+    var messages = root.LabMessages.threadsPanel({ project: id }, { empty: 'No message in this project yet.', active: function () { return !gone && tab === 'inbox'; } });
     // The project's sessions, with the Sessions page's filters, order and cards; made once, so a refresh keeps its
     // choices, scroll and focus.
     var coordinatorLane = '';
-    var sessionsList = S.sessionList({ key: 'lab-ui-project-sessions', project: id, views: true, empty: 'No live session in this project.', coordinator: function () { return coordinatorLane; } });
+    var sessionsList = S.sessionList({ key: 'lab-ui-project-sessions', project: id, views: true, active: function () { return !gone && tab === 'sessions'; }, empty: 'No live session in this project.', coordinator: function () { return coordinatorLane; } });
     // The Stats panel is built once, when Activity is first shown; each refresh updates its live tiles in place.
     var stats = null;
     // The Files tab (files.md, "UI") reads the project's files only while it is shown; a link opens it at a place.
     var browse = null;
-    var tab = PP.logic.tabOf(query, PP.keptTab(id));
     var data = null, drawn = '';
     // The week's stats (the header's estimate, the Overview's Spend) are read when the page opens and at most every 5
     // minutes, as the Stats panel reads; the console's time zone, which says what "today" is, once.
@@ -1861,6 +1861,12 @@
       }
       if (!data) return;
       if (changed || REDRAWN[key]) draw();
+      if (changed) {
+        if (key === 'sessions') sessionsList.show();
+        if (key === 'inbox') messages.reload();
+        if (key === 'activity' && stats) stats.refresh();
+        if (key === 'overview' || key === 'inbox') load();
+      }
     }
     var REDRAWN = { overview: true, approvals: true, activity: true, setup: true };
 
@@ -1876,6 +1882,7 @@
       var d = data, p = d.project;
       var restore = drawn === tab ? UI.captureState(panel) : null;
       if (drawn === 'files' && tab !== 'files' && browse) browse.hide();
+      if (drawn === 'sessions' && tab !== 'sessions') sessionsList.hide();
       U.clear(panel);
       panel.setAttribute('aria-labelledby', 'project-tab-' + tab);
       if (tab === 'overview') overview(d).forEach(function (n) { panel.appendChild(n); });
@@ -1886,7 +1893,7 @@
         panel.appendChild(h('section', { class: 'panel ptab-panel' }, browse.node));
         if (drawn !== 'files') browse.show();
       } else if (tab === 'activity') {
-        if (!stats) stats = root.LabStats.projectPanel(p);
+        if (!stats) stats = root.LabStats.projectPanel(p, { active: function () { return !gone && tab === 'activity'; } });
         stats.update({ project: p, sessions: d.sessions, approvals: d.approvals, ctx: d.ctx });
         panel.appendChild(h('div', { class: 'pactivity' }, stats.node, PP.activityHistory(d.events)));
       } else if (tab === 'setup') panel.appendChild(setupTab(d));
@@ -1961,8 +1968,8 @@
         weekRead(),
         // What waits for the owner (the Overview's Needs you, the Inbox tab's count): the project's requests at the
         // owner and the threads of its inbox messages that need the owner's answer.
-        root.LabProjectOverview.logic.attentionPages(API.requests, 'requests', { state: 'at_owner', project: id, limit: 100 }),
-        root.LabProjectOverview.logic.attentionPages(API.inbox, 'messages', { project: id, limit: 100 }).then(root.LabProjectOverview.logic.waitingThreads),
+        (tab === 'overview' || tab === 'inbox') ? root.LabProjectOverview.logic.attentionPages(API.requests, 'requests', { state: 'at_owner', project: id, limit: 100 }) : Promise.resolve(data ? data.requests : []),
+        (tab === 'overview' || tab === 'inbox') ? root.LabProjectOverview.logic.attentionPages(API.inbox, 'messages', { project: id, limit: 100 }).then(root.LabProjectOverview.logic.waitingThreads) : Promise.resolve(data ? data.threads : []),
         zoneRead(),
       ]).then(function (r) {
         // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
@@ -1984,6 +1991,7 @@
         if (gone) return;
         // The panel is cleared, so no tab is drawn: the next read that succeeds draws the chosen tab again, with its kept panel.
         if (drawn === 'files' && browse) browse.hide();
+        if (drawn === 'sessions') sessionsList.hide();
         drawn = '';
         data = null;
         U.clear(panel); U.clear(head);

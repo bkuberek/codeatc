@@ -249,7 +249,7 @@ function projectPageKept(tab) {
   };
   p.ctx.LabSessions = {
     context: () => Promise.resolve({ machines: [], projects: [], projectsById: {} }),
-    sessionList: () => ({ node: kept.sessions, stop() {}, setContext() {} }),
+    sessionList: () => ({ node: kept.sessions, stop() {}, hide() {}, setContext() {} }),
   };
   p.ctx.LabMessages = { threadsPanel: () => ({ node: kept.inbox, stop() {} }) };
   p.ctx.LabLaunch = { queuePanel: () => null };

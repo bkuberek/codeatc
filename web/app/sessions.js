@@ -841,12 +841,14 @@
     // only if no read started after it: a slower, older answer (another machine's, or with the ended sessions) never
     // comes back over the answer to the owner's latest choice.
     var reads = 0;
+    function active() { return !gone && (!cfg.active || cfg.active()); }
     function load() {
+      if (!active()) return Promise.resolve();
       var params = { limit: 1000, live: opts.ended ? '0' : '1' };
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
       var mine = ++reads;
-      function latest() { return mine === reads; }
+      function latest() { return active() && mine === reads; }
       return API.sessions(params).then(function (r) {
         if (!latest()) return;
         sessions = r.sessions || []; failure = null; staleRead = false;
@@ -864,18 +866,24 @@
     }
 
     var stop = null, stopRadio = null, gone = false;
-    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : context(!!cfg.views)).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
+    function refresh() {
+      if (!active()) return Promise.resolve();
+      return context(!!cfg.views).then(function (c) { if (active()) ctx = c; }, function () {}).then(load);
+    }
+    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : active() ? context(!!cfg.views) : Promise.resolve(ctx)).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
     draw();
     ready.then(function () {
       if (gone) return;
-      if (cfg.views) stopRadio = Live.subscribe(function (event) { if (view === 'radar' && radar) radar.radio(event); });
-      stop = Live.watch({ types: ['session.', 'machine.', 'project.', 'console.hands_off_changed', 'console.settings_changed'], every: 30000 }, function () { context(!!cfg.views).then(function (c) { ctx = c; }, function () {}).then(load); });
+      if (cfg.views) stopRadio = Live.subscribe(function (event) { if (active() && view === 'radar' && radar) radar.radio(event); });
+      stop = Live.watch({ types: ['session.', 'machine.', 'project.', 'console.hands_off_changed', 'console.settings_changed'], every: 30000 }, refresh);
     });
     return {
       node: node,
       viewControls: modeControls,
       broadcast: broadcast,
-      reload: load,
+      reload: refresh,
+      show: function () { if (radar) radar.attached(); return refresh(); },
+      hide: function () { if (radar) radar.suspend(); },
       // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner,
       // and the windows the budget guard flags.
       setNotices: function (awaiting, approvals, requests, alerts) {
@@ -883,7 +891,7 @@
         if (radar) radar.setOwnerItems(ownerRows);
       },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
-      setContext: function (c) { ctx = c; if (loaded) draw(); },
+      setContext: function (c) { ctx = c; if (loaded && active()) draw(); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }

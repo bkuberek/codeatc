@@ -50,3 +50,13 @@ The browser fixture holds the supervisor through a browser-only hook. It checks 
 - Headless Chromium and Chrome stable: Overview, project-by-slug, frame, Roles, stream coordinator, launch queue and radar blip tests pass. The expanded Overview desk subtest takes about two seconds in the normal browser run.
 - `mise x golangci-lint@2.15.0 -- make lint`: pass.
 - Loaded stress: 20 consecutive race-instrumented runs per test on SQLite and Postgres, with six busy loops and the tests pinned to two CPUs. Both the changed stream regression and existing snapshot-publication test pass; Overview and project-by-slug browser tests pass all repetitions.
+
+### Inactive tab review fix
+
+A retained Sessions panel used the radar context read on live events even while Files was selected. That read reached the owner-only hands-off route during the HTML sandbox security test. Retained Inbox and Activity panels also continued their background reads.
+
+The project now supplies an active-tab predicate to Sessions, Inbox and Activity. Sessions checks it before reading context, before starting a follow-up session read and before applying an answer; Inbox guards its initial read, polling and event refreshes; Activity includes it in its range scheduler's visibility check. Leaving Sessions also suspends a pinned radar conversation, and hidden context updates do not redraw the radar. Selecting a retained tab resumes its reads. Overview attention reads run only on Overview and Inbox. The security test and its checks are unchanged.
+
+Node regressions cover a hidden Sessions panel, switching away during a pending context read, and an Inbox panel's pause, resume and disposal. Verification includes the unchanged HTML sandbox security test and Overview on both database backends, the project frame and slug tests, radar and Stats browser coverage, the Go web package, Node tests, lint and hygiene.
+
+Inactive-tab verification: all 637 Node tests pass, and the two lifecycle regressions pass 20 consecutive runs. The unchanged HTML sandbox security test, Overview, project frame, slug navigation and Stats browser tests pass with the race detector on SQLite and Postgres 16 with tmpfs storage. The existing radar and Stats browser selection passes. The Go web package, lint and hygiene with the private denylist pass. The security and Overview tests each pass 20 consecutive race-instrumented runs pinned to one loaded CPU on both backends (40 top-level executions per backend).

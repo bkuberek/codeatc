@@ -62,7 +62,7 @@ function fakeDOM() {
 const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 // harness loads the UI's own files with a GET /v1/sessions the test answers, one call at a time and in any order.
-function harness() {
+function harness(active) {
   const document = fakeDOM();
   const ctx = vm.createContext({ document, console, URL, Date, JSON, Object, Array, Promise, String, Math, setTimeout, clearTimeout, Set, Map, RegExp });
   ctx.window = ctx;
@@ -72,12 +72,14 @@ function harness() {
   const calls = [];
   ctx.LabLive = { watch: (opts, fn) => { ctx.liveRefresh = fn; return () => {}; }, subscribe: () => () => {} };
   ctx.LabAPI = {
+    machines: () => Promise.resolve({ machines: [] }),
+    projects: () => Promise.resolve({ projects: [] }),
     sessions: (params) => new Promise((resolve, reject) => { calls.push({ params, resolve, reject }); }),
   };
   for (const f of ['util.js', 'ui.js', 'launch.js', 'radar.js', 'sessions.js']) run(f);
   ctx.LabPlace = require(path.join(__dirname, 'place.js'));
   const machines = [{ id: 'm-alpha', name: 'alpha', status: 'online' }, { id: 'm-beta', name: 'beta', status: 'online' }];
-  const list = ctx.LabSessions.sessionList({ ctx: { machines, projects: [], projectsById: {} } });
+  const list = ctx.LabSessions.sessionList({ active, ctx: { machines, projects: [], projectsById: {} } });
   document.body.appendChild(list.node);
   return { ctx, calls, list, node: list.node };
 }
@@ -130,4 +132,30 @@ test('the session list applies only its latest read: an older answer for every m
   await tick();
   assert.ok(/title S2/.test(drawn(node)), 'S2 stays drawn after the older read fails');
   assert.ok(!/HTTP 502/.test(drawn(node)), 'the older read’s failure is not shown');
+});
+
+
+test('an inactive project session list reads only when selected and ignores live events after leaving', { timeout: 5000 }, async () => {
+  let active = false;
+  const { ctx, calls, list } = harness(() => active);
+  while (!ctx.liveRefresh) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 0);
+  await ctx.liveRefresh();
+  assert.equal(calls.length, 0);
+  active = true;
+  const refresh = list.reload();
+  while (!calls.length) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  calls.shift().resolve({ sessions: [] });
+  await refresh;
+  let answer;
+  ctx.LabAPI.machines = () => new Promise((resolve) => { answer = resolve; });
+  const pending = ctx.liveRefresh();
+  active = false;
+  answer({ machines: [] });
+  await pending;
+  assert.equal(calls.length, 0, 'a pending context answer cannot reload an inactive tab');
+  await ctx.liveRefresh();
+  assert.equal(calls.length, 0);
+  list.stop();
 });

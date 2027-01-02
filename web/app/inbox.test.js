@@ -125,3 +125,26 @@ test('the inbox marks a hidden notice read once "Only what waits for me" is turn
   assert.ok(/body N2/.test(host.byClass('message').map((c) => c.textContent).join('|')), 'N2 is shown');
   assert.deepStrictEqual(read, [['N2']], 'and marked read once shown');
 });
+
+
+test('a project Inbox panel reads only while active and resumes when selected', async () => {
+  const { ctx } = harness(() => ({ messages: [] }));
+  let active = false, reads = 0;
+  ctx.LabAPI.threads = () => { reads++; return Promise.resolve({ threads: [] }); };
+  const panel = ctx.LabMessages.threadsPanel({ project: 'P1' }, { active: () => active });
+  assert.equal(reads, 0);
+  await ctx.liveRefresh();
+  assert.equal(reads, 0);
+  active = true;
+  await panel.reload();
+  assert.equal(reads, 1);
+  active = false;
+  await ctx.liveRefresh();
+  assert.equal(reads, 1);
+  active = true;
+  await panel.reload();
+  assert.equal(reads, 2);
+  panel.stop();
+  await panel.reload();
+  assert.equal(reads, 2);
+});
