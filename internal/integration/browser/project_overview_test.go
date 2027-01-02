@@ -22,8 +22,7 @@ import (
 )
 
 // TestTheProjectOverview proves a project's Overview (console-api.md, "The project page") at 1440×900 and 390×844 in
-// both schemes: Needs you in its order (a missing coordinator, a request at the owner, the request's message in the
-// inbox) with its links; Work's stacked bar and a stream's row from the summary's streams; Crew with the missing
+// both schemes: Needs you in its order (a missing coordinator, then a request at the owner) with its links; Work's stacked bar and a stream's row from the summary's streams; Crew with the missing
 // coordinator's Start, the workers and the free places, and its Roles link to the Setup tab's Roles panel; Capacity,
 // Spend with the daily cap, Rules and Recent; two columns on a desk and one on a phone; and the Sessions tab's radar
 // with the Machines and Streams sector modes. It keeps a screenshot of each with ATC_BROWSER_SHOTS set.
@@ -94,19 +93,15 @@ func TestTheProjectOverview(t *testing.T) {
 				phone := size.name == "phone"
 
 				// Needs you: the missing coordinator first, then the request, the launch approval and the held launch.
-				wait(`document.querySelectorAll('.pneeds [data-need]').length === 3 && !!document.querySelector('.pguard') && !!document.querySelector('.pstream[data-stream="web"]')`)
-				if got := read(`[...document.querySelectorAll('.pneeds [data-need]')].map(n => n.dataset.need).join(',')`); got != "coordinator,request,thread" {
+				wait(`document.querySelectorAll('.pneeds [data-need]').length === 2 && !!document.querySelector('.pguard') && !!document.querySelector('.pstream[data-stream="web"]')`)
+				if got := read(`[...document.querySelectorAll('.pneeds [data-need]')].map(n => n.dataset.need).join(',')`); got != "coordinator,request" {
 					t.Errorf("Needs you = %s", got)
 				}
-				if got := read(`document.querySelector('.pneeds .psec-sub').textContent + '|' + [...document.querySelectorAll('.pneeds .psec-links > *')].map(n => n.textContent).join(',')`); got != "3 items|Requests (1),Inbox (1)" {
+				if got := read(`document.querySelector('.pneeds .psec-sub').textContent + '|' + [...document.querySelectorAll('.pneeds .psec-links > *')].map(n => n.textContent).join(',')`); got != "2 items|Requests (1)" {
 					t.Errorf("Needs you's head = %q", got)
 				}
 				if got := read(`(n => n.querySelector('.preq-kind').textContent + '|' + n.querySelector('.pitem').textContent + '|' + n.querySelector('.pneed-title').textContent + '|' + n.querySelector('.pneed-when').classList.contains('soon'))(document.querySelector('.pneeds [data-need="request"]'))`); got != "Approval|A5-work|Ship the overview?|true" {
 					t.Errorf("the request's row = %q", got)
-				}
-				// The request's message waits for the owner in the inbox.
-				if got := read(`(n => n.getAttribute('href').startsWith('#/threads/') + '|' + n.querySelector('.pwaits').textContent)(document.querySelector('.pneeds [data-need="thread"]'))`); got != "true|Waits for you" {
-					t.Errorf("the thread's row = %q", got)
 				}
 				if got := read(`document.querySelector('.pneeds [data-need="coordinator"] button').textContent`); got != "Start coordinator" {
 					t.Errorf("the coordinator's row offers %q", got)
