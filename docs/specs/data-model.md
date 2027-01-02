@@ -1292,4 +1292,4 @@ Managed lane ownership and relaunch admission use the immutable `launch_spec.pro
 
 ## Message work item
 
-Migration 0063 adds nullable `messages.item TEXT` and a partial index on `(item, created_at) WHERE item IS NOT NULL` in both dialects. Existing messages remain unlinked. New items follow the request item validation (200 bytes, UTF-8, one line).
+Migration 0063 adds nullable `messages.item TEXT`, `messages.item_project_id TEXT REFERENCES projects(id)` and a partial index on `(item_project_id, item, created_at) WHERE item IS NOT NULL` in both dialects. The project is captured at send time and remains fixed. Nullable `sessions.work_item_project_id TEXT`, `work_item_generation INTEGER` and `work_item_ref TEXT` capture progress provenance. Project or task changes clear eligibility; implicit sends require the current project, generation and item to match a fresh progress report. Existing messages remain unlinked. New items follow the request item validation (200 bytes, UTF-8, one line).

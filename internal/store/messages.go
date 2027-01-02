@@ -113,6 +113,8 @@ type Message struct {
 	UpdatedAt    int64   `db:"updated_at"`
 	// ReadAt is when the owner read a message of the inbox, nil while it is unread or for a message to a lane.
 	ReadAt *int64 `db:"read_at"`
+	// ItemProjectID fixes the item context when the message is sent.
+	ItemProjectID *string `db:"item_project_id"`
 	// RequestID is the owner request the message carries, answers or settles (owner-requests.md), nil for none.
 	RequestID *string `db:"request_id"`
 	// ScheduleID is the schedule that sent the owner's message (schedules.md), nil for any other.
@@ -135,32 +137,33 @@ const (
 
 const messageCols = `id, envelope, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, reason,
-  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind, digest_class, digest_id, item`
+  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind, digest_class, digest_id, item, item_project_id`
 
 // NewMessage is a message to store for one recipient.
 type NewMessage struct {
-	Item         string
-	ID           string // client-generated ULID; generated when empty
-	Address      string // as the sender wrote it
-	BroadcastID  string // shared by the rows of one project broadcast
-	ToLaneID     string // empty for the owner's inbox and for the console
-	ToGeneration *int
-	ThreadID     string // the first message's ID; replies inherit it
-	FromKind     string
-	FromID       string
-	SenderSeq    int64
-	ReplyTo      string
-	Kind         string
-	Body         string
-	StaleAt      int64 // defaults to created_at + DefaultStaleAfter
-	ExpiresAt    int64 // defaults to created_at + DefaultExpiresIn
-	ReplyBy      *int64
-	Traceparent  string
-	Actor        Actor  // for message.changed; defaults from the sender
-	RequestID    string // the owner request the message carries, answers or settles; empty for none
-	ScheduleID   string // the schedule that sends the owner's message; empty for none
-	NoticeKind   string // explicit console notice behavior; empty for ordinary notices
-	AboutLaneID  string // the session a notice of the console to the owner is about; empty for none
+	ItemProjectID string // explicit destination project for owner broadcasts and role sends
+	Item          string
+	ID            string // client-generated ULID; generated when empty
+	Address       string // as the sender wrote it
+	BroadcastID   string // shared by the rows of one project broadcast
+	ToLaneID      string // empty for the owner's inbox and for the console
+	ToGeneration  *int
+	ThreadID      string // the first message's ID; replies inherit it
+	FromKind      string
+	FromID        string
+	SenderSeq     int64
+	ReplyTo       string
+	Kind          string
+	Body          string
+	StaleAt       int64 // defaults to created_at + DefaultStaleAfter
+	ExpiresAt     int64 // defaults to created_at + DefaultExpiresIn
+	ReplyBy       *int64
+	Traceparent   string
+	Actor         Actor  // for message.changed; defaults from the sender
+	RequestID     string // the owner request the message carries, answers or settles; empty for none
+	ScheduleID    string // the schedule that sends the owner's message; empty for none
+	NoticeKind    string // explicit console notice behavior; empty for ordinary notices
+	AboutLaneID   string // the session a notice of the console to the owner is about; empty for none
 	// Class is the console's class of the message for a coordinator's digest (messaging.md, "Digest"): ClassWake, one
 	// of the Digest classes, or empty to derive it from the sender and kind (DigestClassOf).
 	Class string
@@ -226,6 +229,21 @@ func (q *Queries) createMessage(ctx context.Context, m NewMessage) (Message, boo
 			thread = parent.ThreadID
 		}
 	}
+	// Resolve the item project inside the send transaction, before any lane can move.
+	itemProject := nullString(m.ItemProjectID)
+	if m.Item != "" {
+		lane := m.FromID
+		if m.FromKind != FromSession {
+			lane = m.ToLaneID
+		}
+		if lane != "" && itemProject == nil {
+			session, err := q.GetSession(ctx, lane)
+			if err != nil {
+				return Message{}, false, err
+			}
+			itemProject = session.ProjectID
+		}
+	}
 	stale, expires := m.StaleAt, m.ExpiresAt
 	if stale == 0 {
 		stale = now + DefaultStaleAfter.Milliseconds()
@@ -244,13 +262,13 @@ func (q *Queries) createMessage(ctx context.Context, m NewMessage) (Message, boo
 	rows, err := q.db.Query(ctx, `
 INSERT INTO messages (id, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, updated_at, request_id,
-  schedule_id, about_lane_id, notice_kind, digest_class, item)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22, $23, $24)
+  schedule_id, about_lane_id, notice_kind, digest_class, item, item_project_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22, $23, $24, $25)
 ON CONFLICT DO NOTHING
 RETURNING `+messageCols,
 		id, m.Address, nullString(m.BroadcastID), nullString(m.ToLaneID), m.ToGeneration, thread, m.FromKind,
 		m.FromID, m.SenderSeq, nullString(m.ReplyTo), m.Kind, m.Body, now, stale, expires, m.ReplyBy,
-		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind, nullString(digestClass), nullString(m.Item))
+		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind, nullString(digestClass), nullString(m.Item), itemProject)
 	if err != nil {
 		return Message{}, false, fmt.Errorf("store: create message: %w", mapErr(err))
 	}
@@ -356,7 +374,7 @@ func messageEventData(m Message) map[string]any {
 		"kind": m.Kind, "created_at": m.CreatedAt, "stale_at": m.StaleAt, "expires_at": m.ExpiresAt,
 		"reply_by": m.ReplyBy, "state": m.State, "reason": m.Reason, "delivered_via": m.DeliveredVia,
 		"updated_at": m.UpdatedAt, "request_id": m.RequestID, "schedule_id": m.ScheduleID, "about_lane_id": m.AboutLaneID, "notice_kind": m.NoticeKind,
-		"item": m.Item, "digest_class": m.DigestClass, "digest_id": m.DigestID,
+		"item": m.Item, "item_project_id": m.ItemProjectID, "digest_class": m.DigestClass, "digest_id": m.DigestID,
 	}
 }
 

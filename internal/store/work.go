@@ -123,13 +123,14 @@ func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress)
 			return err
 		}
 		row := p.Applied(cur)
-		if row.Item == deref(cur.IssueRef) && row.State == deref(cur.WorkState) && row.Note == deref(cur.WorkNote) &&
+		if cur.HasCurrentProgress() && row.Item == deref(cur.IssueRef) && row.State == deref(cur.WorkState) && row.Note == deref(cur.WorkNote) &&
 			sameSteps(row.Done, cur.WorkDone) && sameSteps(row.Total, cur.WorkTotal) {
 			out = cur
 			return nil
 		}
 		now := q.nowMs()
 		out, err = queryOne[Session](ctx, q.db, `UPDATE sessions SET issue_ref = $2, work_state = $3, work_note = $4,
+  work_item_project_id = project_id, work_item_generation = generation, work_item_ref = $2,
   work_done = $5, work_total = $6, work_at = $7, updated_at = $7 WHERE lane_id = $1 AND state <> 'ended' RETURNING `+sessionCols,
 			laneID, nullString(row.Item), nullString(row.State), nullString(row.Note), row.Done, row.Total, now)
 		if err != nil {

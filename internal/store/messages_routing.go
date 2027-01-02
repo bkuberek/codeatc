@@ -80,7 +80,8 @@ type ThreadSummary struct {
 type MessageFilter struct {
 	Item string
 	// ProjectID keeps the messages from or to a session of the project, and those addressed to the project
-	// (project:<ProjectSlug> or coordinator:<ProjectSlug>).
+	// (project:<ProjectSlug> or coordinator:<ProjectSlug>). With Item, it instead
+	// matches the thread root's immutable item project.
 	ProjectID   string
 	ProjectSlug string
 	// LaneID keeps the messages the session sent or was sent.
@@ -104,7 +105,9 @@ func (f MessageFilter) where(args *[]any) string {
 	if f.Item != "" {
 		conds = append(conds, "EXISTS (SELECT 1 FROM messages root WHERE root.id = m.thread_id AND root.item = "+arg(f.Item)+")")
 	}
-	if f.ProjectID != "" {
+	if f.ProjectID != "" && f.Item != "" {
+		conds = append(conds, "EXISTS (SELECT 1 FROM messages root WHERE root.id = m.thread_id AND root.item_project_id = "+arg(f.ProjectID)+")")
+	} else if f.ProjectID != "" {
 		p := arg(f.ProjectID)
 		conds = append(conds, `(EXISTS (SELECT 1 FROM sessions fs WHERE fs.project_id = `+p+`
 			AND (fs.lane_id = m.to_lane_id OR (m.from_kind = 'session' AND fs.lane_id = m.from_id)))

@@ -188,6 +188,10 @@ func (v *viewer) view(m store.Message) (MessageView, error) {
 		}
 	}
 	if m.Item != nil {
+		out.Project = ""
+		if m.ItemProjectID != nil {
+			out.Project = v.book.projects[*m.ItemProjectID].Slug
+		}
 		out.Item = *m.Item
 	}
 	if m.ToLaneID != nil {

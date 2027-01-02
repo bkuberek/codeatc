@@ -81,3 +81,102 @@ func TestMessageTaskDefaultsAndThreadFilters(t *testing.T) {
 		t.Fatal("retry changed item")
 	}
 }
+
+func TestReviewProgressProjectSwitch(t *testing.T) {
+	for _, change := range []string{"project", "task", "generation"} {
+		t.Run(change, func(t *testing.T) {
+			r := newRig(t)
+			alpha := r.machine("alpha")
+			a, b := r.project("example-a"), r.project("example-b")
+			worker := r.session(alpha, seat{name: "worker", role: store.RoleWorker, project: a.ID, tmux: true})
+			report := func() {
+				t.Helper()
+				if _, _, err := r.st.ReportProgress(r.ctx(), worker.LaneID, store.Progress{Item: "TASK-1", Note: "Working"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report()
+			var err error
+			switch change {
+			case "project":
+				_, err = r.st.UpdateSession(r.ctx(), worker.LaneID, store.SessionUpdate{ProjectID: &b.ID})
+			case "task":
+				item := "TASK-2"
+				_, err = r.st.UpdateSession(r.ctx(), worker.LaneID, store.SessionUpdate{IssueRef: &item})
+			case "generation":
+				_, err = r.st.StartGeneration(r.ctx(), worker.LaneID, store.GenerationStart{Reason: store.StartResume})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			send := func() store.Message {
+				t.Helper()
+				got, err := alpha.as(worker.LaneID, protocol.SendBody{To: "owner", Body: "Task update"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r.stored(got.Messages[0].ID)
+			}
+			if m := send(); m.Item != nil {
+				t.Fatalf("stale progress attached after %s change: %s", change, *m.Item)
+			}
+			report()
+			if m := send(); m.Item == nil || *m.Item != "TASK-1" {
+				t.Fatal("fresh progress was not linked")
+			}
+		})
+	}
+}
+
+func TestReviewCrossProjectItemFilter(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	a, b := r.project("example-a"), r.project("example-b")
+	sender := r.session(alpha, seat{name: "sender", role: store.RoleWorker, project: a.ID, tmux: true})
+	recipient := r.session(alpha, seat{name: "recipient", role: store.RoleWorker, project: b.ID, tmux: true})
+	if _, _, err := r.st.ReportProgress(r.ctx(), sender.LaneID, store.Progress{Item: "TASK-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alpha.as(sender.LaneID, protocol.SendBody{To: "lane:" + recipient.LaneID, Body: "A task"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alpha.as(recipient.LaneID, protocol.SendBody{To: "owner", Body: "B task", Item: "TASK-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"example-a", "example-b"} {
+		var out struct{ Threads []messaging.ThreadView }
+		r.owner.get(protocol.PathThreads+"?project="+slug+"&item=TASK-1").json(t, &out)
+		if len(out.Threads) != 1 || out.Threads[0].Root.Project != slug {
+			t.Fatalf("%s threads: %+v", slug, out.Threads)
+		}
+	}
+}
+
+func TestReviewHistoricalProjectBinding(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	a, b := r.project("example-a"), r.project("example-b")
+	sender := r.session(alpha, seat{name: "sender", role: store.RoleWorker, project: a.ID, tmux: true})
+	if _, err := alpha.as(sender.LaneID, protocol.SendBody{To: "owner", Body: "Historical task", Item: "TASK-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.UpdateSession(r.ctx(), sender.LaneID, store.SessionUpdate{ProjectID: &b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"example-a", "example-b"} {
+		var out struct{ Messages []messaging.MessageView }
+		r.owner.get(protocol.PathInbox+"?project="+slug+"&item=TASK-1").json(t, &out)
+		want := 0
+		if slug == "example-a" {
+			want = 1
+		}
+		if len(out.Messages) != want {
+			t.Errorf("%s historical messages=%+v", slug, out.Messages)
+		}
+		for _, m := range out.Messages {
+			if m.Project != "example-a" {
+				t.Errorf("historical chip moved: %+v", m)
+			}
+		}
+	}
+}
