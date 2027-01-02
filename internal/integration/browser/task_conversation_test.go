@@ -101,9 +101,18 @@ func TestTaskConversationDeepLink(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.Click(".task-decision")); err != nil {
 					t.Fatal(err)
 				}
-				wait(`location.hash === '#/approvals?request=` + requestID + `' && !document.querySelector('dialog.work-sheet')`)
-				wait(`document.querySelector('.request-card .task-chip')`)
-				if err := chromedp.Do(ctx, chromedp.Click(".request-card .task-chip")); err != nil {
+				decisionHash := "#/approvals?request=" + requestID
+				if size.name == "phone" {
+					decisionHash = "#/approvals/" + requestID
+				}
+				wait(`location.hash === '` + decisionHash + `' && !document.querySelector('dialog.work-sheet')`)
+				wait(`document.querySelector('.apv-decision .task-chip')`)
+				chipSelector := ".apv-decision .task-chip"
+				if size.name == "desk" {
+					chipSelector = ".apv-row .task-chip"
+					wait(`document.querySelector('.apv-row .task-chip').textContent === 'A5-work'`)
+				}
+				if err := chromedp.Do(ctx, chromedp.Click(chipSelector)); err != nil {
 					t.Fatal(err)
 				}
 				wait(`document.querySelector('dialog.work-sheet[open] .task-thread')`)

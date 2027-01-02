@@ -228,7 +228,7 @@ function load(data, opts) {
   ctx.location = { hash: '', replace: (href) => { ctx.replaced = href; } };
   ctx.scrollX = 0; ctx.scrollY = 0; ctx.scrollTo = () => {};
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
-  for (const f of ['util.js', 'ui.js', 'launch.js', 'markdown.js', 'files.js', 'requests.js']) run(f);
+  for (const f of ['util.js', 'ui.js', 'launch.js', 'markdown.js', 'files.js', 'requests.js', 'task-conversation.js']) run(f);
   const calls = [];
   ctx.LabUI.toast = () => {};
   ctx.LabAPI = {
@@ -301,7 +301,7 @@ test('the desk page: the queue by expiry beside the first decision, the head, th
   const p = pane(host);
   assert.match(p.byClass('apv-escalation')[0].textContent, /Escalated by example-coordinator-1A design choice: yours\./);
   assert.strictEqual(p.byClass('apv-item-id')[0].textContent, 'EX-9');
-  assert.strictEqual(p.byClass('apv-item')[0].getAttribute('href'), '#/projects/P1/work?item=EX-9');
+  assert.strictEqual(p.byClass('task-chip')[0].getAttribute('href'), '#/projects/P1/work?item=EX-9');
   assert.strictEqual(p.byClass('apv-expiry-urgent').length, 1);
   const options = p.byClass('apv-option');
   assert.deepStrictEqual(options.map((b) => b.textContent), ['1Yes', '2No', '3Later']);

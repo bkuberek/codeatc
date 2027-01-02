@@ -155,7 +155,7 @@ func TestApprovalsQueueBesideTheDecision(t *testing.T) {
 			if got := read(`Array.from(document.querySelectorAll('.apv-seg-btn .apv-count')).map(function (c) { return c.textContent; }).join(',')`); got != "3,0,0" {
 				t.Errorf("the tabs' counts = %s", got)
 			}
-			if got := read(`document.querySelector('.apv-row .apv-item-id').textContent`); got != "EX-9" {
+			if got := read(`document.querySelector('.apv-row .task-chip .apv-item-id').textContent`); got != "EX-9" {
 				t.Errorf("the first row's item = %q", got)
 			}
 

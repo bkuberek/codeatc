@@ -45,6 +45,14 @@ The review asked for changes; each item is fixed.
 
 Tests: `web/app/approvals.test.js` grows by six tests (open requests across pages equal the badge's count, a failing read, a busy console's latest decision, a deep link to an old launch approval on a desk and a phone, Not found, the minute timer); each fails on the previous page. Go: `TestListApprovalsNewestFirstAndSettledSince`, the closed read in `TestAskerCountsAndOpenDeadlines`, and route checks in `TestSupervisedLaunchWaitsForApproval` and the requests route test. Browser: `TestApprovalsPageOnABusyConsole` (110 decided launch approvals and one 20 days old, on a desk and a phone).
 
+## Task-link integration review
+
+The merged task-conversation UI uses the shared task chip in both the queue row and decision pane. Preserve its item ID element and let chip clicks reach the Work sheet without selecting the queue row. The request API already supplies `item`; no inference from a session’s current work is needed. The Node harness now loads the shared chip implementation.
+
+Task Conversation and Inbox links keep `#/approvals?request=<id>` on a desk and rewrite to `#/approvals/<id>` on a phone, matching the existing responsive page. The browser tests assert both addresses and navigate back through the queue chip on a desk and decision chip on a phone. The work, messaging, console API and owner-request specs describe the same behavior.
+
+Validation for the task-link review: all 645 Node tests pass; `go vet ./...`, `make lint` and `make hygiene` pass; `go test -race ./internal/console/... ./web/...` passes on SQLite and Postgres. The browser selection `Approval|Request|Override|TaskConversation|ProjectPage|Inbox` passes with `-race` on both backends. The two fixed tests also pass in Chrome stable; screenshots cover desktop and phone in light and dark schemes. Stress uses Chrome stable, `-race`, 20 repetitions and CPU loaders on both backends.
+
 ## Not done
 
 - The artifact viewer, files as cards, and the document beside the question: slice S3.

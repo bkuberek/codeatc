@@ -324,9 +324,16 @@
   // itemChip is the work item an entry is about: its ID, a link to the item on the project's Work page.
   function itemChip(e, ctx) {
     if (!e.item) return null;
-    // S5's task chip (task-conversation.js) once it is there.
     var T = root.LabTaskConversation;
-    if (T && T.chip) return T.chip(projectOf(ctx, e) || e.project, e.item);
+    if (T && T.chip) {
+      var chip = T.chip(projectOf(ctx, e) || e.project, e.item);
+      if (chip) {
+        U.clear(chip);
+        chip.appendChild(h('span', { class: 'apv-item-id', text: e.item }));
+        chip.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        return chip;
+      }
+    }
     var attrs = { class: 'apv-item', title: e.item };
     if (e.project_id) attrs.href = '#/projects/' + encodeURIComponent(e.project_id) + '/work?item=' + encodeURIComponent(e.item);
     return h(e.project_id ? 'a' : 'span', attrs, h('span', { class: 'apv-item-id', text: e.item }));
