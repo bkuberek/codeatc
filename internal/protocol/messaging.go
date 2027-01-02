@@ -161,6 +161,7 @@ const (
 // SendBody is what a sender says: the part of a send that no sender identity changes. The local socket takes
 // it as its request, the owner's browser posts it, and the daemon forwards it inside a SendRequest.
 type SendBody struct {
+	Item string `json:"item,omitempty"`
 	// ID is a ULID the sender generates, so that a retry sends once. The console makes one when it is absent.
 	ID string `json:"id,omitempty"`
 	// To is exactly one address. It may be empty only with ReplyTo, which then names the sender of the message
@@ -182,6 +183,9 @@ type SendBody struct {
 
 // Validate checks what no console state is needed for.
 func (b SendBody) Validate() error {
+	if err := CheckRequestItem(b.Item); err != nil {
+		return err
+	}
 	switch {
 	case b.ID != "" && !ValidULID(b.ID):
 		return errors.New("id is a ULID")
@@ -209,6 +213,9 @@ func (b SendBody) Validate() error {
 // which a sender can act on by writing a file instead, and invalid for anything else. It is nil for a body that
 // passes.
 func (b SendBody) Refusal() *Error {
+	if err := CheckRequestItem(b.Item); err != nil {
+		return err
+	}
 	if len(b.Body) > MaxMessageBody {
 		return NewError(CodeTooLarge, "body is at most %d bytes, and this one is %d: write it to a file in the repository, or save it to Engram, and send a reference", MaxMessageBody, len(b.Body))
 	}
