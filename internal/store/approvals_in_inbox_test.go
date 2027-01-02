@@ -155,6 +155,7 @@ func TestAnEscalatedRequestHasNoInboxMessageWithTheSettingOff(t *testing.T) {
 func TestHideApprovalCopiesSettlesOnlyWhatWaits(t *testing.T) {
 	f := newFixture(t)
 	f.approvalsInInbox(t, true)
+	notificationDestination(t, f)
 	rig := newRequestRig(t, f)
 
 	direct := rig.ask(t, f, false)
@@ -201,6 +202,11 @@ func TestHideApprovalCopiesSettlesOnlyWhatWaits(t *testing.T) {
 	if m, err := f.GetMessage(f.ctx, notice.ID); err != nil || m.State != store.MsgAdmitted || m.ReadAt != nil {
 		t.Fatalf("a notice of the console was touched: %+v, %v", m, err)
 	}
+	for _, source := range []struct{ kind, id string }{{"request", direct.ID}, {"request", escalated.ID}, {"approval", approval.ID}} {
+		if !f.notificationActive(t, source.kind, source.id) {
+			t.Fatalf("hiding silenced %s push", source.kind)
+		}
+	}
 	// Nothing is decided: the approval and the requests wait on the owner's page.
 	if a, err := f.GetApproval(f.ctx, approval.ID); err != nil || a.State != store.ApprovalPending {
 		t.Fatalf("approval = %+v, %v", a, err)
@@ -229,7 +235,7 @@ func TestAnApprovalWithNoInboxMessageOwesItsNoticeUntilItIsRecorded(t *testing.T
 	if err != nil || len(owed) != 1 || owed[0].ID != approval.ID {
 		t.Fatalf("owed = %+v, %v", owed, err)
 	}
-	if err := f.MarkApprovalNoticed(f.ctx, approval.ID); err != nil {
+	if changed, err := f.MarkApprovalNoticed(f.ctx, approval.ID); err != nil || !changed {
 		t.Fatal(err)
 	}
 	if owed, err = f.ApprovalsAwaitingNotice(f.ctx, 10); err != nil || len(owed) != 0 {

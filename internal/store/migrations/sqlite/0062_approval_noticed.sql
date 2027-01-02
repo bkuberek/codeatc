@@ -6,3 +6,7 @@ ALTER TABLE approvals ADD COLUMN noticed_at INTEGER;
 UPDATE approvals SET noticed_at = COALESCE(decided_at, expires_at)
 WHERE state <> 'pending'
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = approvals.id AND m.to_lane_id IS NULL AND m.state = 'admitted');
+
+-- The default-off sweep considers only admitted owner copies from sessions.
+CREATE INDEX messages_open_approval_copies ON messages (created_at, id)
+WHERE to_lane_id IS NULL AND address = 'owner' AND from_kind = 'session' AND state = 'admitted';

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -173,6 +174,9 @@ type SettingsValues struct {
 	// ApprovalsInInbox also writes an inbox message for each approval and owner request that waits for the owner
 	// (owner-requests.md, "Where an approval shows").
 	ApprovalsInInbox bool `json:"approvals_in_inbox"`
+	// NotificationActions puts Approve and Deny on the Web Push alert of one approval or approve-or-deny request
+	// (notifications.md, "Answering from an alert").
+	NotificationActions bool `json:"notification_actions"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -196,6 +200,7 @@ type SettingDefaults struct {
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
 	ApprovalsInInbox          bool          `json:"approvals_in_inbox"`
+	NotificationActions       bool          `json:"notification_actions"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -244,6 +249,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
 			ApprovalsInInbox:         s.ApprovalsInInbox,
+			NotificationActions:      s.NotificationActions,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -255,6 +261,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
 			ApprovalsInInbox:         def.ApprovalsInInbox,
+			NotificationActions:      def.NotificationActions,
 		},
 		EconomyPresets: presets,
 		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -296,12 +303,6 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Ow
 		if k == store.SettingTimeZone {
 			c.wakeRetention()
 		}
-		if k == store.SettingApprovalsInInbox {
-			// Turned off, the approvals and requests that wait in the inbox leave it now, not at the next sweep.
-			if _, err := c.st.HideApprovalCopies(ctx); err != nil {
-				c.log.Warn("the approvals in the inbox could not be hidden", "error", err)
-			}
-		}
 	}
 	if len(changed) > 0 {
 		for _, h := range c.settingsHooks {
@@ -319,6 +320,11 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Ow
 
 // runSettingsHooks runs the hooks of the modules inside the change's transaction.
 func (c *Console) runSettingsHooks(ctx context.Context, tx *store.Tx, old, next store.Settings, changed []string) error {
+	if slices.Contains(changed, store.SettingApprovalsInInbox) && !next.ApprovalsInInbox {
+		if _, err := tx.HideApprovalCopies(ctx); err != nil {
+			return err
+		}
+	}
 	change := SettingsChange{Old: old, New: next, Changed: changed}
 	for _, h := range c.settingsHooks {
 		if err := h.SettingsChanged(ctx, tx, change); err != nil {
@@ -387,7 +393,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

@@ -125,3 +125,39 @@ func TestNotificationsRollbackClaimsRetentionAndQuietBound(t *testing.T) {
 		t.Fatal("log retention failed", err)
 	}
 }
+
+func TestApprovalNotificationNamesWhatItLaunches(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	for _, tc := range []struct{ name, role, want string }{
+		{"prototype", "reviewer", "prototype"}, {"", "reviewer", "reviewer"}, {"", "", "worker"},
+	} {
+		raw, err := json.Marshal(map[string]string{"name": tc.name, "role": tc.role, "machine_name": "alpha", "prompt": "private launch instructions"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := f.CreateApproval(f.ctx, store.NewApproval{ProjectID: p.ID, LaunchID: f.NewID(), Request: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, sender, active, err := f.NotificationSource(f.ctx, store.NotificationJob{Kind: "approval", SourceID: a.ID})
+		want := "Launch " + tc.want + " for example on alpha is waiting for approval"
+		if err != nil || !active || sender != "coordinator" || text != want {
+			t.Fatalf("source = %q, %q, %v, %v; want %q", text, sender, active, err, want)
+		}
+	}
+}
+
+func TestRelaunchNotificationNamesTheWorker(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	a, _, err := f.CreateApproval(f.ctx, store.NewApproval{ProjectID: p.ID, LaunchID: f.NewID(), Kind: store.ApprovalKindRelaunch,
+		Request: json.RawMessage(`{"handle":"prototype","machine_name":"alpha","prompt":"private instructions"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _, active, err := f.NotificationSource(f.ctx, store.NotificationJob{Kind: "approval", SourceID: a.ID})
+	if err != nil || !active || text != "Relaunch prototype for example on alpha is waiting for approval" {
+		t.Fatalf("relaunch alert = %q, active %v, err %v", text, active, err)
+	}
+}

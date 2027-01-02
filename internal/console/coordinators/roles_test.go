@@ -435,7 +435,6 @@ func TestTheMachineCapCountsRoleSessions(t *testing.T) {
 // A supervised project's role launch waits for the owner; approving it launches the role's session.
 func TestASupervisedRoleLaunchWaitsForApproval(t *testing.T) {
 	r := newRig(t)
-	r.approvalsInInbox(true)
 	alpha := r.machine("alpha", protocol.FeatureRoles)
 	p := roleProject(r, "lyra", "supervised", nil)
 	coord := r.coordinator(alpha, p.ID)
@@ -444,8 +443,10 @@ func TestASupervisedRoleLaunchWaitsForApproval(t *testing.T) {
 	if err != nil || reply.Status != protocol.LabAwaitingApproval {
 		t.Fatalf("launch = %+v, %v", reply, err)
 	}
-	if n := r.noticesWith("session of the role reviewer"); n != 1 {
-		t.Errorf("approval messages = %d", n)
+	a, err := r.st.GetApproval(t.Context(), reply.ApprovalID)
+	var asked protocol.LabLaunch
+	if err != nil || json.Unmarshal(a.Request, &asked) != nil || asked.Role != "reviewer" {
+		t.Fatalf("approval = %s, %v", a.Request, err)
 	}
 	got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", map[string]any{})
 	if got.status != http.StatusOK {

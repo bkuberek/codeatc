@@ -111,6 +111,7 @@
       showFloorNote();
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
       var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
+      var answerAlerts = h('input', { type: 'checkbox', checked: s.notification_actions !== false, 'aria-label': 'Answer from notifications', 'data-focus-key': 'notification-actions' });
       var autoPlacement = h('input', { type: 'checkbox', checked: s.auto_placement !== false, 'aria-label': 'Place launches without a machine automatically', 'data-focus-key': 'auto-placement' });
       var answerDialogs = h('input', { type: 'checkbox', checked: s.answer_first_run_dialogs !== false, 'aria-label': 'atcd answers Claude\'s first-run dialogs to match the console\'s permission mode', 'data-focus-key': 'answer-dialogs' });
       var approvalsInInbox = h('input', { type: 'checkbox', checked: s.approvals_in_inbox === true, 'aria-label': 'Also show approvals in the Inbox', 'data-focus-key': 'approvals-in-inbox' });
@@ -127,7 +128,7 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, autoPlacement, commandWait, coordinator, worktreeRoot, unreadBadge, answerDialogs, grace].forEach(function (c) {
+      [zone, cap, floor, runs, autoPlacement, commandWait, coordinator, worktreeRoot, unreadBadge, answerAlerts, answerDialogs, grace].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
@@ -149,6 +150,7 @@
         if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
         if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
+        if (answerAlerts.checked !== (s.notification_actions !== false)) patch.notification_actions = answerAlerts.checked;
         if (autoPlacement.checked !== (s.auto_placement !== false)) patch.auto_placement = autoPlacement.checked;
         if (answerDialogs.checked !== (s.answer_first_run_dialogs !== false)) patch.answer_first_run_dialogs = answerDialogs.checked;
         if (approvalsInInbox.checked !== (s.approvals_in_inbox === true)) patch.approvals_in_inbox = approvalsInInbox.checked;
@@ -205,6 +207,7 @@
         row('dialog_owner_grace_minutes', 'Minutes before the owner hears of a worker\'s dialog', grace, h('p', { class: 'note', text: 'A worker that waits on a dialog before its first prompt is told to the coordinator that launched it at once, and to you only if it still waits after this many minutes; 0 tells you at once. Sessions of one machine and project within a minute come as one notice. The default is ' + defaults.dialog_owner_grace_minutes + '.' })),
         row('approvals_in_inbox', 'Also show approvals in the Inbox', approvalsInInbox, h('p', { class: 'note', text: 'Launch and relaunch approvals, and requests that wait for you, show on the Approvals page, which counts them. On: each also puts a message in the Inbox. Turning it off moves the Inbox messages that wait on an approval or a request off the Inbox.' })),
         row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
+        row('notification_actions', 'Answer from notifications', answerAlerts, h('p', { class: 'note', text: 'Web Push alerts of one launch approval, or of one approval request whose two options are approve and deny, show Approve and Deny buttons that answer it with your session. Any other alert has no buttons: tap it to open it. The buttons can run from a locked phone: to keep them off the lock screen, hide sensitive notification content in the phone\'s settings, or turn this off.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
     }
 

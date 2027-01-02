@@ -53,4 +53,21 @@ A launch approval and an owner request that waited on the owner each also wrote 
 
 - The demo recording script (`scripts/demo-record`) still describes the Inbox as holding the questions that wait for an answer; its world asks the owner with the setting off, so its Inbox shot shows fewer waiting messages. It was not changed or run.
 
-- Approve and Deny actions on the push notification (X171) are another task; the notification path keeps firing for it.
+- The notification actions from X171 are included by the later main merge and retain their independent runtime setting.
+
+## Approval review fixes
+
+Merged the notification actions from main, preserving both runtime settings and making the notification record conditional on an inbox copy existing.
+
+- The Approvals card now shows the repository, role, served lane, permission mode beside the project default, and inherited stream, in addition to machine, provider, model and launch options. A role approval stores `request.inherited_stream` as the inherited stream's display name. The coordinator tests cover the stored approval with the default setting off; the browser checks all the card's facts with no inbox copy.
+- A hidden inbox copy still clears its inbox unread badge, but its `replied` state and fixed settling reply distinguish automatic hiding from owner attention. Notification dispatch ignores the automatic read for both requests and approvals. Regression coverage includes turning the setting off during collection, the default-off upgrade sweep, and pending pushes of direct and escalated owner requests.
+- Outcome settlement claims `noticed_at` once and sends the coordinator's notice only when exactly one approval row changed. A concurrent decision-handler and supervisor test holds both notice snapshots before either claim and asserts one notice.
+- Migration 0062 adds a partial index for the default-off inbox sweep in both dialects. Its migration test covers admitted copies, replied copies, retention-deleted copies and a pending approval.
+- Turning the inbox setting off settles copies inside the settings hooks transaction. A later hook refusal rolls back both the setting and the copies; a successful PATCH answers only after they settle.
+
+### Review validation
+
+- All eight requested packages passed with `go test -race` on SQLite and Postgres 16 in tmpfs: store, console, requests, messaging, coordinators, notifications, webui and integration. The successful broad suites used task-owned scratch directories on disk after the shared temporary filesystem's user quota blocked earlier builds.
+- All 606 JavaScript tests passed. Lint passed with zero issues; hygiene passed with the private denylist.
+- The approvals page, Approvals navigation and both notification-action browser tests passed on both database backends in full Chrome. The approvals page and notification-action browser tests each passed 20 consecutive loaded runs with `-race` on both backends.
+- Every new or changed Go regression test passed 20 consecutive loaded runs with `-race` on SQLite and Postgres, including the concurrent decision-handler/supervisor notice test, the pending-push dispatch test, the settings rollback test and the migration backfill test.

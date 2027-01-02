@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -128,11 +129,9 @@ func TestCoordinatorPermissionModeNarrowsOnly(t *testing.T) {
 	}
 }
 
-// A supervised coordinator's mode is checked before an approval is made, and the approval's message names it beside
-// the project's.
+// A supervised coordinator's mode is checked before approval and stored for the Approvals card, with copies off.
 func TestSupervisedApprovalShowsPermissionMode(t *testing.T) {
 	r := newRig(t, coordinators.WithTick(time.Hour))
-	r.approvalsInInbox(true)
 	alpha := r.machine("alpha", protocol.FeatureAllPermissionModes)
 	p := permissionProject(r, "manual", "workspace-write:on-request")
 	r.setModes(map[string]any{"autonomy": "supervised"})
@@ -159,16 +158,19 @@ func TestSupervisedApprovalShowsPermissionMode(t *testing.T) {
 	if err != nil || reply.Status != protocol.LabAwaitingApproval {
 		t.Fatalf("supervised launch = %+v, %v", reply, err)
 	}
-	inbox, err := r.st.GetMessage(t.Context(), reply.ApprovalID)
-	if err != nil || !strings.Contains(inbox.Body, "; permission mode read-only:on-request (project default workspace-write:on-request).") {
-		t.Fatalf("inbox = %q, %v", inbox.Body, err)
+	a, err := r.st.GetApproval(t.Context(), reply.ApprovalID)
+	var asked protocol.LabLaunch
+	if err != nil || json.Unmarshal(a.Request, &asked) != nil || asked.PermissionMode != "read-only:on-request" {
+		t.Fatalf("approval = %s, %v", a.Request, err)
 	}
 	plain, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Mode: protocol.ModeCheckout})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inbox, _ := r.st.GetMessage(t.Context(), plain.ApprovalID); strings.Contains(inbox.Body, "permission mode") {
-		t.Errorf("a launch with the project's mode names one: %q", inbox.Body)
+	a, err = r.st.GetApproval(t.Context(), plain.ApprovalID)
+	asked = protocol.LabLaunch{}
+	if err != nil || json.Unmarshal(a.Request, &asked) != nil || asked.PermissionMode != "" {
+		t.Fatalf("plain approval = %s, %v", a.Request, err)
 	}
 	got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", nil)
 	var decided struct {

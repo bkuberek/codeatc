@@ -165,3 +165,55 @@ func TestMediaTypeOf(t *testing.T) {
 		}
 	}
 }
+
+// TestApproveDenyOptions proves which options an alert's buttons may answer (notifications.md, "Answering from an
+// alert"): exactly two, one a whole approving label and the other a whole refusing label, ignoring case; never a guess.
+func TestApproveDenyOptions(t *testing.T) {
+	for _, c := range []struct {
+		options       []string
+		approve, deny int
+		ok            bool
+	}{
+		{[]string{"Approve", "Deny"}, 0, 1, true},
+		{[]string{"yes", "no"}, 0, 1, true},
+		{[]string{"No", "Yes"}, 1, 0, true},
+		{[]string{"Accept", "Reject"}, 0, 1, true},
+		{[]string{"Decline", "Go ahead"}, 1, 0, true},
+		{[]string{"OK", "DECLINE"}, 0, 1, true},
+		{[]string{"Yes", "OK"}, 0, 0, false},
+		{[]string{"No", "Deny"}, 0, 0, false},
+		{[]string{"Yes", "No", "Later"}, 0, 0, false},
+		{[]string{"Yes"}, 0, 0, false},
+		{[]string{"Yes please", "No"}, 0, 0, false},
+		{[]string{"Postgres", "SQLite"}, 0, 0, false},
+		{[]string{"Okay", "Nope"}, 0, 0, false},
+	} {
+		approve, deny, ok := ApproveDenyOptions(c.options)
+		if ok != c.ok || ok && (approve != c.approve || deny != c.deny) {
+			t.Errorf("%q: got %d, %d, %v; want %d, %d, %v", c.options, approve, deny, ok, c.approve, c.deny, c.ok)
+		}
+	}
+}
+
+// TestOwnerAnswerBodyCheck proves the shape of the owner's answer: an option or a choice, not both, a choice of approve
+// or deny, and a source that is absent or notification.
+func TestOwnerAnswerBodyCheck(t *testing.T) {
+	for _, c := range []struct {
+		body OwnerAnswerBody
+		ok   bool
+	}{
+		{OwnerAnswerBody{Option: "Yes"}, true},
+		{OwnerAnswerBody{Option: "Yes", Source: AnswerSourceNotification}, true},
+		{OwnerAnswerBody{Choice: ChoiceApprove, Source: AnswerSourceNotification}, true},
+		{OwnerAnswerBody{Choice: ChoiceDeny}, true},
+		{OwnerAnswerBody{}, false},
+		{OwnerAnswerBody{Option: "Yes", Choice: ChoiceApprove}, false},
+		{OwnerAnswerBody{Choice: "maybe"}, false},
+		{OwnerAnswerBody{Choice: ChoiceApprove, Source: "email"}, false},
+		{OwnerAnswerBody{Option: "Yes", Source: "page"}, false},
+	} {
+		if err := c.body.Check(); (err == nil) != c.ok {
+			t.Errorf("%+v: Check = %v, want ok %v", c.body, err, c.ok)
+		}
+	}
+}

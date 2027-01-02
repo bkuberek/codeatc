@@ -5,6 +5,8 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -34,7 +36,7 @@ func TestApprovalsShowOnTheApprovalsPageAndNotInTheInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, created, err := w.st.CreateApproval(ctx0, store.NewApproval{ProjectID: w.project.ID, RequestedByLaneID: coordinator.LaneID,
-		LaunchID: w.st.NewID(), Provider: "codex", IssueRef: "cfg-1", Request: json.RawMessage(`{"provider":"codex","issue":"cfg-1"}`)}); err != nil || !created {
+		LaunchID: w.st.NewID(), Provider: "codex", IssueRef: "cfg-1", Request: json.RawMessage(`{"provider":"codex","issue":"cfg-1","machine":"alpha","model":"example-model","repository":"docs","role":"reviewer","for_lane":"worker:example","permission_mode":"read-only:on-request","inherited_stream":"Billing","add_dirs":["/srv/example/docs"],"codex_config":{"project_root_markers":[".git","go.mod"]}}`)}); err != nil || !created {
 		t.Fatalf("CreateApproval: created=%v err=%v", created, err)
 	}
 	ask := func(question string) string {
@@ -68,6 +70,19 @@ func TestApprovalsShowOnTheApprovalsPageAndNotInTheInbox(t *testing.T) {
 	// Both wait on the Approvals page, which the badge of its entry counts: two.
 	const cards = `document.querySelectorAll('.view article.message')`
 	waitFor(cards + `.length === 2 && document.body.innerText.includes('Ship the plan?')`)
+	waitFor(`[...document.querySelectorAll('.view article.message')].some(card => ['docs', 'reviewer', 'worker:example', 'read-only:on-request (project default default)', 'Billing (inherited from the session it serves)', 'alpha', 'codex', 'example-model', '/srv/example/docs', 'project_root_markers = .git, go.mod'].every(text => card.innerText.includes(text)))`)
+	if dir := os.Getenv(EnvShots); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "approvals-facts.png"), png, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const navBadge = `(a => a ? a.textContent : '')(document.querySelector('a[href="#/approvals"] .nav-badge:not(.hidden)'))`
 	waitFor(navBadge + ` === '2'`)
 

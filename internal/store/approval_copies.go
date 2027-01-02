@@ -81,10 +81,16 @@ func (q *Queries) HideApprovalCopies(ctx context.Context) (int, error) {
 	return hidden, err
 }
 
-// MarkApprovalNoticed records that the coordinator was told how an approval ended, so no later pass tells it again.
-func (q *Queries) MarkApprovalNoticed(ctx context.Context, id string) error {
-	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
-		_, err := q.db.Exec(ctx, "UPDATE approvals SET noticed_at = $2 WHERE id = $1 AND noticed_at IS NULL", id, q.nowMs())
-		return mapErr(err)
+// MarkApprovalNoticed claims the coordinator’s outcome notice, returning true only to the pass that changed its row.
+func (q *Queries) MarkApprovalNoticed(ctx context.Context, id string) (bool, error) {
+	var changed bool
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
+		result, err := q.db.Exec(ctx, "UPDATE approvals SET noticed_at = $2 WHERE id = $1 AND noticed_at IS NULL", id, q.nowMs())
+		if err != nil {
+			return mapErr(err)
+		}
+		changed = result.RowsAffected() == 1
+		return nil
 	})
+	return changed, err
 }

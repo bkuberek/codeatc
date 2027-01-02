@@ -1,11 +1,16 @@
 package coordinators_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -107,5 +112,62 @@ func TestTurningTheSettingOffSettlesAnApprovalsInboxMessage(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the coordinator was not told of the decision of an approval whose copy was hidden")
+	}
+}
+
+// Both the decision handler and a supervisor tick read the same notice owed before either claims it.
+func TestConcurrentDecisionAndSupervisorSendOneApprovalNotice(t *testing.T) {
+	var armed atomic.Bool
+	read := make(chan struct{}, 2)
+	release := make(chan struct{})
+	r := newRig(t, coordinators.WithTick(time.Hour), coordinators.WithNoticesRead(func() {
+		if armed.Load() {
+			read <- struct{}{}
+			<-release
+		}
+	}))
+	coordinators.StopSupervisor(r.coord)
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	alpha, _ := r.machine("alpha"), r.machine("beta")
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "supervised"})
+	coord := r.coordinator(alpha, p.ID)
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "beta", Provider: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	handler := make(chan answer, 1)
+	go func() { handler <- r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/deny", nil) }()
+	waitRead := func() {
+		t.Helper()
+		select {
+		case <-read:
+		case <-time.After(10 * time.Second):
+			t.Fatal("settlement never read its snapshot")
+		}
+	}
+	waitRead()
+	done := make(chan struct{})
+	go func() { defer close(done); coordinators.SuperviseAll(context.Background(), r.coord) }()
+	waitRead()
+	unblock()
+	if got := <-handler; got.status != http.StatusOK {
+		t.Fatalf("deny = %d %s", got.status, got.body)
+	}
+	<-done
+	messages, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, m := range messages {
+		if strings.Contains(m.Body, "(approval "+reply.ApprovalID+"): denied by the owner") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("outcome notices = %d, want 1", count)
 	}
 }

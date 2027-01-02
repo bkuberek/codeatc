@@ -294,7 +294,7 @@ type AskReply struct {
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
-// RequestAnswerBody is the answer of a request, by its coordinator or by the owner.
+// RequestAnswerBody is the answer of a request by its coordinator; the owner's is OwnerAnswerBody.
 type RequestAnswerBody struct {
 	Option  string `json:"option"`
 	Comment string `json:"comment,omitempty"`
@@ -309,6 +309,82 @@ func (b RequestAnswerBody) Check() *Error {
 		return Invalid("option names one of the request's labels")
 	}
 	return CheckComment(b.Comment)
+}
+
+// The source of an owner's answer or decision (notifications.md, "Answering from an alert"): empty for any other
+// answer, AnswerSourceNotification for a button of a Web Push alert. The console records it in the event.
+const AnswerSourceNotification = "notification"
+
+// CheckAnswerSource checks the source an answer or a decision names.
+func CheckAnswerSource(source string) *Error {
+	if source != "" && source != AnswerSourceNotification {
+		return Invalid("source is %q or absent", AnswerSourceNotification)
+	}
+	return nil
+}
+
+// The choices of an alert's buttons: an owner request's answer by what it means, which the console maps to one of the
+// request's options itself.
+const (
+	ChoiceApprove = "approve"
+	ChoiceDeny    = "deny"
+)
+
+// The whole labels, ignoring case, that ApproveDenyOptions reads as approving and as refusing.
+var (
+	approvingLabels = []string{"approve", "yes", "accept", "go ahead", "ok"}
+	refusingLabels  = []string{"deny", "no", "reject", "decline"}
+)
+
+// ApproveDenyOptions maps an owner request's options to approve and deny: exactly two options, one of them a whole
+// approving label and the other a whole refusing label, ignoring case. Any other options map to nothing, so an alert
+// never guesses which option a button means.
+func ApproveDenyOptions(options []string) (approve, deny int, ok bool) {
+	if len(options) != 2 {
+		return 0, 0, false
+	}
+	is := func(o string, labels []string) bool {
+		for _, l := range labels {
+			if strings.EqualFold(strings.TrimSpace(o), l) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case is(options[0], approvingLabels) && is(options[1], refusingLabels):
+		return 0, 1, true
+	case is(options[1], approvingLabels) && is(options[0], refusingLabels):
+		return 1, 0, true
+	}
+	return 0, 0, false
+}
+
+// OwnerAnswerBody is the owner's answer of a request: an option by its label, or a choice (approve or deny) that the
+// console maps to one of the request's options with ApproveDenyOptions, which an alert's button sends. Source is
+// where the answer came from.
+type OwnerAnswerBody struct {
+	Option  string `json:"option,omitempty"`
+	Comment string `json:"comment,omitempty"`
+	Choice  string `json:"choice,omitempty"`
+	Source  string `json:"source,omitempty"`
+}
+
+// Check checks the shape of an owner's answer: an option or a choice, not both.
+func (b OwnerAnswerBody) Check() *Error {
+	if err := CheckAnswerSource(b.Source); err != nil {
+		return err
+	}
+	if b.Choice != "" {
+		if b.Option != "" {
+			return Invalid("an answer names an option or a choice, not both")
+		}
+		if b.Choice != ChoiceApprove && b.Choice != ChoiceDeny {
+			return Invalid("choice is %q or %q", ChoiceApprove, ChoiceDeny)
+		}
+		return CheckComment(b.Comment)
+	}
+	return RequestAnswerBody{Option: b.Option, Comment: b.Comment}.Check()
 }
 
 // RequestEscalateBody is a coordinator's escalation.

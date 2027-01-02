@@ -147,12 +147,12 @@ The answer of `GET` and `PATCH`:
     "time_zone": "Europe/Berlin", "default_worker_cap": 2, "memory_floor_bytes": 4294967296,
     "new_machines_run_workers": false, "default_coordinator_machine": {"id": "01JF4...", "name": "alpha"},
     "unread_badge": true, "auto_placement": true, "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10,
-    "new_project_economy": {"digest_hold_minutes": 30, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 10, "project_worker_cap_max": 50, "approvals_in_inbox": false
+    "new_project_economy": {"digest_hold_minutes": 30, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 10, "project_worker_cap_max": 50, "approvals_in_inbox": false, "notification_actions": true
   },
   "set": ["time_zone", "default_coordinator_machine", "project_worker_cap_max"],
   "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false, "unread_badge": true, "auto_placement": true,
     "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10,
-    "new_project_economy": {"digest_hold_minutes": 0, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 30, "project_worker_cap_max": 20, "approvals_in_inbox": false},
+    "new_project_economy": {"digest_hold_minutes": 0, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 30, "project_worker_cap_max": 20, "approvals_in_inbox": false, "notification_actions": true},
   "console": {"mode": "fleet", "access": "tailscale", "base_url": "https://console.example.ts.net", "version": "0.2.30", "commit": "a830cb4", "built": "2026-01-02T10:00:00Z"}
 }
 ```
@@ -162,6 +162,7 @@ The answer of `GET` and `PATCH`:
 - `defaults` holds what a reset gives; `time_zone` has none.
 - `new_project_economy` is the economy settings a new project starts with, every key at its value or its default, as a project's `economy` is, and its default in `defaults` is the economy settings' own defaults. In a `PATCH` it is a merge patch, as a project's `economy` is: each key it names replaces that setting, `null` for a key returns it to its default, and `null` for the whole setting resets every key; an unknown key or a value out of range is `400 invalid`. `new_project_stop_idle_workers_after_minutes` is the idle stop a new project starts with, 0 to 10080, default 30.
 - `unread_badge` is the boolean of the unread count on the tab and the app icon ([Web UI](#web-ui)); `true` and `false` are its values.
+- `notification_actions` is the boolean "Answer from notifications": Approve and Deny on the Web Push alert of one approval or one approve-or-deny owner request, and the console's acceptance of an answer from one ([notifications.md](./notifications.md#answering-from-an-alert)); `true` and `false` are its values.
 - `auto_placement` is the boolean of [automatic placement](./coordinators.md#automatic-placement): whether a worker launch that names no machine, or `auto`, is placed by the console (`true`) or refused (`false`).
 - `answer_first_run_dialogs` is the boolean "atcd answers Claude's first-run dialogs to match the console's permission mode", and `dialog_owner_grace_minutes` the minutes, from 0 to 1440, a worker's dialog stays with its coordinator before the owner is told ([terminal.md](./terminal.md#first-run-dialogs)).
 - `command_wait_notice_minutes` is how long, in minutes from 0 to 1440, a coordinator's pending command (`atc command --when-idle`) waits before the console tells that coordinator once why it is not typed yet; 0 never tells ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle").
@@ -170,6 +171,8 @@ The answer of `GET` and `PATCH`:
 - `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set), the console's version, and its build's `commit` and `built` date (`none` and `unknown` for a build without them). No other variable, and never a secret.
 - In a `PATCH`, `default_coordinator_machine` is a machine's ID or name; it is stored as the ID.
 - A change runs the modules' settings hooks inside its transaction, and writes `console.settings_changed` with the owner as actor ([data-model.md](./data-model.md#settings)); a hook's error rolls it back. The console's memory changes after the transaction commits, and a new `time_zone` moves the next retention run at once.
+
+A launch approval's `request.inherited_stream` is the display name of the stream inherited from its `for_lane` session, computed when the approval is requested; it is absent when none is inherited. The Approvals card shows it beside the requested repository, role, lane served, permission mode (and project default), machine, provider and model.
 
 ## Events
 
@@ -489,10 +492,10 @@ Role create, patch and views include `machine_choice`: `configured` (default, us
 | `POST /v1/projects/{project}/pause`, `/resume`, `/stop-workers` | The project's switches. `200 {"hands_off", "projects": [{"slug", "paused"}], "stopped_lanes"}`. `/resume` is the only way to resume a project: `atc` can only pause and stop ([coordinators.md](./coordinators.md#kill-switches)) |
 | `GET /v1/hands-off` | `{"on": bool, "projects": [{"slug", "paused"}]}` |
 | `POST /v1/hands-off` | `{"on": bool}` flips the global switch; the answer is that of the `GET`. `{"on": false}` here is the only way to turn hands-off off: `atc` can only turn it on |
-| `GET /v1/approvals` | `{"approvals": [...]}`, oldest first: every state, or `state` (`pending`, `approved`, `denied`, `expired`, `canceled`, `all`), `project`, `limit` (at most 1000, 100 by default). An approval is its row with `project` (the slug) and `request`: for kind `launch` the `atc_launch` arguments plus `machine_id`, `machine_name`, `project_id` and `coordinator_lane_id`; for kind `relaunch` (a coordinator's `atc_relaunch`) `{"kind": "relaunch", "lane_id", "handle", "generation" (the ended one), "resume", "prompt", "expires_in_ms", "provider", "machine_id", "machine_name", "project_id", "coordinator_lane_id", "launch_options"}` (`prompt` null when the request named none, `launch_options` absent when the lane has none) |
+| `GET /v1/approvals` | `{"approvals": [...]}`, oldest first: every state, or `state` (`pending`, `approved`, `denied`, `expired`, `canceled`, `all`), `project`, `limit` (at most 1000, 100 by default). An approval is its row with `project` (the slug) and `request`: for kind `launch` the `atc_launch` arguments plus `machine_id`, `machine_name`, `project_id` and `coordinator_lane_id`, plus `inherited_stream` (the display name of the served lane’s stream) when the role inherits one; for kind `relaunch` (a coordinator's `atc_relaunch`) `{"kind": "relaunch", "lane_id", "handle", "generation" (the ended one), "resume", "prompt", "expires_in_ms", "provider", "machine_id", "machine_name", "project_id", "coordinator_lane_id", "launch_options"}` (`prompt` null when the request named none, `launch_options` absent when the lane has none) |
 | `GET /v1/approvals/{id}` | `{"approval": ...}` |
 | `POST /v1/approvals/{id}/approve` | Approves, with an optional `{"note"}` (at most 2000 bytes, redacted as a message body before it is stored, and still at most 2000 after), after checking the switches and the limits again: `200 {"approval", "lane_id"}`. A limit that fails is `429 limit_reached` and a pause `409 paused`, and the approval stays pending. A decided or expired approval is `409 approval_closed`, and `override` is `403 forbidden` (an approval is a coordinator's launch, which never goes over a machine's safeties), and so is a relaunch whose lane is live or past the request's generation, which the approve cancels (`lane_changed`). An approved relaunch answers the lane, now at its next generation |
-| `POST /v1/approvals/{id}/deny` | Denies, with an optional `{"note"}`, checked and redacted as for approve: `200 {"approval"}` |
+| `POST /v1/approvals/{id}/deny` | Denies, with an optional `{"note"}`, checked and redacted as for approve: `200 {"approval"}`. Approve and deny take an optional `"source": "notification"`, which an alert's Approve or Deny button sends: `approval.decided` records it, and it is `403 forbidden` while the `notification_actions` setting is off; any other value is `400 invalid` ([notifications.md](./notifications.md#answering-from-an-alert)) |
 | `POST /v1/machines/{id}/allow-workers` | `{"allow_workers": bool}`: whether coordinators may launch workers on the machine. `200 {"id", "allow_workers"}` |
 | `PUT /v1/machines/{id}/worker-cap` | The machine's own cap of workers ([Settings](#settings)) |
 | `GET /v1/hosts` | What `atc_hosts` answers ([worker-protocol.md](./worker-protocol.md#coordination)) |
@@ -508,7 +511,7 @@ The files module (`internal/console/files`) adds the routes of [files.md](./file
 
 ## Owner requests
 
-The requests module (`internal/console/requests`) adds the routes of [owner-requests.md](./owner-requests.md#routes): `GET /v1/requests` (`{"requests", "at_owner", "at_coordinator", "next"}`, open ones by default), `GET /v1/requests/{id}`, and `POST /v1/requests/{id}/answer` (`{"option", "comment"}`, the browser only). A request carries `item` when it names a tracker item. They follow the rules above. No other owner route changes a request, and none asks one: the owner answers.
+The requests module (`internal/console/requests`) adds the routes of [owner-requests.md](./owner-requests.md#routes): `GET /v1/requests` (`{"requests", "at_owner", "at_coordinator", "next"}`, open ones by default), `GET /v1/requests/{id}`, and `POST /v1/requests/{id}/answer` (`{"option", "comment"}`, or `{"choice", "source"}` from an alert's button, the browser only). A request carries `item` when it names a tracker item. They follow the rules above. No other owner route changes a request, and none asks one: the owner answers.
 
 ## Schedules
 

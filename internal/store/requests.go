@@ -343,6 +343,8 @@ type RequestAnswer struct {
 	CoordinatorLaneID string
 	// Owner is the owner's login, for the event's actor.
 	Owner string
+	// Source is where the owner answered, for the event: empty, or protocol.AnswerSourceNotification.
+	Source string
 }
 
 // AnswerRequest answers an open request (owner-requests.md, "Checks"): the update, the answer to the asker, the
@@ -395,7 +397,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 			return err
 		}
 		return q.emit(ctx, actor, protocol.EventRequestAnswered, Subject{SubjectRequest, id}, protocol.RequestAnswered{
-			OptionIndex: a.Index, CommentBytes: len(a.Comment), FromState: r.State,
+			OptionIndex: a.Index, CommentBytes: len(a.Comment), FromState: r.State, Source: a.Source,
 		})
 	})
 	return out, err

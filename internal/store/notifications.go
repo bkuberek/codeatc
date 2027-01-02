@@ -278,6 +278,42 @@ func (q *Queries) AcknowledgeNotification(ctx context.Context, kind, id string, 
 	})
 }
 
+// approvalNotificationText names only launch metadata, never the prompt or other request content.
+func (q *Queries) approvalNotificationText(ctx context.Context, a Approval) (string, error) {
+	var launch struct {
+		Name        string `json:"name"`
+		Role        string `json:"role"`
+		Handle      string `json:"handle"`
+		MachineName string `json:"machine_name"`
+	}
+	if err := json.Unmarshal(a.Request, &launch); err != nil {
+		return "", err
+	}
+	project, err := q.GetProject(ctx, a.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	worker := launch.Name
+	if a.Kind == ApprovalKindRelaunch {
+		worker = launch.Handle
+	}
+	if worker == "" {
+		worker = launch.Role
+	}
+	if worker == "" {
+		worker = "worker"
+	}
+	machine := launch.MachineName
+	if machine == "" {
+		machine = "the selected machine"
+	}
+	verb := "Launch"
+	if a.Kind == ApprovalKindRelaunch {
+		verb = "Relaunch"
+	}
+	return fmt.Sprintf("%s %s for %s on %s is waiting for approval", verb, worker, project.Slug, machine), nil
+}
+
 // NotificationSource reads current attention and actionability immediately before every attempt.
 func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (text, sender string, active bool, err error) {
 	var seen bool
@@ -307,7 +343,8 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 		var a Approval
 		a, err = q.GetApproval(ctx, j.SourceID)
 		if err == nil {
-			text, sender, active = "A launch is waiting for approval", "coordinator", a.State == ApprovalPending && a.ExpiresAt > q.nowMs()
+			text, err = q.approvalNotificationText(ctx, a)
+			sender, active = "coordinator", a.State == ApprovalPending && a.ExpiresAt > q.nowMs()
 		}
 	case "notice":
 		if fixed, ok := messageNotices[j.Transition]; ok {
@@ -331,7 +368,8 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 	}
 	if err == nil && active && (j.Kind == "request" || j.Kind == "approval") {
 		// Reading the inbox message of an approval or a request ends its push. With approvals_in_inbox off the request
-		// has no such message (owner_message_id is empty), and the push stays until it is decided.
+		// has no such message (owner_message_id is empty), and the push stays until it is decided. A hidden copy
+		// clears the inbox badge without recording owner attention; its automatic read must not suppress the push.
 		messageID := j.SourceID
 		if j.Kind == "request" {
 			r, e := q.GetRequest(ctx, j.SourceID)
@@ -345,7 +383,8 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 		}
 		if messageID != "" {
 			message, e := q.GetMessage(ctx, messageID)
-			if e == nil && message.ReadAt != nil {
+			hidden := message.State == MsgReplied && message.Reply != nil && *message.Reply == approvalCopyReply
+			if e == nil && message.ReadAt != nil && !hidden {
 				active = false
 			} else if e != nil && !errors.Is(e, ErrNotFound) {
 				err = e
