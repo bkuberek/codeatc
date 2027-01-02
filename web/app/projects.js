@@ -1954,15 +1954,15 @@
       return Promise.all([
         fresh, S.context(),
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
-        API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
+        API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }),
         API.eventsFor('project', id).catch(function () { return []; }),
-        API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
+        API.launchQueue({ project: id }),
         API.workSummaries().then(function (r) { return (r.summaries || []).filter(function (w) { return w.project_id === id; })[0] || null; }, function () { return null; }),
         weekRead(),
         // What waits for the owner (the Overview's Needs you, the Inbox tab's count): the project's requests at the
         // owner and the threads of its inbox messages that need the owner's answer.
-        API.requests({ state: 'at_owner', project: id, limit: 100 }).then(function (r) { return r.requests || []; }, function () { return []; }),
-        API.inbox({ project: id, limit: 100 }).then(function (r) { return root.LabProjectOverview.logic.waitingThreads(r.messages); }, function () { return []; }),
+        root.LabProjectOverview.logic.attentionPages(API.requests, 'requests', { state: 'at_owner', project: id, limit: 100 }),
+        root.LabProjectOverview.logic.attentionPages(API.inbox, 'messages', { project: id, limit: 100 }).then(root.LabProjectOverview.logic.waitingThreads),
         zoneRead(),
       ]).then(function (r) {
         // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").

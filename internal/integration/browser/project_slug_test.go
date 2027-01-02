@@ -80,6 +80,7 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 			type page struct {
 				Address     string `json:"address"`
 				Coordinator string `json:"coordinator"`
+				Lane        string `json:"lane"`
 				Start       bool   `json:"start"`
 				NoSessions  bool   `json:"noSessions"`
 				Approvals   bool   `json:"approvals"`
@@ -93,7 +94,7 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 					var buttons = [].map.call(document.querySelectorAll('main button'), function (b) { return b.textContent.trim(); });
 					var heads = [].map.call(document.querySelectorAll('main h2'), function (n) { return n.textContent.trim(); });
 					var lead = document.querySelector('.poverview .pmember[data-crew="coordinator"]');
-					return { address: location.hash, coordinator: lead && lead.dataset.lane ? lead.textContent : '',
+					return { address: location.hash, coordinator: lead && lead.dataset.lane ? lead.textContent : '', lane: lead ? lead.dataset.lane : '',
 						start: buttons.some(function (b) { return /^(Start|Restart)( coordinator)?$/.test(b); }),
 						noSessions: document.body.textContent.indexOf('No live session in this project.') >= 0,
 						approvals: heads.indexOf('Needs you') >= 0 && !!document.querySelector('.pneeds [data-need="approval"]') };
@@ -105,7 +106,7 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 			}
 			check := func(when string, got page) {
 				t.Helper()
-				if got.Start || got.NoSessions || !got.Approvals || !strings.Contains(got.Coordinator, "Coordinator") {
+				if got.Start || got.NoSessions || !got.Approvals || got.Lane != *coordinator.CoordinatorLaneID || !strings.Contains(got.Coordinator, "Coordinator") {
 					t.Errorf("%s (%s): start offered %v, no sessions %v, approvals %v, coordinator card %q", when, got.Address, got.Start, got.NoSessions, got.Approvals, got.Coordinator)
 				}
 			}

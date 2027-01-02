@@ -75,6 +75,17 @@
     (d.queue || []).forEach(function (q) { rows.push({ kind: 'queued', entry: q }); });
     return rows;
   }
+  // Read every cursor before publishing attention; a failed page rejects the whole refresh.
+  function attentionPages(read, field, params) {
+    var rows = [];
+    function page(cursor) {
+      return read(Object.assign({}, params, { cursor: cursor || '' })).then(function (r) {
+        rows = rows.concat(r[field] || []);
+        return r.next ? page(r.next) : rows;
+      });
+    }
+    return page('');
+  }
   // waitingThreads are the threads of the inbox's messages that need the owner's answer (GET /v1/inbox), newest first:
   // each with its newest such message as its root and how many wait.
   function waitingThreads(messages) {
@@ -170,7 +181,12 @@
     var u = stats && stats.usage;
     var week = u && u.totals && typeof u.totals.cost_usd === 'number' ? u.totals.cost_usd : null;
     var keys = [];
-    for (var i = 6; i >= 0; i--) keys.push(dayKey(now - i * 86400000, zone));
+    var today = new Date(dayKey(now, zone) + 'T12:00:00Z');
+    for (var i = 6; i >= 0; i--) {
+      var date = new Date(today);
+      date.setUTCDate(today.getUTCDate() - i);
+      keys.push(date.toISOString().slice(0, 10));
+    }
     var days = {};
     keys.forEach(function (k) { days[k] = { key: k, claude: 0, codex: 0, total: 0 }; });
     ((u && u.cost) || []).forEach(function (series) {
@@ -235,7 +251,7 @@
 
   var X = {
     WORK_ORDER: WORK_ORDER, NEEDS_SHOWN: NEEDS_SHOWN, workCounts: workCounts, workTotal: workTotal, workSegments: workSegments, workWords: workWords,
-    tone: tone, needs: needs, needsCounts: needsCounts, waitingThreads: waitingThreads, crew: crew, roleShape: roleShape, roleLine: roleLine, sessionLine: sessionLine, steps: steps,
+    tone: tone, needs: needs, needsCounts: needsCounts, waitingThreads: waitingThreads, attentionPages: attentionPages, crew: crew, roleShape: roleShape, roleLine: roleLine, sessionLine: sessionLine, steps: steps,
     contextLevel: contextLevel, streamRows: streamRows, dayKey: dayKey, spend: spend, dailyCap: dailyCap, capTone: capTone, spendFacts: spendFacts,
     capacityFacts: capacityFacts, machineChips: machineChips, rules: rules, money: money,
   };

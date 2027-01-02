@@ -198,6 +198,7 @@ func (h *hub) createStreams(ctx context.Context) {
 		h.mu.Lock()
 		h.streams = fresh
 		h.mu.Unlock()
+		h.recordSummary(ctx)
 	}
 	h.broadcast()
 }

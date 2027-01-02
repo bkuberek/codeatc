@@ -137,3 +137,38 @@ test('the threads that wait for the owner are those of the inbox messages that n
   assert.deepEqual(t.map((x) => [x.thread_id, x.awaiting, x.root.id, x.last_at]), [['T2', 2, 'm7', 30], ['m0', 1, 'm0', 5]]);
   assert.deepEqual(O.waitingThreads(undefined), []);
 });
+
+for (const [instant, first, last, transition, points] of [
+  ['2026-03-09T04:30:00Z', '2026-03-03', '2026-03-09', '2026-03-08', ['2026-03-08T06:30:00Z', '2026-03-08T07:30:00Z']],
+  ['2026-11-02T04:30:00Z', '2026-10-26', '2026-11-01', '2026-11-01', ['2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z']],
+]) test('seven distinct local spend dates across DST at ' + instant, () => {
+  const stats = { usage: { cost: [{ key: 'claude', points: points.map(at => [Date.parse(at), 1]) }] } };
+  const days = O.spend(stats, 'America/New_York', Date.parse(instant)).days;
+  assert.equal(days[0].key, first);
+  assert.equal(days[6].key, last);
+  assert.equal(new Set(days.map(d => d.key)).size, 7);
+  assert.equal(days.find(d => d.key === transition).total, 2);
+});
+
+test('attention follows all pages before sorting requests and finding older waiting messages', async () => {
+  const calls = [];
+  const requests = await O.attentionPages(async params => {
+    calls.push(params);
+    return params.cursor ? { requests: [{ id: 'urgent', state: 'at_owner', expires_at: 1 }] }
+      : { requests: Array.from({ length: 100 }, (_, i) => ({ id: String(i), state: 'at_owner', expires_at: 100 + i })), next: 'older' };
+  }, 'requests', { project: 'P', state: 'at_owner', limit: 100 });
+  assert.equal(requests.length, 101);
+  assert.equal(O.needs({ project: { autonomy: 'manual' }, requests })[0].request.id, 'urgent');
+  assert.deepEqual(calls.map(p => [p.project, p.state, p.cursor]), [['P', 'at_owner', ''], ['P', 'at_owner', 'older']]);
+  const messages = await O.attentionPages(async params => params.cursor
+    ? { messages: [{ id: 'waiting', needs_answer: true }] }
+    : { messages: Array.from({ length: 100 }, (_, i) => ({ id: String(i) })), next: 'older' }, 'messages', { project: 'P' });
+  assert.equal(O.waitingThreads(messages)[0].thread_id, 'waiting');
+});
+
+test('a failed attention refresh rejects even after a successful first page', async () => {
+  await assert.rejects(O.attentionPages(async params => {
+    if (params.cursor) throw new Error('attention unavailable');
+    return { requests: [{ id: 'pending' }], next: 'older' };
+  }, 'requests', { project: 'P' }), /attention unavailable/);
+});

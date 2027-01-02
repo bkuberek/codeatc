@@ -101,19 +101,27 @@ func TestASnapshotMakesStreamsWhenTheProjectSaysCreate(t *testing.T) {
 	if _, err := st.UpdateProject(ctx, p.ID, store.ProjectUpdate{TrackerKind: &kind, TrackerConfig: &config, StreamsFromTracker: &create}, "owner@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	m := &Module{st: st, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m := &Module{st: st, summaries: &summaries{st: st}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h := &hub{m: m, projectID: p.ID, subs: map[chan []byte]struct{}{}}
 	if h.streams, err = h.loadStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.snapshot = &protocol.WorkSnapshot{Items: []protocol.WorkItem{
-		{ID: "ENG-1", ProjectID: billingID, ProjectName: "Billing"}, {ID: "ENG-2", ProjectID: billingID, ProjectName: "Billing"},
-		{ID: "ENG-3", ProjectID: searchID, ProjectName: "Search"}, {ID: "ENG-4"},
+		{ID: "ENG-1", State: protocol.WorkTodo, ProjectID: billingID, ProjectName: "Billing"}, {ID: "ENG-2", State: protocol.WorkTodo, ProjectID: billingID, ProjectName: "Billing"},
+		{ID: "ENG-3", State: protocol.WorkTodo, ProjectID: searchID, ProjectName: "Search", Labels: []string{"search"}}, {ID: "ENG-4"},
 	}}
 	h.createStreams(ctx)
 	streams, err := st.ListStreams(ctx, p.ID)
 	if err != nil || len(streams) != 2 || streams[0].Slug != "billing" || streams[1].Slug != "search" {
 		t.Fatalf("streams = %+v, %v", streams, err)
+	}
+	row, err := st.GetProjectWork(ctx, p.ID)
+	var summary Summary
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(row.Summary, &summary); err != nil || summary.Streams["billing"].Counts[protocol.WorkTodo] != 2 || summary.Streams["search"].Counts[protocol.WorkTodo] != 1 {
+		t.Fatalf("automatic stream summary = %s, %v", row.Summary, err)
 	}
 	v := h.view()
 	if len(v.Streams) != 2 || len(v.StreamProposals) != 0 || v.Items[2].Stream != "search" || v.Items[3].Stream != "" {
@@ -123,6 +131,55 @@ func TestASnapshotMakesStreamsWhenTheProjectSaysCreate(t *testing.T) {
 	h.createStreams(ctx)
 	if again, _ := st.ListStreams(ctx, p.ID); len(again) != 2 {
 		t.Fatalf("again = %+v", again)
+	}
+	// Keep exactly the same tracker snapshot while editing stream scopes and order.
+	actor := "owner@example.com"
+	kind, scope := protocol.StreamScopeLabel, "urgent"
+	if _, err := st.UpdateStream(ctx, streams[0].ID, store.StreamUpdate{ScopeKind: &kind, ScopeRef: &scope}, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string, count int) {
+		t.Helper()
+		row, err := st.GetProjectWork(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got Summary
+		if err := json.Unmarshal(row.Summary, &got); err != nil || got.Streams[want].Counts[protocol.WorkTodo] != count {
+			t.Fatalf("summary = %s, %v", row.Summary, err)
+		}
+	}
+	check("billing", 0)
+	if _, err := st.UpdateStream(ctx, streams[0].ID, store.StreamUpdate{ScopeKind: ref(protocol.StreamScopeLabel), ScopeRef: ref("search")}, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("billing", 1)
+	position := 0
+	if _, err := st.UpdateStream(ctx, streams[1].ID, store.StreamUpdate{Position: &position}, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("search", 1)
+	check("billing", 0)
+	h.lastErr = &ViewError{Code: protocol.CodeMachineUnreachable}
+	if err := st.DeleteStream(ctx, streams[1].ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("billing", 1)
+	row, err = st.GetProjectWork(ctx, p.ID)
+	if err != nil || row.ErrorCode == nil || *row.ErrorCode != protocol.CodeMachineUnreachable {
+		t.Fatalf("retained error = %+v, %v", row, err)
 	}
 }
 

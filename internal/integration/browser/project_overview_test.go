@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -35,7 +36,7 @@ func TestTheProjectOverview(t *testing.T) {
 	}{{"desk", 1440, 900}, {"phone", 390, 844}} {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
-				w := newWorkWorld(t)
+				w := newWorkWorldConfigured(t, nil, []coordinators.Option{coordinators.WithSupervisorStopped()})
 				w.seed(t.TempDir())
 				seedOverview(t, w)
 				cookie := w.signIn()
@@ -165,6 +166,62 @@ func TestTheProjectOverview(t *testing.T) {
 					t.Errorf("the project's radar sectors = %s", got)
 				}
 				shot("radar")
+				if size.name == "desk" && scheme == "light" {
+					// The supervisor is held, so approvals and queue fixtures survive every read.
+					lead, _, err := w.st.CreateLaunch(t.Context(), store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: w.machine.ID, ProjectID: w.project.ID, Provider: store.ProviderCodex,
+						Role: store.RoleCoordinator, Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, made, err := w.st.CreateApproval(t.Context(), store.NewApproval{ProjectID: w.project.ID, RequestedByLaneID: lead.LaneID,
+						LaunchID: w.st.NewID(), Provider: "codex", Request: json.RawMessage(`{"provider":"codex"}`)}); err != nil || !made {
+						t.Fatalf("approval: %v, %v", made, err)
+					}
+					if _, _, err := w.st.CreateMessage(t.Context(), store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lead.LaneID,
+						SenderSeq: 1, Kind: store.MsgInstruction, Body: "Which item comes next?"}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := w.st.QueueLaunch(t.Context(), store.QueuedLaunch{LaunchID: w.st.NewID(), ProjectID: w.project.ID,
+						RequestedByKind: store.FromOwner, RequestedByID: "owner", Request: json.RawMessage(`{"provider":"codex"}`), ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()}); err != nil {
+						t.Fatal(err)
+					}
+
+					eval(`window.overviewWatch = LabLive.watch; LabLive.watch = function(o, f) { if (o.types && o.types.includes('launch.') && o.every === 30000) window.overviewRefresh = f; return window.overviewWatch(o, f); }; location.hash = '#/projects'`)
+					wait(`!document.querySelector('.poverview')`)
+					eval(`location.hash = '#/projects/` + w.project.ID + `?tab=overview'`)
+					wait(`document.querySelector('.pneeds .psec-sub')?.textContent === '5 items'`)
+					if got := read(`[...document.querySelectorAll('.pneeds [data-need]')].map(n => n.dataset.need).join(',')`); got != "coordinator,request,approval,thread" {
+						t.Errorf("all attention = %s", got)
+					}
+					wait(`document.querySelector('.pneeds').textContent.includes('+ 1 more') && document.querySelector('.pneeds').textContent.includes('Approvals (2)') && document.querySelector('.pneeds').textContent.includes('Inbox (1)')`)
+					eval(`__browserClick([...document.querySelectorAll('.pneeds button')].find(n => n.textContent === '+ 1 more'))`)
+					wait(`document.querySelector('.project-tab[data-tab="approvals"]').getAttribute('aria-selected') === 'true' && !!document.querySelector('.launch-queue-rows')`)
+					eval(`__browserClick(document.querySelector('.project-tab[data-tab="overview"]'))`)
+					wait(`!!document.querySelector('.pneeds [data-need="thread"]')`)
+					eval(`__browserClick([...document.querySelectorAll('.pneeds button')].find(n => n.textContent === 'Inbox (1)'))`)
+					wait(`document.querySelector('.project-tab[data-tab="inbox"]').getAttribute('aria-selected') === 'true'`)
+					if _, err := w.st.SetAutonomy(t.Context(), w.project.ID, store.AutonomyManual, "owner"); err != nil {
+						t.Fatal(err)
+					}
+					eval(`location.hash = '#/projects'`)
+					wait(`!document.querySelector('.poverview')`)
+					eval(`location.hash = '#/projects/` + w.project.ID + `?tab=overview'`)
+					wait(`!!document.querySelector('.pneeds [data-need="queued"]')`)
+					if got := read(`[...document.querySelectorAll('.pneeds [data-need]')].map(n => n.dataset.need).join(',')`); got != "request,thread,queued" {
+						t.Errorf("manual attention = %s", got)
+					}
+					// A failed refresh must replace attention with an error, never a calm empty queue.
+					eval(`__browserClick(document.querySelector('.project-tab[data-tab="overview"]'))`)
+					wait(`!!document.querySelector('.pneeds [data-need="request"]')`)
+					for _, method := range []string{"requests", "inbox"} {
+						eval(`window.overviewRead = LabAPI.` + method + `; LabAPI.` + method + ` = () => Promise.reject(new Error('Attention read failed'))`)
+						eval(`window.overviewRefresh(); true`)
+						wait(`!!document.querySelector('main .error') && !document.querySelector('.pneeds') && !document.body.textContent.includes('Nothing waits for you')`)
+						eval(`LabAPI.` + method + ` = window.overviewRead`)
+						eval(`window.overviewRefresh(); true`)
+						wait(`!!document.querySelector('.pneeds [data-need="request"]') && !document.querySelector('main .error')`)
+					}
+				}
 			})
 		}
 	}

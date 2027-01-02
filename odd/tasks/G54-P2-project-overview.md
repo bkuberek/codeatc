@@ -34,3 +34,19 @@ Requests and threads use today's routes (`GET /v1/requests`, `GET /v1/inbox`); p
 - Proposal 0016's queue and conversation rows in Needs you, and the request count on the Approvals tab: with 0016's S1, S2 and S4.
 - A scheduled read of the work summaries, so the Overview never says the tracker has not been read: slice P4.
 - `show_project_spend` on Spend: slice P3.
+
+## Review corrections
+
+The Overview follows all cursors of project-scoped owner requests and inbox messages before sorting requests by expiry and counting waiting threads. Attention read failures, including approvals and held launches, show the project error state; a successful refresh restores the page. Spend enumerates seven local calendar dates, including the spring and autumn daylight-saving transitions.
+
+Retained tracker snapshots are summarized after automatic stream creation and successful stream-set reads, so scope, order and deletion edits update stream counts without changed tracker data. Existing tracker errors survive recomputation, identical summaries still write nothing, and failed one-shot stream reads retain the stored summary.
+
+The browser fixture holds the supervisor through a browser-only hook. It checks every attention kind, counts, four-row truncation and navigation, plus failed request and inbox refreshes and recovery. The slug regression checks the exact coordinator lane identity.
+
+### Review verification
+
+- `node --test web/app/*.test.js`: 635 pass, including complete attention pagination and spend buckets across both New York daylight-saving changes.
+- `go test -race ./internal/console/work/ ./internal/demo/ ./internal/console/coordinators/`: pass on SQLite and Postgres 16 with disposable storage. The retained-snapshot regression covers automatic creation, scope edits, ordering, deletion and preserved tracker errors.
+- Headless Chromium and Chrome stable: Overview, project-by-slug, frame, Roles, stream coordinator, launch queue and radar blip tests pass. The expanded Overview desk subtest takes about two seconds in the normal browser run.
+- `mise x golangci-lint@2.15.0 -- make lint`: pass.
+- Loaded stress: 20 consecutive race-instrumented runs per test on SQLite and Postgres, with six busy loops and the tests pinned to two CPUs. Both the changed stream regression and existing snapshot-publication test pass; Overview and project-by-slug browser tests pass all repetitions.

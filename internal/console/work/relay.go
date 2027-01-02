@@ -245,7 +245,9 @@ func (m *Module) once(ctx context.Context, t target, projectID string) (protocol
 		if err != nil {
 			m.log.Warn("work: the streams could not be read for the summary", "project", projectID, "err", err)
 		}
-		m.summaries.record(ctx, projectID, t.machine.ID, snap, nil, ss)
+		if err == nil {
+			m.summaries.record(ctx, projectID, t.machine.ID, snap, nil, ss)
+		}
 		return *snap, nil, nil
 	case failed != nil:
 		m.summaries.record(ctx, projectID, t.machine.ID, nil, failed, streamSet{})
