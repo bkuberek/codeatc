@@ -258,7 +258,7 @@ func describeOptions(opts *protocol.LaunchOptions) string {
 
 // approveRelaunch starts the relaunch an approval of kind relaunch holds, if the project, the machine and the lane
 // still allow it. A lane that went live or moved past the generation the request named cancels the approval.
-func (m *Module) approveRelaunch(ctx context.Context, a store.Approval, by, note string) (*store.Session, store.Approval, error) {
+func (m *Module) approveRelaunch(ctx context.Context, a store.Approval, d ownerDecision) (*store.Session, store.Approval, error) {
 	var req relaunchApproval
 	if err := json.Unmarshal(a.Request, &req); err != nil || req.LaneID == "" {
 		return nil, a, protocol.Invalid("the approval's request cannot be read")
@@ -274,7 +274,7 @@ func (m *Module) approveRelaunch(ctx context.Context, a store.Approval, by, note
 	if err != nil {
 		return nil, a, err
 	}
-	decision := store.Decision{Approve: true, By: by, Note: note, RelaunchFrom: req.Generation}
+	decision := store.Decision{Approve: true, By: d.By, Note: d.Note, Source: d.Source, RelaunchFrom: req.Generation}
 	if lane.Live() || lane.Generation != req.Generation {
 		// The store cancels the approval with lane_changed in the decision's transaction.
 		decision.Relaunch = &store.Relaunch{LaneID: lane.LaneID}
@@ -283,7 +283,7 @@ func (m *Module) approveRelaunch(ctx context.Context, a store.Approval, by, note
 	}
 	prepared, err := m.term.PrepareRelaunch(ctx, lane.LaneID, terminal.RelaunchRequest{
 		Resume: req.Resume, Prompt: req.Prompt, ExpiresInMs: req.ExpiresInMs, LaunchID: a.LaunchID, CoordinatorScope: true,
-	}, store.OwnerActor(by))
+	}, store.OwnerActor(d.By))
 	if err != nil {
 		return nil, a, err
 	}

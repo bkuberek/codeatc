@@ -118,3 +118,142 @@ test('a card in view of a visible page is acknowledged once and its watch releas
   a.window.LabNotifications.observeAttention(a.card(), 'request', 'R2');
   assert.equal(a.observers.length, 1, 'an acknowledged card is not watched again');
 });
+
+// answering is a worker with Notification.maxActions and a fake console: reply answers each fetch, or throws for a
+// network failure. The shade holds what showNotification showed, by tag.
+function answering(maxActions, reply, timers = { setTimeout, clearTimeout }) {
+  const listeners = {}, shade = new Map(), calls = [], opened = [];
+  const self = { location: { origin: 'https://console.example.ts.net' }, addEventListener: (name, fn) => { listeners[name] = fn; },
+    registration: { showNotification: (title, options) => { shade.set(options.tag, { title, options }); return Promise.resolve(); } },
+    clients: { matchAll: () => Promise.resolve([]), openWindow: url => { opened.push(url); return Promise.resolve(); } } };
+  if (maxActions !== undefined) self.Notification = { maxActions };
+  const fetch = (path, init) => {
+    calls.push({ path, init, body: JSON.parse(init.body) });
+    const r = reply(path, init);
+    if (r instanceof Promise) return r;
+    if (r instanceof Error) return Promise.reject(r);
+    return Promise.resolve({ ok: r.status >= 200 && r.status < 300, status: r.status, text: () => Promise.resolve(r.body ? JSON.stringify(r.body) : '') });
+  };
+  vm.runInContext(fs.readFileSync(__dirname + '/sw.js', 'utf8'), vm.createContext({ self, URL, Response, console, fetch, AbortController, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }));
+  async function push(data) {
+    let promise;
+    listeners.push({ data: { json: () => data }, waitUntil: p => { promise = p; } });
+    await promise;
+    return shade.get(data.id);
+  }
+  async function press(tag, action) {
+    let promise, closed = false;
+    const shown = shade.get(tag);
+    listeners.notificationclick({ action, notification: { tag, data: shown.options.data, close: () => { closed = true; } }, waitUntil: p => { promise = p; } });
+    if (action) assert.equal(closed, false, "keep the alert while answering");
+    await promise;
+    assert.equal(closed, !action);
+    return shade.get(tag);
+  }
+  return { push, press, calls, opened, shade };
+}
+
+const approval = { kind: 'approval', id: '01JAPPROVAL0000000000000000' };
+const plain = v => JSON.parse(JSON.stringify(v));
+const request = { kind: 'request', id: '01JREQUEST00000000000000000' };
+
+test('an answerable alert shows Approve and Deny only where the browser shows two buttons', async () => {
+  for (const [max, want] of [[2, ['approve', 'deny']], [3, ['approve', 'deny']], [1, []], [0, []], [undefined, []]]) {
+    const w = answering(max, () => ({ status: 200 }));
+    const shown = await w.push({ id: 'alpha', body: 'codeatc · coordinator · approval', answer: approval });
+    assert.deepEqual(plain((shown.options.actions || []).map(a => a.action)), want, 'maxActions ' + max);
+    if (want.length) assert.deepEqual(plain(shown.options.actions.map(a => a.title)), ['Approve', 'Deny']);
+    assert.equal(shown.options.data.url, 'https://console.example.ts.net/#/approvals');
+    assert.deepEqual(plain(shown.options.data.answer), want.length ? approval : null);
+  }
+});
+
+test('an alert without a valid answer has no buttons', async () => {
+  const w = answering(2, () => ({ status: 200 }));
+  for (const answer of [undefined, null, {}, { kind: 'message', id: 'alpha' }, { kind: 'approval' }, { kind: 'approval', id: '../v1/session' }, { kind: 'request', id: 7 }]) {
+    const shown = await w.push({ id: 'alpha', body: 'hello', answer });
+    assert.equal(shown.options.actions, undefined, JSON.stringify(answer));
+    assert.equal(shown.options.data.answer, null);
+  }
+  const plain = await w.push({ id: 'beta', body: 'hello' });
+  assert.equal(plain.options.data.url, 'https://console.example.ts.net/');
+});
+
+test('Approve on an approval posts to the owner route with the alert as source and replaces the alert', async () => {
+  const w = answering(2, () => ({ status: 200, body: { approval: {} } }));
+  await w.push({ id: 'alpha', body: 'codeatc · coordinator · approval · A launch is waiting for approval', answer: approval });
+  const after = await w.press('alpha', 'approve');
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.calls[0].path, '/v1/approvals/' + approval.id + '/approve');
+  assert.equal(w.calls[0].init.method, 'POST');
+  assert.equal(w.calls[0].init.credentials, 'same-origin');
+  assert.deepEqual(w.calls[0].body, { source: 'notification' });
+  assert.equal(after.options.body, 'Approved · codeatc · coordinator · approval · A launch is waiting for approval');
+  assert.equal(after.options.actions, undefined);
+  assert.equal(after.options.data.answer, null);
+  assert.deepEqual(w.opened, []);
+});
+
+test('Deny on a request posts its choice, never an option label', async () => {
+  const w = answering(2, () => ({ status: 200, body: { request: {} } }));
+  await w.push({ id: 'alpha', body: 'Merge it?', answer: request });
+  const after = await w.press('alpha', 'deny');
+  assert.equal(w.calls[0].path, '/v1/requests/' + request.id + '/answer');
+  assert.deepEqual(w.calls[0].body, { choice: 'deny', source: 'notification' });
+  assert.equal(after.options.body, 'Denied · Merge it?');
+});
+
+test('a refused or failed answer says so and changes nothing', async () => {
+  const cases = [
+    [{ status: 409, body: { error: { code: 'approval_closed', message: 'the approval was already denied' } } }, 'Already answered or expired. Nothing changed. · Merge it?'],
+    [{ status: 409, body: { error: { code: 'request_closed', message: 'closed' } } }, 'Already answered or expired. Nothing changed. · Merge it?'],
+    [{ status: 404, body: { error: { code: 'not_found', message: 'none' } } }, 'Already answered or expired. Nothing changed. · Merge it?'],
+    [{ status: 401, body: { error: { code: 'session_required', message: 'sign in' } } }, 'Sign in to CodeATC to answer. Nothing changed. · Merge it?'],
+    [{ status: 403, body: { error: { code: 'forbidden', message: 'answering from notifications is off' } } }, 'Not answered: answering from notifications is off · Merge it?'],
+    [{ status: 500 }, 'Not answered: HTTP 500 · Merge it?'],
+    [new Error('offline'), 'Could not reach CodeATC. Tap to check. · Merge it?'],
+  ];
+  for (const [reply, want] of cases) {
+    const w = answering(2, () => reply);
+    await w.push({ id: 'alpha', body: 'Merge it?', answer: approval });
+    const after = await w.press('alpha', 'approve');
+    assert.equal(after.options.body, want);
+    assert.equal(after.options.actions, undefined);
+    assert.equal(after.options.data.url, 'https://console.example.ts.net/#/approvals');
+  }
+});
+
+test('a tap on an answerable alert opens it and answers nothing', async () => {
+  const w = answering(2, () => ({ status: 200 }));
+  await w.push({ id: 'alpha', body: 'Merge it?', answer: approval });
+  await w.press('alpha', '');
+  assert.equal(w.calls.length, 0);
+  assert.deepEqual(w.opened, ['https://console.example.ts.net/#/approvals']);
+});
+
+test('an accepted queued approval says Approved, queued', async () => {
+  const w = answering(2, () => ({ status: 202 }));
+  await w.push({ id: 'alpha', body: 'worker on alpha', answer: approval });
+  assert.equal((await w.press('alpha', 'approve')).options.body, 'Approved, queued · worker on alpha');
+});
+
+test('an answer keeps the original alert until a response and bounds a hung call', async () => {
+  let expire, signal, cleared = false;
+  const timers = { setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; return 1; }, clearTimeout(id) { assert.equal(id, 1); cleared = true; } };
+  const w = answering(2, (path, init) => new Promise((resolve, reject) => {
+    signal = init.signal;
+    signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  }), timers);
+  const original = await w.push({ id: 'alpha', body: 'worker on alpha', answer: approval });
+  const pending = w.press('alpha', 'approve');
+  assert.equal(w.shade.get('alpha'), original);
+  assert.ok(signal, 'the request is abortable');
+  assert.equal(signal.aborted, false);
+  expire();
+  const after = await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(cleared, true);
+  assert.equal(after.options.body, 'Could not reach CodeATC. Tap to check. · worker on alpha');
+  await w.press('alpha', '');
+  assert.deepEqual(w.opened, ['https://console.example.ts.net/#/approvals']);
+});
