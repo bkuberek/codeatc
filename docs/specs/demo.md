@@ -192,3 +192,7 @@ The output goes to `~/development/codeatc-workspace/codeatc-website/public/media
 - Recordings show paths under the temporary directory (`/tmp/atc-demo/orion/src/harbor-api`), because the demo cannot make `/home/<user>` paths without privileges.
 
 The supervised Lumen launch requests `queue: true` and `ttl: "30m"`: its approval retains that choice, and approving while the machine has no room shows the queued launch on its project and machine pages. The live story still starts healthy launches immediately.
+
+### Project summary reads
+
+The demo exposes `GET /v1/projects?with=summary` from its real seeded sessions, owner requests, launch queue and retained usage. Opening the browser also starts the default-on scheduled work summary reads, using the demo machines' tracker readers; the Projects list no longer needs an initial manual refresh to obtain work summaries. Settings offers **Refresh work summaries automatically**, and disabling it leaves the explicit refresh available.
