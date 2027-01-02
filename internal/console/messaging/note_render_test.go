@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -40,6 +41,29 @@ func blankPNG(t *testing.T, width, height int) []byte {
 
 //go:embed testdata/notes-progressive.jpg
 var progressiveNoteJPEG []byte
+
+func TestNoteRenderCompletedWorkReleasesCapacity(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	m, a := renderFixture(t, blankPNG(t, 1, 1))
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			for range 256 {
+				if _, err := m.renderPins(t.Context(), a, nil); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Errorf("completed work retained render capacity: %v", err)
+		}
+	}
+}
 
 func TestNoteRenderRejectsRepeatedJPEGScans(t *testing.T) {
 	raw := RepeatedScanJPEGForTest()

@@ -217,7 +217,7 @@ const SCREENSHOTS = [
     } },
   { name: 'launch-queue', wait: false, title: 'A queued launch', caption: 'The docs switcher waits for capacity while Quill is paused.',
     go: async (p, f) => {
-      await p.goto('/#/projects/' + f.quill.id + '?tab=overview');
+      await p.goto('/#/projects/' + f.quill.id + '?tab=approvals');
       await p.getByText('Queued launches', { exact: true }).waitFor();
       await scrollTo(p, 'section:has-text("Queued launches")');
     } },
@@ -275,12 +275,12 @@ const SCREENSHOTS = [
   { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their health, load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
   { name: 'machine', title: 'One machine', caption: 'A machine page: its health, tools, capacity, the last day of CPU, load and memory, and what ran there.', go: (p, f) => p.goto('/#/machines/' + f.orion.id) },
   { name: 'machine-health', title: 'Machine health', caption: 'A machine at a warning: CPU, load, memory, swap, pressure and disks now, and the last day of each.', go: (p, f) => p.goto('/#/machines/' + f.vega.id) },
-  { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its state in one line, its coordinator and roles, and a tab for each of its parts.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id + '?tab=overview') },
+  { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its state in one line, what needs you, its work by stream, its crew, and a tab for each of its parts.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id + '?tab=overview') },
   { name: 'work', title: 'Work in columns', caption: 'The tracker read live from the checkout, in columns by state, with its filters and the sessions on each item.', go: (p, f) => workAs(p, f, 'board') },
   { name: 'work-radar', title: 'The work radar', caption: 'Every item of the tracker on a radar: from the backlog at the edge to done at the centre, with the sessions on each.', go: (p, f) => workAs(p, f, 'radar'), wait: 3000 },
   { name: 'files', title: 'The file browser', caption: 'Read-only browsing of a project\'s checkouts, worktrees and folders on any machine.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
   { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id + '?tab=activity'); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); } },
-  { name: 'roles', title: 'Roles', caption: 'Planners and reviewers beside the coordinator and workers, each with its own brief and provider.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id + '?tab=overview'); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); } },
+  { name: 'roles', title: 'Roles', caption: 'Planners and reviewers beside the coordinator and workers, each with its own brief and provider.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id + '?tab=setup'); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); } },
   { name: 'inbox', title: 'The inbox', caption: 'Messages from coordinators and workers, threaded, with the questions that wait for an answer; its unread count shows on its tab.', go: (p) => p.goto('/#/inbox') },
   { name: 'project-colour', wait: false, title: 'A project\'s colour', caption: 'Project settings: pick a colour from the palette or type your own; the project\'s dot and its sessions\' stripe follow it.',
     go: async (p, f) => {
@@ -336,7 +336,7 @@ const CLIPS = [
       await p.keyboard.press('Escape');
     } },
   { name: 'roles', seconds: 12, title: 'Roles', caption: 'A standing planner and an on-demand reviewer of the other provider.',
-    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id + '?tab=overview'); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); },
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id + '?tab=setup'); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); },
     run: async (p) => { await p.waitForTimeout(11000); } },
   { name: 'file-browser', seconds: 20, poster: 15, title: 'The file browser', caption: 'Browse a checkout on any machine and read a file, without a shell.',
     prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); },

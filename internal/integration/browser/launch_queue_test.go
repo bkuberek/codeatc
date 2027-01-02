@@ -46,7 +46,7 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
-			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID), chromedp.WaitVisible(chromedp.CSS(".phead button.primary"))); err != nil {
+			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"?tab=approvals"), chromedp.WaitVisible(chromedp.CSS(".phead button.primary"))); err != nil {
 				t.Fatal(err)
 			}
 			eval := func(js string) {

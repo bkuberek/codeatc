@@ -15,7 +15,7 @@ func TestOmissionMetadataInViewAndSummary(t *testing.T) {
 	if view.Dropped != 1 || !view.DroppedLowerBound {
 		t.Fatalf("stream omissions: dropped=%d lower_bound=%t", view.Dropped, view.DroppedLowerBound)
 	}
-	summary := summarize(snap)
+	summary := summarize(snap, streamSet{})
 	raw, err := json.Marshal(summary)
 	if err != nil {
 		t.Fatal(err)
