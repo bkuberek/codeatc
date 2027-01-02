@@ -272,7 +272,8 @@
       // A code span that names a file opens it in the Files view, read against the sending session (files.md, "Links").
       // A URL opens in a new tab, from whoever sent it (markdown.js, linkText).
       h('div', { class: 'body' }, bodyNodes(m)),
-      root.LabFiles.node(m.attachments, m.from && m.from.kind === 'session' ? { lane: m.from.id } : null),
+      root.LabFiles.node(m.attachments, m.from && m.from.kind === 'session' ? { lane: m.from.id } : null,
+        { from: root.LabFiles.senderName(m.from), at: m.created_at, files: opts && opts.files }),
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
@@ -550,7 +551,8 @@
     function load() {
       return API.thread(id).then(function (r) {
         U.clear(list);
-        (r.messages || []).forEach(function (m) { list.appendChild(messageCard(m, load, { noThread: true })); });
+        var files = root.LabFiles.threadFiles(r.messages); // a file sent again in the thread is a version of it
+        (r.messages || []).forEach(function (m) { list.appendChild(messageCard(m, load, { noThread: true, files: files })); });
         if (!(r.messages || []).length) list.appendChild(h('p', { class: 'note empty', text: 'This thread is empty.' }));
       }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e.status === 404 ? 'This thread is not known to the console.' : e)); });
     }

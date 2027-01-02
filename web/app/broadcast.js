@@ -732,7 +732,7 @@
       head.appendChild(h('div', null, crumbs(h, UI, U.clock(b.created_at)), h('h1', { text: 'Broadcast' })));
       body.appendChild(UI.panel('Message', h('div', null,
         h('div', { class: 'body' }, root.LabMarkdown.linkFragment(b.body || '', null, null)),
-        root.LabFiles.node(b.attachments, null),
+        root.LabFiles.node(b.attachments, null, { from: 'you', at: b.created_at }),
         UI.facts([['To', describe(b.select)], ['Sent', U.clock(b.created_at)], ['Kind', b.kind], ['Result', countsNode(b.counts)]]),
         b.kept === false ? h('p', { class: 'note', text: 'The messages of this broadcast are no longer kept.' }) : null)));
       var rows = (b.recipients || []).map(recipientRow);

@@ -155,7 +155,8 @@
   // --- DOM ---
 
   // card draws one request. ctx is the sessions' context (projects by ID); state is what the page keeps between its
-  // refreshes: {drafts, expanded, answered, refused}; opts: {now, expand, onAnswered}.
+  // refreshes: {drafts, expanded, answered, refused}; opts: {now, expand, onAnswered, onFile(r, file), noFiles}: onFile opens a
+  // file where the page wants it (beside the question), noFiles leaves the files out (the Answer sheet of the review page).
   function card(r, ctx, state, opts) {
     var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, S = root.LabSessions, h = U.h;
     opts = opts || {};
@@ -211,7 +212,8 @@
 
     var foot = h('footer', { class: 'req-answer' });
     var node = h('article', { class: 'message request-card' + (r.state === 'at_owner' ? ' needs-answer' : ''), id: 'request-' + r.id, 'data-request': r.id },
-      head, detail, root.LabFiles ? root.LabFiles.node(r.attachments, r.asker ? { lane: r.asker.lane_id } : null) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
+      head, detail, root.LabFiles && !opts.noFiles ? root.LabFiles.node(r.attachments, r.asker ? { lane: r.asker.lane_id } : null,
+        { from: a.handle || '', at: r.created_at, onOpen: opts.onFile ? function (f) { opts.onFile(r, f); } : null }) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
       coordinator, times, foot);
     if (opts.expand) node.classList.add('focus');
     if (root.LabNotifications && r.state === 'at_owner') root.LabNotifications.observeAttention(node, 'request', r.id);

@@ -88,11 +88,15 @@
 
   // approvalsPage is the Approvals page: the requests that wait on the owner (oldest first), the launch approvals, the
   // requests of "Waiting on coordinators" in a closed section, and with "Show decided" the requests closed in the last
-  // 7 days. #/approvals?request=<id> scrolls to a request's card and opens it, in its section too.
+  // 7 days. #/approvals?request=<id> scrolls to a request's card and opens it, in its section too; with &review=<file>
+  // the request's file opens beside it on a desk (review.js), where a card's file opens (on a phone, as the review page).
   function approvalsPage(host, query) {
     var R = root.LabRequests;
     var filter = 'all', decided = false;
     var focusId = (query && query.request) || '';
+    var reviewReq = (query && query.review && query.request) || '';
+    var reviewFile = reviewReq ? query.review : '';
+    var beside = null;    // the file beside its request, drawn once: a refresh draws the rail again, not the viewer
     var fetched = '';          // the request asked for by the address, when the list did not hold it
     var pageState = R.newState();
     var data = null;
@@ -111,8 +115,35 @@
       });
     }
 
+    // drawBeside draws the request's file beside it, or only its rail again once it is drawn; false when the address
+    // names no file of a request the page holds, so the page draws its list.
+    function drawBeside() {
+      var RV = root.LabReview;
+      var r = data.requests.filter(function (x) { return x.id === reviewReq; })[0];
+      var file = r && RV ? RV.fileOf(r, reviewFile) : null;
+      if (!file) return false;
+      if (!beside && RV.phone()) { root.location.replace(RV.href(r.id, file.id, true)); return true; }
+      if (beside) { beside.update(r); return true; }
+      U.clear(list);
+      chips.classList.add('hidden');
+      // Slice S2's decision pane, once it is on the page, draws the rail itself (LabApprovals.reviewBeside, which calls
+      // LabReview.beside with its pane); until then the rail is today's request card.
+      var LA = root.LabApprovals;
+      if (LA && typeof LA.reviewBeside === 'function') {
+        var handle = LA.reviewBeside(list, r, file) || {};
+        beside = { update: handle.update || function () {}, destroy: handle.destroy || function () {} };
+        return true;
+      }
+      beside = RV.beside(list, r, file, {
+        rail: function (req) { return R.card(req, data.ctx, pageState, { now: Date.now(), onFile: RV.open, onAnswered: function () { load(); } }); },
+        onClose: function () { root.location.hash = RV.backHref(reviewReq); },
+      });
+      return true;
+    }
+
     function draw() {
       if (!data) return;
+      if (reviewReq && drawBeside()) return;
       var restore = UI.captureState(list);
       U.clear(list);
       var now = Date.now();
@@ -120,7 +151,7 @@
       var g = R.groups(data.requests, filter);
       var launches = R.filterLaunchApprovals(data.approvals, filter);
       var target = focusId;
-      function cardOf(r) { return R.card(r, ctx, pageState, { now: now, expand: r.id === target }); }
+      function cardOf(r) { return R.card(r, ctx, pageState, { now: now, expand: r.id === target, onFile: root.LabReview ? root.LabReview.open : null }); }
       if (data.error) list.appendChild(UI.errorBox(data.error));
       g.atOwner.forEach(function (r) { list.appendChild(cardOf(r)); });
       if (launches.length) list.appendChild(approvalList(launches, ctx, load));
@@ -181,7 +212,8 @@
     }
     drawChips();
     load();
-    return Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, load);
+    var stopWatch = Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, load);
+    return function () { if (typeof stopWatch === 'function') stopWatch(); if (beside) beside.destroy(); };
   }
 
   // --- kill switches ---

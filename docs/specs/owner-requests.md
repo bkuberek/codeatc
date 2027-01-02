@@ -219,7 +219,7 @@ The Approvals page (`#/approvals`) shows the requests that wait on the owner abo
 
 - its kind as a label (Decision, Approval, Check) and the question as its title;
 - the detail, rendered as safe markdown ([below](#rendering-the-detail)), cut after 12 lines with "Show more";
-- the files, inline, as the message views show attachments ([console-api.md](./console-api.md#web-ui)): an image as a picture, a markdown file rendered by the same renderer as the detail, plain text in a monospace block (its first 200 lines), an HTML artifact running in a sandboxed frame ([messaging.md](./messaging.md#html-artifacts)), and a PDF as a row with its name, size and Open, which downloads it;
+- the files as tiles, as the message views show attachments ([console-api.md](./console-api.md#web-ui)): each opens the artifact viewer ([messaging.md](./messaging.md#the-artifact-viewer)), on a desk beside the question with this card as the viewer's rail (`#/approvals?request=<id>&review=<file>`), and on a phone as the review page, the file above an **Answer…** bar that opens this card's comment and options in a sheet (`#/approvals/<id>/review/<file>`);
 - who asked: the asker's handle (a link to its session), role, provider (its label, `LabUI.providerBadge`, as everywhere a provider shows) and machine, and its project's chip (its slug in its colour, a link), or "No project" ([console-api.md](./console-api.md#web-ui), "Projects in the UI"); the handle has no colour of its own;
 - for an escalated request, "Escalated by `coordinator:<slug>`" with the note, or "Escalated by the console" with the reason;
 - when it was asked, and when it expires ("in 3 h");

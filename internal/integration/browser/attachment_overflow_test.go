@@ -14,12 +14,14 @@ import (
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// Long text must scroll inside the shared preview, without widening its card or page.
+// A file's tile stays inside its message card, and opened in the artifact viewer its long lines scroll inside the
+// viewer, without widening the page.
 func TestAttachmentPreviewOverflow(t *testing.T) {
 	browser := chromium(t)
 	w := newFilesWorld(t)
@@ -76,40 +78,50 @@ func TestAttachmentPreviewOverflow(t *testing.T) {
 							return err
 						})
 					}
-					if err := chromedp.Do(ctx, navigate, poll(`location.hash === `+jsString(view.path)), poll(`!!document.querySelector('pre.file-text') && document.fonts.status === 'loaded' && document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
+					if err := chromedp.Do(ctx, navigate, poll(`location.hash === `+jsString(view.path)), poll(`!!document.querySelector('.message .vw-card') && document.fonts.status === 'loaded' && document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
 						t.Fatal(err)
 					}
-					geometry, err := chromedp.Run(ctx, evaluate[string](`JSON.stringify((() => {
-      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message');
-      return {page:document.documentElement.scrollWidth, viewport:innerWidth, preview:preview.getBoundingClientRect().right, card:card.getBoundingClientRect().right,file:preview.closest(".file").getBoundingClientRect().right,scroll:preview.scrollWidth,client:preview.clientWidth,overflow:getComputedStyle(preview).overflowX};
-     })())`))
-					if err != nil {
-						t.Fatal(err)
+					// The file's tile stays inside its message card, and the page does not widen.
+					ok, err := chromedp.Run(ctx, evaluate[bool](`(() => {
+      const tile = document.querySelector('.message .vw-card'), card = tile.closest('.message');
+      return document.documentElement.scrollWidth <= innerWidth && tile.getBoundingClientRect().right <= card.getBoundingClientRect().right;
+     })()`))
+					if err != nil || !ok {
+						t.Fatalf("%s: the tile leaves its card (%v)", view.name, err)
 					}
 					if size == "phone" {
 						ok, err := chromedp.Run(ctx, evaluate[bool](`innerWidth === 390`))
 						if err != nil || !ok {
-							t.Fatalf("phone viewport widened: %s (%v)", geometry, err)
+							t.Fatalf("phone viewport widened (%v)", err)
 						}
 					}
-					ok, err := chromedp.Run(ctx, evaluate[bool](`(() => {
-      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message'), file = preview.closest('.file');
-      return document.documentElement.scrollWidth <= innerWidth && preview.getBoundingClientRect().right <= card.getBoundingClientRect().right && file.getBoundingClientRect().right <= card.getBoundingClientRect().right && (innerWidth > 390 || preview.scrollWidth > preview.clientWidth) && getComputedStyle(preview).overflowX === 'auto';
+					// Opened, the long lines scroll inside the viewer's lines, never the viewer or the page.
+					if _, err := chromedp.Run(ctx, evaluate[any](`__browserClick(document.querySelector('.message .vw-card'))`)); err != nil {
+						t.Fatal(err)
+					}
+					if err := chromedp.Do(ctx, poll(`document.querySelectorAll('dialog.vw-lightbox .vw-lines .vw-line').length === 13 && document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
+						t.Fatal(err)
+					}
+					geometry, err := chromedp.Run(ctx, evaluate[string](`JSON.stringify((() => {
+      const lines = document.querySelector('dialog.vw-lightbox .vw-lines'), box = lines.closest('dialog');
+      return {page:document.documentElement.scrollWidth, viewport:innerWidth, lines:lines.getBoundingClientRect().right, dialog:box.getBoundingClientRect().right, scroll:lines.scrollWidth, client:lines.clientWidth, overflow:getComputedStyle(lines).overflowX};
+     })())`))
+					if err != nil {
+						t.Fatal(err)
+					}
+					ok, err = chromedp.Run(ctx, evaluate[bool](`(() => {
+      const lines = document.querySelector('dialog.vw-lightbox .vw-lines'), box = lines.closest('dialog');
+      return document.documentElement.scrollWidth <= innerWidth && lines.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5 && box.getBoundingClientRect().right <= innerWidth + 0.5 && lines.scrollWidth > lines.clientWidth && getComputedStyle(lines).overflowX === 'auto';
      })()`))
 					if err != nil || !ok {
 						t.Fatalf("%s overflow: %s (%v)", view.name, geometry, err)
 					}
-					if size == "phone" {
-						if err := chromedp.Do(ctx, poll(`(() => {
- const preview = document.querySelector('pre.file-text');
- preview.scrollLeft = 100;
- return preview.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth;
+					if err := chromedp.Do(ctx, poll(`(() => {
+ const lines = document.querySelector('dialog.vw-lightbox .vw-lines');
+ lines.scrollLeft = 100;
+ return lines.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth;
  })()`)); err != nil {
-							t.Fatal(err)
-						}
-						if _, err := chromedp.Run(ctx, evaluate[any](`document.querySelector('pre.file-text').scrollLeft = 0`)); err != nil {
-							t.Fatal(err)
-						}
+						t.Fatal(err)
 					}
 					if shots := os.Getenv(EnvShots); shots != "" {
 						if err := os.MkdirAll(shots, 0o755); err != nil {
@@ -122,6 +134,9 @@ func TestAttachmentPreviewOverflow(t *testing.T) {
 						if err := os.WriteFile(filepath.Join(shots, "g23-"+view.name+"-"+size+"-"+scheme+".png"), png, 0o644); err != nil {
 							t.Fatal(err)
 						}
+					}
+					if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.WaitNotPresent(chromedp.CSS("dialog.vw-lightbox"))); err != nil {
+						t.Fatal(err)
 					}
 				}
 			})

@@ -148,11 +148,18 @@ func TestMessageFileDrawer(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(`!document.querySelector('dialog.file-drawer') && Math.abs(window.scrollY - window.messageScroll) < 2`)
-			wait(".attachments .md-file")
-			eval(`__browserClick(document.querySelector('.attachments .md-file'))`)
-			wait("dialog #user-content-owner-inbox")
-			check(`document.querySelector('dialog h2').textContent === 'drawer.md'`)
+			// The attached markdown file is a tile; the artifact viewer renders it, and its links open the drawer from there
+			// against the sender's directory (viewer.js, files.md "Links").
+			wait(".attachments .vw-card")
+			eval(`__browserClick(document.querySelector('.attachments .vw-card'))`)
+			wait("dialog.vw-lightbox .vw-doc .md-file")
+			eval(`__browserClick(document.querySelector('dialog.vw-lightbox .vw-doc .md-file'))`)
+			wait("dialog.file-drawer #user-content-owner-inbox")
+			check(`document.querySelector('dialog.file-drawer h2').textContent === 'drawer.md'`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.WaitNotPresent(chromedp.CSS("dialog.file-drawer"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.WaitNotPresent(chromedp.CSS("dialog.vw-lightbox"))); err != nil {
 				t.Fatal(err)
 			}
 		})

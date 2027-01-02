@@ -124,7 +124,7 @@ The Harbor coordinator plays a story in runs of about 150 seconds, with a pause 
 4. The coordinator merges and closes the item.
 5. At the end of the run every session of the run exits.
 
-Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks again in a run after the owner decided; a Tidewater worker asks the owner which retention window to use, with an HTML table attached, and acts on the answer; a Lumen worker waits on a permission prompt; and other workers, planners and the owner's own sessions work, idle, finish or are stopped. Most workers report steps, which differ by session and grow a step a round, short of done until they finish, so the [sessions radar](./console-api.md#the-radar) shows them at different distances; the coordinators, planners and the owner's sessions report none and are placed by their state.
+Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks again in a run after the owner decided; a Tidewater worker asks the owner which retention window to use, with a file of each type the [artifact viewer](./messaging.md#the-artifact-viewer) shows attached (an HTML table, a markdown note, a PNG chart and a PDF estimate), or whether a backfill may run, with the log of its dry run, and acts on the answer; a Lumen worker waits on a permission prompt; and other workers, planners and the owner's own sessions work, idle, finish or are stopped. Most workers report steps, which differ by session and grow a step a round, short of done until they finish, so the [sessions radar](./console-api.md#the-radar) shows them at different distances; the coordinators, planners and the owner's sessions report none and are placed by their state.
 
 ### Fleet feature fixtures
 

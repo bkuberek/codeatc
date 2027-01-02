@@ -101,6 +101,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+protocol.PathOwnerAttachments, m.postOwnerAttachments, console.Streaming())
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}", m.getOwnerAttachment, console.Streaming())
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}"+protocol.PathArtifactSuffix, m.getArtifact, console.Streaming())
+	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}"+protocol.PathViewSuffix, m.getView, console.Streaming())
 
 	r.Go(m.releaseLoop)
 	r.Go(m.sweepLoop)

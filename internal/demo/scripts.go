@@ -2,7 +2,6 @@ package demo
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -246,14 +245,11 @@ func workerAsksOwner(p *play) {
 		q := questions[round%len(questions)]
 		options := []string{"30 days", "90 days", "1 year"}
 		var files []string
-		if cwd := p.cwd(); round%2 == 0 && cwd != "" {
-			path := filepath.Join(cwd, "docs", "retention.html")
-			_ = os.MkdirAll(filepath.Dir(path), 0o755)
-			if os.WriteFile(path, []byte(retentionArtifact), 0o644) == nil {
-				files = append(files, path)
-			}
-		} else {
+		if round%2 != 0 {
 			options = []string{"Yes, now", "After 18:00", "On Saturday"}
+		}
+		if cwd := p.cwd(); cwd != "" {
+			files = askFiles(cwd, round%2 == 0)
 		}
 		p.tool("atc_ask", "Asking the coordinator: "+q.q)
 		var asked protocol.AskReply

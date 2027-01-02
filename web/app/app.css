@@ -543,15 +543,6 @@ body.offline-page { display: grid; place-items: center; min-height: 100vh; min-h
 .launch-options .dir-row input { flex: 1; min-width: 0; }
 .resumed-link { margin: 0.15rem 0 0; }
 
-/* files of a message or a request (files.js): a row of name, size and links, and under it what the type shows */
-.attachments.files { flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; max-width: 100%; }
-.file { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; max-width: 100%; }
-.file-head { min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.file-name { min-width: 0; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
-.file-actions { margin-left: auto; }
-.file-body { min-width: 0; max-width: 100%; margin-top: 8px; max-height: 32rem; overflow: auto; }
-.file-text { min-width: 0; max-width: 100%; margin: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.45 var(--font-mono); white-space: pre; overflow: auto; max-height: 28rem; }
-.file .thumb-link { margin-top: 8px; }
 /* an HTML artifact runs in this frame (messaging.md, "HTML artifacts"): sandboxed by attribute, so no style of the page reaches in */
 .artifact-frame { display: block; width: 100%; height: 480px; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 
@@ -616,7 +607,6 @@ a.md-link { color: var(--link); }
 @media (max-width: 520px) {
   .req-options { flex-direction: column; }
   .req-option { width: 100%; }
-  .file-actions { margin-left: 0; }
 }
 
 /* schedules (schedules.js): the list, the form and a schedule's page */
@@ -1350,10 +1340,6 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .conv-body { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; line-clamp: 12; overflow: hidden; }
 .conv-body.open { display: block; overflow: visible; }
 .conv-more { margin-top: 4px; }
-.conv-msg .thumb { width: 64px; height: 64px; }
-.conv-msg .file { padding: 6px 8px; }
-.conv-msg .file-body { max-height: 12rem; }
-.conv-msg .artifact-frame { height: 240px; }
 .conv-composer { display: grid; gap: 6px; }
 .conv-text, .bc-text { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; resize: vertical; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .conv-reply { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 10px; border-left: 3px solid var(--info); background: var(--panel-2); border-radius: var(--radius-xs); font-size: 13px; }
@@ -1411,3 +1397,153 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 .checkout-group { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
 .checkout-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .checkout-group-head h3 { margin: 0; }
+
+/* ===== Artifact viewer (proposal 0016, slice S3; viewer.js, review.js) =====
+   A file's tile, the viewer (bar, stage, the notes column left to slice S6), the lightbox, the file beside its
+   question on a desk, and the review page with its Answer bar on a phone. Every rule is under a vw- or rv- class and
+   built on the brand's tokens, so it follows the light and the dark theme. */
+:root { --vw-soft: color-mix(in srgb, var(--panel-2) 55%, var(--panel)); --vw-rail: 420px; }
+
+/* the tools of the bar: a segmented control, a chip, an icon button */
+.vw-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); max-width: 100%; overflow-x: auto; scrollbar-width: none; flex: none; }
+.vw-seg-btn { display: inline-flex; align-items: center; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; padding: 4px 11px; border-radius: 9px; cursor: pointer; white-space: nowrap; min-height: 28px; }
+.vw-seg-btn:hover { color: var(--ink); }
+.vw-seg-btn.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(11, 18, 32, .12), 0 0 0 1px var(--line); }
+.vw-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: 600; padding: 3px 11px; border-radius: 999px; cursor: pointer; min-height: 30px; flex: none; }
+.vw-chip:hover { color: var(--ink); border-color: var(--accent-line); }
+.vw-chip.on { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border-color: var(--accent-line); color: var(--ink); }
+.vw-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent; color: var(--ink-2); cursor: pointer; flex: none; text-decoration: none; }
+.vw-icon-btn:hover { background: var(--panel-2); color: var(--ink); }
+.vw-icon-btn .icon { width: 19px; height: 19px; }
+
+/* the type's tag */
+.vw-type { flex: none; font: 700 9.5px/1 var(--font-mono); letter-spacing: .04em; padding: 3px 5px; border-radius: 4px; background: var(--panel-2); color: var(--ink-2); }
+.vw-type-image { background: color-mix(in srgb, #7aa2ff 22%, var(--panel)); color: var(--info-ink); }
+.vw-type-pdf { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: var(--bad-ink); }
+.vw-type-html { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); color: var(--warn-ink); }
+.vw-type-markdown { background: color-mix(in srgb, var(--ok) 18%, var(--panel)); color: var(--ok-ink); }
+
+/* a file's tile */
+.vw-cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; min-width: 0; max-width: 100%; }
+.vw-card { display: flex; flex-direction: column; width: 220px; max-width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.vw-card:hover { border-color: var(--line-strong); box-shadow: var(--pop-shadow); transform: translateY(-1px); }
+.vw-card:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.vw-card.active { border-color: var(--accent-line); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+.vw-card.small { width: 168px; }
+.vw-thumb { position: relative; display: block; height: 124px; background: var(--panel-2); overflow: hidden; border-bottom: 1px solid var(--line); }
+.vw-card.small .vw-thumb { height: 96px; }
+.vw-thumb img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: top center; background: color-mix(in srgb, var(--panel-2) 70%, #fff); }
+.vw-thumb-frame { position: absolute; top: 0; left: 0; width: 400%; height: 400%; border: 0; transform: scale(.25); transform-origin: 0 0; pointer-events: none; background: #fff; }
+.vw-thumb-text { display: block; padding: 10px 12px; font: 10px/1.5 var(--font-mono); color: var(--ink-2); white-space: pre; overflow: hidden; height: 100%; background: var(--panel); }
+.vw-thumb-markdown .vw-thumb-text { font-family: var(--font-body); font-size: 10.5px; white-space: pre-wrap; }
+.vw-thumb-glyph { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; height: 100%; color: var(--muted); font-size: 12px; background: repeating-linear-gradient(135deg, var(--panel-2) 0 10px, color-mix(in srgb, var(--panel-2) 60%, var(--panel)) 10px 20px); }
+.vw-thumb-glyph .icon { width: 26px; height: 26px; }
+.vw-card-meta { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 10px; min-width: 0; }
+.vw-card-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.vw-card-file { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-card-sub { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11.5px; }
+.vw-ver { font-weight: 700; color: var(--info-ink); }
+
+/* the viewer: the bar over the stage, and the notes column (slice S6) at its right when it is drawn */
+.vw-viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 auto; background: var(--vw-soft); }
+.vw-bar { display: flex; align-items: center; gap: 10px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+.vw-bar-name { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 260px; }
+.vw-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.vw-meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vw-bar-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vw-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.vw-body:has(> .vw-notes:not([hidden])) { grid-template-columns: minmax(0, 1fr) 300px; }
+.vw-notes { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+.vw-stage { overflow: auto; min-height: 0; padding: 28px; display: flex; flex-direction: column; align-items: center; gap: 22px; outline: none;
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 0) 0 0 / 18px 18px; }
+.vw-surface { position: relative; display: block; max-width: 100%; box-shadow: 0 10px 40px -18px rgba(11, 18, 32, .45), 0 0 0 1px var(--line); border-radius: 6px; background: #fff; flex: none; }
+.vw-surface > img { display: block; max-width: 100%; height: auto; border-radius: 6px; user-select: none; }
+.vw-stage.zoom-fit .vw-surface > img { max-height: calc(100dvh - 240px); width: auto; }
+.vw-stage.zoom-100 { align-items: flex-start; }
+.vw-stage.zoom-100 .vw-surface, .vw-stage.zoom-100 .vw-surface > img { max-width: none; max-height: none; }
+.vw-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; width: 100%; }
+.vw-figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vw-figure figcaption { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.vw-figure.current figcaption { color: var(--ink); }
+.vw-figure img { width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--line); background: #fff; }
+.vw-stage-pdf { padding: 0; }
+.vw-pdf { flex: 1 1 auto; width: 100%; min-height: 480px; border: 0; background: var(--panel-2); }
+.vw-stage-html { padding: 18px; }
+.vw-device { flex: 1 1 auto; display: flex; justify-content: center; width: 100%; min-height: 520px; }
+.vw-html { border: 0; background: #fff; width: 100%; height: 100%; min-height: 520px; border-radius: 8px; box-shadow: 0 10px 40px -18px rgba(11, 18, 32, .45), 0 0 0 1px var(--line); }
+.vw-device-tablet .vw-html { width: 768px; max-width: 100%; }
+.vw-device-phone .vw-html { width: 390px; max-width: 100%; border-radius: 28px; box-shadow: 0 0 0 10px var(--ink-900), 0 10px 40px -10px rgba(0, 0, 0, .5); }
+.vw-doc { width: min(100%, 760px); background: var(--panel); border-radius: 10px; padding: 32px 40px; box-shadow: 0 10px 40px -22px rgba(11, 18, 32, .45), 0 0 0 1px var(--line); font-size: 15px; line-height: 1.65; color: var(--ink); flex: none; }
+.vw-doc .md { font-size: 15px; line-height: 1.65; }
+.vw-doc .md > .md-heading:first-child { font-size: 22px; margin-bottom: 10px; color: var(--ink); }
+.vw-lines { width: min(100%, 880px); background: var(--panel); border-radius: 10px; padding: 12px 0; box-shadow: 0 0 0 1px var(--line); font: 12.5px/1.75 var(--font-mono); overflow-x: auto; flex: none; max-width: 100%; }
+.vw-line { display: grid; grid-template-columns: 52px max-content; min-width: 0; }
+.vw-line code { white-space: pre; padding-right: 16px; font: inherit; color: var(--ink); background: none; }
+.vw-ln { color: var(--muted); text-align: right; padding-right: 14px; user-select: none; }
+.vw-lines .note, .vw-doc .note { padding: 8px 16px 0; }
+.vw-other { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; color: var(--muted); }
+.vw-other .vw-thumb-glyph { width: 160px; height: 120px; border-radius: 12px; }
+.vw-failed { margin: auto; color: var(--muted); }
+
+/* the lightbox: the viewer over the page, at the window's size; Full screen gives it the whole window */
+.vw-lightbox { width: min(1400px, 96vw); height: min(920px, 92dvh); max-width: none; max-height: none; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow); }
+.vw-lightbox[open] { display: flex; }
+.vw-lightbox.full { width: 100vw; height: 100dvh; border-radius: 0; }
+.vw-lightbox::backdrop { background: rgba(7, 11, 20, .62); backdrop-filter: blur(3px); }
+.vw-lightbox .vw-stage.zoom-fit .vw-surface > img { max-height: calc(min(920px, 92dvh) - 130px); }
+.vw-lightbox.full .vw-stage.zoom-fit .vw-surface > img { max-height: calc(100dvh - 130px); }
+
+/* a request's file beside its question (desk): the viewer at the left, the decision as a rail at the right */
+.rv-beside { display: grid; grid-template-columns: minmax(0, 1fr) var(--vw-rail); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); box-shadow: var(--card-shadow);
+  height: calc(100dvh - var(--topbar-h) - var(--safe-top) - 150px); min-height: 560px; }
+.rv-beside.full { position: fixed; inset: calc(var(--topbar-h) + var(--safe-top)) 0 0 0; z-index: 15; border-radius: 0; border: 0; height: auto; min-height: 0; }
+.rv-doc { min-width: 0; min-height: 0; display: flex; }
+.rv-doc .vw-stage.zoom-fit .vw-surface > img { max-height: calc(100dvh - var(--topbar-h) - 260px); }
+.rv-rail { min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+.rv-rail .request-card { margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 20px 22px; min-height: 100%; display: flex; flex-direction: column; gap: 4px; }
+.rv-rail .request-card.needs-answer { border-left: 0; }
+.rv-rail .request-card > header { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.rv-rail .request-card .req-title { flex: none; font-family: var(--font-display); font-size: 22px; line-height: 1.25; display: block; }
+.rv-rail .request-card .vw-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.rv-rail .request-card .vw-thumb { height: 72px; }
+.rv-rail .request-card .vw-card-meta { padding: 6px 8px 7px; }
+.rv-rail .request-card .vw-card-file { font-size: 12px; }
+.rv-rail .request-card .vw-card.active { border-color: var(--accent-line); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+.rv-rail .request-card .vw-card { width: auto; }
+.rv-rail .req-answer { margin-top: auto; position: sticky; bottom: 0; padding: 14px 22px 20px; margin-left: -22px; margin-right: -22px; margin-bottom: -20px; border-top: 1px solid var(--line); background: var(--panel); }
+.rv-rail .req-options { flex-direction: column; }
+.rv-rail .req-option { width: 100%; justify-content: flex-start; }
+
+/* the review page (phone): the file over a sticky Answer bar */
+.rv-page { display: flex; flex-direction: column; margin: -10px calc(-1 * max(var(--gutter), var(--safe-left))) 0; height: calc(100dvh - var(--topbar-h) - var(--safe-top) - var(--tabbar-h) - var(--safe-bottom)); min-height: 420px; }
+.rv-page .vw-viewer { flex: 1 1 auto; }
+.rv-answer-bar { flex: none; padding: 10px 16px; background: color-mix(in srgb, var(--bar) 92%, transparent); backdrop-filter: blur(12px); border-top: 1px solid var(--line); display: flex; }
+.rv-answer { flex: 1; min-height: 46px; font-size: 16px; }
+.rv-sheet { padding: 2px 16px 16px; }
+.rv-sheet-dialog:focus { outline: none; }
+.rv-sheet .request-card { margin: 0; border: 0; padding: 0; box-shadow: none; background: transparent; }
+.rv-sheet .request-card > header { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rv-sheet .request-card .req-title { flex: none; font-family: var(--font-display); font-size: 19px; line-height: 1.3; }
+.rv-sheet .request-card.needs-answer { border-left: 0; }
+.rv-sheet .req-options { flex-direction: column; }
+.rv-sheet .req-option { width: 100%; }
+body.rv-full { overflow: hidden; }
+
+@media (max-width: 1100px) { :root { --vw-rail: 360px; } }
+@media (max-width: 720px) {
+  .vw-cards { flex-direction: column; }
+  .vw-card, .vw-card.small { width: 100%; flex-direction: row; }
+  .vw-card .vw-thumb { width: 96px; height: 76px; border-bottom: 0; border-right: 1px solid var(--line); flex: none; }
+  .vw-card-meta { justify-content: center; }
+  .vw-bar { padding: 10px 12px; gap: 8px; }
+  .vw-bar-name { flex: 1 1 100%; }
+  .vw-meta { display: none; }
+  .vw-stage { padding: 16px 12px; }
+  .vw-doc { padding: 20px 18px; }
+  .vw-compare { grid-template-columns: minmax(0, 1fr); }
+  .vw-stage.zoom-fit .vw-surface > img { max-height: none; }
+  .vw-lightbox, .vw-lightbox.full { width: 100vw; height: 100dvh; border-radius: 0; }
+  .vw-lightbox .vw-bar [aria-label="Full screen"], .vw-lightbox .vw-bar [aria-label="Leave full screen"] { display: none; }
+  .vw-lightbox .vw-body:has(> .vw-notes:not([hidden])), .rv-page .vw-body:has(> .vw-notes:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .rv-beside { display: block; height: auto; }
+}

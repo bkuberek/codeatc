@@ -299,6 +299,22 @@ func (m *Module) getArtifact(w http.ResponseWriter, r *http.Request, _ console.O
 	return m.serve(w, r, a, headers)
 }
 
+// getView serves a PDF or an image for showing inline in the artifact viewer's frame, under ViewPolicy's sandbox
+// (messaging.md, "The artifact viewer"). Any other type is not found here: text is read from getOwnerAttachment and
+// drawn by the UI, HTML runs only at getArtifact.
+func (m *Module) getView(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+	a, err := m.st.GetAttachment(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if !protocol.IsViewable(a.MediaType) {
+		return store.ErrNotFound
+	}
+	headers := console.ViewHeaders(a.Filename)
+	headers["Cache-Control"] = "private, max-age=86400, immutable"
+	return m.serve(w, r, a, headers)
+}
+
 // getMachineAttachment serves a file of a message to a session of the machine, and nothing else.
 func (m *Module) getMachineAttachment(w http.ResponseWriter, r *http.Request, machine store.Machine) error {
 	a, err := m.st.MachineAttachment(r.Context(), r.PathValue("attachment_id"), machine.ID)

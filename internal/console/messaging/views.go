@@ -87,12 +87,18 @@ type AttachmentView struct {
 	URL string `json:"url"`
 	// ArtifactURL is the route that runs an HTML file in its sandbox (messaging.md, "HTML artifacts").
 	ArtifactURL string `json:"artifact_url,omitempty"`
+	// ViewURL is the route that shows a PDF or an image inline in the artifact viewer (messaging.md, "The artifact
+	// viewer").
+	ViewURL string `json:"view_url,omitempty"`
 }
 
 func attachmentView(a store.Attachment) AttachmentView {
 	v := AttachmentView{SourcePath: a.SourcePath, Attachment: attachmentOf(a), URL: protocol.PathOwnerAttachments + "/" + a.ID}
 	if a.MediaType == protocol.MediaHTML {
 		v.ArtifactURL = v.URL + protocol.PathArtifactSuffix
+	}
+	if protocol.IsViewable(a.MediaType) {
+		v.ViewURL = v.URL + protocol.PathViewSuffix
 	}
 	return v
 }

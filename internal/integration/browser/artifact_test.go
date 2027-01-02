@@ -215,6 +215,7 @@ type world struct {
 	rec      *recorder
 	request  string
 	artifact string
+	dataDir  string // where the console keeps its files
 }
 
 func newWorld(t *testing.T, extra ...console.Module) *world {
@@ -256,7 +257,7 @@ func newWorld(t *testing.T, extra ...console.Module) *world {
 	srv := &http.Server{Handler: rec, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close(); con.Close() })
-	w := &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}
+	w := &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec, dataDir: dataDir}
 	w.seed(dataDir)
 	return w
 }
@@ -355,8 +356,9 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 	}
 	mark := w.rec.count()
 
-	// The request's card on the Approvals page, with the probe in its sandboxed frame.
-	page := w.base + "/#/approvals?request=" + w.request
+	// The request's file beside its card on the Approvals page, the probe running in the artifact viewer's sandboxed
+	// frame (messaging.md, "The artifact viewer"); the tile's preview beside it runs no script.
+	page := w.base + "/#/approvals?request=" + w.request + "&review=" + w.artifact
 	if err := chromedp.Do(ctx, chromedp.Navigate(page), chromedp.WaitVisible(chromedp.CSS(`iframe[sandbox="allow-scripts"]`))); err != nil {
 		t.Fatalf("the card's frame: %v", err)
 	}
@@ -456,7 +458,8 @@ func (w *world) frameResults(ctx context.Context) map[string]outcome {
 			t.Fatal(err)
 		}
 		for _, info := range infos {
-			if info.Type == "iframe" && strings.Contains(info.URL, protocol.PathArtifactSuffix) {
+			// A tile's preview (#preview) runs no script; the probe runs in the viewer's frame.
+			if info.Type == "iframe" && strings.Contains(info.URL, protocol.PathArtifactSuffix) && !strings.HasSuffix(info.URL, "#preview") {
 				return w.readTarget(ctx, info)
 			}
 		}

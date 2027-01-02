@@ -54,6 +54,7 @@ type FileView struct {
 	protocol.Attachment
 	URL         string `json:"url"`
 	ArtifactURL string `json:"artifact_url,omitempty"`
+	ViewURL     string `json:"view_url,omitempty"`
 }
 
 // View is a request as the owner's browser reads it (owner-requests.md, "Routes"). Times are epoch milliseconds.
@@ -284,6 +285,9 @@ func (m *Module) views(ctx context.Context, rows []store.Request) ([]View, error
 			}
 			if a.MediaType == protocol.MediaHTML {
 				fv.ArtifactURL = fv.URL + protocol.PathArtifactSuffix
+			}
+			if protocol.IsViewable(a.MediaType) {
+				fv.ViewURL = fv.URL + protocol.PathViewSuffix
 			}
 			v.Attachments = append(v.Attachments, fv)
 		}

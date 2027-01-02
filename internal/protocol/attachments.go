@@ -90,6 +90,9 @@ func MediaTypeOf(head []byte, name string) (string, bool) {
 // IsImage says whether a media type is one of the image types, which the browser shows inline.
 func IsImage(media string) bool { return strings.HasPrefix(media, "image/") }
 
+// IsViewable says whether a file has the view route (PathViewSuffix): a PDF or an image.
+func IsViewable(media string) bool { return media == MediaPDF || IsImage(media) }
+
 // heifBrands are the major brands of the ISO base media file format that are HEIF still images.
 var heifBrands = []string{"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"}
 

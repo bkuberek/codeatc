@@ -29,3 +29,17 @@ func ArtifactHeaders(filename string) map[string]string {
 		"X-Content-Type-Options":       "nosniff",
 	}
 }
+
+// ViewPolicy is the policy of a PDF or an image that the artifact viewer shows inline (messaging.md, "The artifact
+// viewer"): a sandbox without scripts, so the document's origin is opaque and nothing it holds runs, no fetch of any
+// kind, and framed only by the console's own page. Chrome draws a PDF under this header but refuses one in an
+// <iframe sandbox>, so the UI frames the route without the attribute and the header alone sandboxes the document.
+const ViewPolicy = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+
+// ViewHeaders are the headers of a PDF or an image served for showing inline (the attachment view route), but for
+// Cache-Control: ArtifactHeaders with ViewPolicy in place of ArtifactPolicy, so the isolation headers cannot drift.
+func ViewHeaders(filename string) map[string]string {
+	h := ArtifactHeaders(filename)
+	h["Content-Security-Policy"] = ViewPolicy
+	return h
+}

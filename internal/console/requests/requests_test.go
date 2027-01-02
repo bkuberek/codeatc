@@ -460,6 +460,99 @@ func TestTheArtifactRoute(t *testing.T) {
 	}
 }
 
+// The view route shows a PDF or an image inline under the view sandbox, framed only by the console, and nothing else:
+// text, markdown and HTML are 404, and a request's view carries view_url for exactly those files (messaging.md, "The
+// artifact viewer").
+func TestTheViewRoute(t *testing.T) {
+	r := newRig(t)
+	tm := newTeam(r)
+	pdf := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
+	files := map[string][]protocol.Attachment{}
+	for name, body := range map[string][]byte{
+		"report.pdf": pdf, "shot.png": png, "notes.txt": []byte("plain\n"), "spec.md": []byte("# Spec\n"),
+		"proto.html": []byte("<!DOCTYPE html><html><body>x</body></html>"),
+	} {
+		files[name] = tm.m.upload(tm.m.from(tm.worker), map[string][]byte{name: body})
+	}
+	want := map[string]string{
+		"Content-Security-Policy":      "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+		"X-Content-Type-Options":       "nosniff",
+		"Cross-Origin-Resource-Policy": "same-origin",
+		"Referrer-Policy":              "no-referrer",
+		"Permissions-Policy":           "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=(), clipboard-read=()",
+		"Cache-Control":                "private, max-age=86400, immutable",
+	}
+	for name, media := range map[string]string{"report.pdf": protocol.MediaPDF, "shot.png": protocol.MediaPNG} {
+		a := files[name][0]
+		got := r.owner.get(protocol.PathOwnerAttachments + "/" + a.ID + protocol.PathViewSuffix)
+		if got.StatusCode != http.StatusOK || got.Header.Get("Content-Type") != media {
+			t.Fatalf("%s view = %d %q", name, got.StatusCode, got.Header.Get("Content-Type"))
+		}
+		if cd := got.Header.Get("Content-Disposition"); cd != "inline; filename="+name {
+			t.Errorf("%s Content-Disposition = %q", name, cd)
+		}
+		for k, v := range want {
+			if got.Header.Get(k) != v {
+				t.Errorf("%s %s = %q, want %q", name, k, got.Header.Get(k), v)
+			}
+		}
+	}
+	for _, name := range []string{"notes.txt", "spec.md", "proto.html"} {
+		if got := r.owner.get(protocol.PathOwnerAttachments + "/" + files[name][0].ID + protocol.PathViewSuffix); got.StatusCode != http.StatusNotFound {
+			t.Errorf("%s view = %d, want 404", name, got.StatusCode)
+		}
+	}
+	// A PDF still downloads from its own route, under the policy that frames nothing.
+	download := r.owner.get(protocol.PathOwnerAttachments + "/" + files["report.pdf"][0].ID)
+	if !strings.HasPrefix(download.Header.Get("Content-Disposition"), "attachment") ||
+		!strings.Contains(download.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("the download's headers = %v", download.Header)
+	}
+	// Without the owner's session the route is refused like every file's.
+	anon, err := http.Get(r.srv.URL + protocol.PathOwnerAttachments + "/" + files["report.pdf"][0].ID + protocol.PathViewSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = anon.Body.Close()
+	if anon.StatusCode != http.StatusUnauthorized && anon.StatusCode != http.StatusForbidden {
+		t.Errorf("anonymous view = %d, want a refusal", anon.StatusCode)
+	}
+
+	// The request that carries them names the view route of the PDF and the image only.
+	a := ask("Which report?")
+	for _, name := range []string{"report.pdf", "shot.png", "notes.txt", "proto.html"} {
+		a.Attachments = append(a.Attachments, files[name][0].ID)
+	}
+	asked, err := tm.m.ask(tm.m.from(tm.worker), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Request struct {
+			Attachments []struct {
+				Filename    string `json:"filename"`
+				URL         string `json:"url"`
+				ViewURL     string `json:"view_url"`
+				ArtifactURL string `json:"artifact_url"`
+			} `json:"attachments"`
+		} `json:"request"`
+	}
+	r.owner.get(protocol.PathRequests+"/"+asked.RequestID).json(t, &view)
+	if len(view.Request.Attachments) != 4 {
+		t.Fatalf("attachments = %+v", view.Request.Attachments)
+	}
+	for _, f := range view.Request.Attachments {
+		wantView := ""
+		if f.Filename == "report.pdf" || f.Filename == "shot.png" {
+			wantView = f.URL + protocol.PathViewSuffix
+		}
+		if f.ViewURL != wantView {
+			t.Errorf("%s view_url = %q, want %q", f.Filename, f.ViewURL, wantView)
+		}
+	}
+}
+
 // The owner's plain Reply to an open request's message reaches the asker as a message, and leaves the message
 // waiting: only one of the request's options answers it (owner-requests.md, "Settling the request's messages"). The
 // request is then answered as before, its asker and coordinator are told, and the outcome settles the message.
