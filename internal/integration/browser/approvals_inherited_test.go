@@ -36,7 +36,7 @@ func TestApprovalOfARoleLaunchNamesTheStreamItInherits(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.machine = m
-	w.world.beat(m, 40<<30, true)
+	w.beat(m, 40<<30, true)
 	if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
 		t.Fatal(err)
 	}
