@@ -72,7 +72,7 @@ func (a *applier) tellLaunchFailure(ctx context.Context, tx *store.Tx, s store.S
 	if p.Detail != "" {
 		body += ": " + p.Detail
 	}
-	_, err = a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID}, body)
+	_, err = a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID, Class: store.ClassWake}, body)
 	return err
 }
 
@@ -97,7 +97,7 @@ func (a *applier) tellUnrequestedEnd(ctx context.Context, tx *store.Tx, s store.
 		if tail := strings.TrimSpace(p.ScreenTail); tail != "" {
 			body += "\n\nThe last lines of its pane:\n" + tail
 		}
-		if _, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID}, body); err != nil {
+		if _, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID, Class: store.ClassWake}, body); err != nil {
 			return err
 		}
 	case err != nil && !errors.Is(err, store.ErrNotFound):

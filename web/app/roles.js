@@ -88,7 +88,7 @@
     }
     var next = {
       name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
-      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), machine: v.machine === 'choose' ? '' : String(v.machine || ''),
+      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), tier: String(v.tier || ''), machine: v.machine === 'choose' ? '' : String(v.machine || ''),
       machine_choice: v.machine === 'choose' ? 'choose' : 'configured',
       coordinator_chooses: false,
       max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
@@ -101,6 +101,7 @@
       next.provider = 'other';
       next.model = '';
       next.effort = '';
+      next.tier = '';
       next.coordinator_chooses = true;
     }
     Object.keys(next).forEach(function (k) {
@@ -108,6 +109,7 @@
       if (r && k === 'coordinator_chooses') current = !!current;
       if (r && k === 'machine_choice') current = current || 'configured';
       if (r && k === 'effort') current = current || '';
+      if (r && k === 'tier') current = current || '';
       if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
     });
     return body;
@@ -146,9 +148,64 @@
     return line.charAt(0).toUpperCase() + line.slice(1);
   }
 
+  var TIER_NAMES = { light: 'Light', standard: 'Standard', deep: 'Deep' };
+
+  // reviewTier says at what tier a launch of the role for the session lane runs when the owner names no tier
+  // (coordinators.md, "Review sizing"): sized is the lane's tier when the project sizes reviews and the role is its
+  // reviewer at a tier (one the coordinator chooses for, or bound to a tier), and text is the start dialog's hint.
+  function reviewTier(p, r, lane) {
+    var sizing = !!(p && p.economy && p.economy.review_sizing) && !!r.reviews;
+    if (sizing && !r.coordinator_chooses && !r.tier) {
+      return { sized: '', text: 'It binds its own model and effort, so it keeps them whatever the work\u2019s tier.' };
+    }
+    if (sizing && lane && TIER_NAMES[lane.tier]) {
+      return { sized: lane.tier, text: 'Reviews are sized to the work: it runs at ' + TIER_NAMES[lane.tier] + ', the tier of ' + (lane.handle || lane.lane_id) + ', unless you pick a tier here.' };
+    }
+    if (sizing) {
+      return { sized: '', text: 'Reviews are sized to the work: for a session that ran at a tier, it runs at that session\u2019s tier unless you pick one here.' + (r.tier ? ' Otherwise its own tier, ' + (TIER_NAMES[r.tier] || r.tier) + '.' : '') };
+    }
+    return { sized: '', text: r.tier ? 'Blank: its own tier, ' + (TIER_NAMES[r.tier] || r.tier) + '.' : 'Blank: its own model and effort.' };
+  }
+
+  // standingStreams are the project's streams with a standing coordinator of their own, in their order (coordinators.md,
+  // "Streams").
+  function standingStreams(p) {
+    return (p.streams || []).filter(function (s) { return s.lead === 'standing'; });
+  }
+
+  // streamRunning says the stream names a coordinator that has not ended.
+  function streamRunning(s) {
+    return !!s.coordinator_lane_id && !!s.state && s.state !== 'ended';
+  }
+
+  // streamActions says what a stream coordinator's card offers (roles.md, "UI"): Start (Restart once a coordinator the
+  // console launched ended) and Adopt while none runs and the project allows standing coordinators, Release while the
+  // stream names one, and Message while it runs.
+  function streamActions(s, allowed) {
+    var running = streamRunning(s);
+    var out = [];
+    if (!running && allowed) {
+      out.push(s.coordinator_lane_id && !s.coordinator_adopted ? 'restart' : 'start');
+      out.push('adopt');
+    }
+    if (s.coordinator_lane_id) out.push('release');
+    if (running) out.push('message');
+    return out;
+  }
+
+  // streamCandidates are the sessions the owner may make a stream's coordinator: live workers and sessions of the
+  // owner's, of the stream or of none.
+  function streamCandidates(s, sessions) {
+    return (sessions || []).filter(function (x) {
+      return x.state !== 'pending' && x.state !== 'ended' && (x.role === 'worker' || x.role === 'driven') && (!x.stream || x.stream.slug === s.slug);
+    });
+  }
+
   var X = {
+    reviewTier: reviewTier,
     templates: templates, homeOptions: homeOptions, homeKind: homeKind, roleBody: roleBody, liveSessions: liveSessions,
     actions: actions, summary: summary, providerChoice: providerChoice, CHOOSES: CHOOSES, RESERVED: RESERVED,
+    standingStreams: standingStreams, streamActions: streamActions, streamCandidates: streamCandidates,
   };
 
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -178,7 +235,7 @@
       var off = provider.value === CHOOSES;
       var form = provider.closest && provider.closest('form');
       if (!form) return;
-      ['model', 'effort'].forEach(function (n) {
+      ['model', 'effort', 'tier'].forEach(function (n) {
         var c = form.querySelector('[name="' + n + '"]');
         var f = c && c.closest('.field');
         if (f) f.style.display = off ? 'none' : '';
@@ -202,6 +259,9 @@
       { name: 'provider', label: 'Provider', type: 'custom', node: provider, get: function () { return provider.value; } },
       root.LabLaunch.modelField(providerChoice(v), v.model),
       root.LabLaunch.effortField(providerChoice(v), v.effort),
+      { name: 'tier', label: 'Tier', type: 'select', value: v.tier || '', options: [['', 'None: its own model and effort'], ['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']],
+        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Models and tiers); a model or effort above wins.' +
+          (p.economy && p.economy.review_sizing ? ' The project\u2019s reviewer at a tier, or one the coordinator chooses for, runs at the tier of the work it reviews instead (Settings, Models and tiers, Reviews), unless its launch names one.' : '') },
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_choice === 'choose' ? 'choose' : (v.machine_id || ''), options: [['', 'The coordinator’s machine'], ['choose', 'Coordinator chooses']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },
@@ -263,8 +323,26 @@
     if (r.lifecycle === 'on_demand') {
       fields.push(root.LabLaunch.queueSection());
       var others = (sessions || []).filter(function (s) { return s.state !== 'ended' && s.role !== r.slug; });
-      fields.push({ name: 'for_lane', label: 'For the session', type: 'select', value: '', options: [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })),
+      var laneOf = function (v) { return others.filter(function (s) { return (s.handle || s.lane_id) === v; })[0] || null; };
+      var forLane = h('select', { name: 'for_lane' }, [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })).map(function (o) {
+        return h('option', { value: o[0], text: o[1] });
+      }));
+      var tierHint = h('span', { class: 'help', 'data-review-tier': '' });
+      var tier = h('select', { name: 'tier' });
+      var syncTier = function () {
+        var at = reviewTier(p, r, laneOf(forLane.value));
+        var keep = tier.value;
+        tier.replaceChildren.apply(tier, [['', at.sized ? 'The work\u2019s tier: ' + TIER_NAMES[at.sized] : (r.tier ? 'Its own: ' + (TIER_NAMES[r.tier] || r.tier) : 'Its own model and effort')]]
+          .concat([['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']]).map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+        tier.value = keep;
+        tierHint.textContent = at.text;
+        tierHint.dataset.reviewTier = at.sized;
+      };
+      forLane.addEventListener('change', syncTier);
+      syncTier();
+      fields.push({ name: 'for_lane', label: 'For the session', type: 'custom', node: forLane, labelFor: forLane, get: function () { return forLane.value; },
         help: 'The session whose work it serves, such as the worker whose review target it reviews. The provider other is the one that session is not.' });
+      fields.push({ name: 'tier', label: 'Tier', type: 'custom', node: h('div', { class: 'field-stack' }, tier, tierHint), labelFor: tier, get: function () { return tier.value; } });
     }
     var verb = r.lifecycle === 'standing' ? (restart ? 'Restart' : 'Start') : 'Launch';
     return UI.form({
@@ -277,6 +355,7 @@
         if (v.prompt.trim()) body.prompt = v.prompt;
         if (v.name.trim()) body.name = v.name.trim();
         if (v.for_lane) body.for_lane = v.for_lane;
+        if (v.tier) body.tier = v.tier;
         if (v.launch_queue && v.launch_queue.queue) { body.queue = true; body.ttl = v.launch_queue.ttl; }
         return root.LabOverride.attempt(function (override) {
           var req = Object.assign({}, body);
@@ -373,8 +452,100 @@
       h('div', { class: 'btn-row wrap' }, buttons));
   }
 
-  // panel is the Roles panel: the coordinator's card (coordinator, the Coordinator panel's content), then a card per
-  // role, and Add role.
+  // streamStartDialog starts a standing stream's coordinator, or restarts the ended one the console launched, with an
+  // opening prompt of the owner's choice: the stream coordinator's brief when the field is left as it is.
+  function streamStartDialog(p, s, restart) {
+    var verb = restart ? 'Restart' : 'Start';
+    return UI.form({
+      title: verb + ' the coordinator of ' + s.name,
+      submit: verb,
+      intro: 'It runs on the project’s coordinator machine, in the checkout of its home repository, with the project’s coordinator provider and model; ' + s.address + ' reaches it.',
+      fields: [
+        { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: '', placeholder: restart ? 'Blank: the prompt of its last generation' : 'Blank: the stream coordinator’s brief',
+          help: restart ? 'A restart repeats its last prompt when blank.' : 'Blank sends the stream coordinator’s brief, rendered from the project and the stream.' },
+        { name: 'name', label: 'Session name', value: '', placeholder: p.slug + '-' + s.slug + '-coordinator', help: 'Blank: its handle.' },
+      ],
+      onSubmit: function (v) {
+        var body = {};
+        if (v.prompt.trim()) body.prompt = v.prompt;
+        if (v.name.trim()) body.name = v.name.trim();
+        return root.LabOverride.attempt(function (override) {
+          var req = Object.assign({}, body);
+          if (override) req.override = true;
+          return API.startStream(p.id, s.id, req);
+        }, function (desc) { return root.LabOverride.ask(desc, verb + ' anyway', false); }, verb.toLowerCase() + ' it');
+      },
+    }).then(function (res) { if (res) UI.toast('The coordinator of ' + s.name + ' requested.'); return res; });
+  }
+
+  // streamAdoptDialog makes one of the project's live sessions the stream's coordinator, with a brief the owner may
+  // fill from the stream coordinator's brief and edit.
+  function streamAdoptDialog(p, s, sessions) {
+    var candidates = streamCandidates(s, sessions);
+    if (!candidates.length) {
+      return UI.notice('No session to adopt', h('p', { class: 'note', text: 'The project has no live worker or session of yours, of this stream or of none, to make the coordinator of ' + s.name + '. Start one instead.' }));
+    }
+    var lane = h('select', { 'aria-label': 'Session' }, candidates.map(function (x) {
+      return h('option', { value: x.lane_id, text: U.sessionName(x) + ' · ' + x.machine_name + ' · ' + x.provider + ' · ' + x.role });
+    }));
+    var brief = h('textarea', { rows: 6, spellcheck: 'false', class: 'brief-text', 'aria-label': 'Brief' });
+    var fill = UI.action('button', { class: 'link-btn', type: 'button', text: 'Fill with the stream coordinator’s brief', onclick: function () {
+      return UI.run(API.streamBrief(p.id, s.id, lane.value)).then(function (r) { if (r) brief.value = r.brief || ''; });
+    } });
+    return UI.form({
+      title: 'Adopt a session as the coordinator of ' + s.name,
+      submit: 'Adopt',
+      intro: 'It keeps running where it runs; ' + s.address + ' reaches it, its launches go into the stream, and the console does not restart it if it ends.',
+      fields: [
+        { name: 'lane', label: 'Session', type: 'custom', node: lane, get: function () { return lane.value; } },
+        { name: 'brief', label: 'Send it a brief as your message', type: 'custom', node: h('div', null, brief, fill), get: function () { return brief.value.trim(); }, help: 'Blank sends nothing.' },
+      ],
+      onSubmit: function (v) { return API.adoptStream(p.id, s.id, v.lane, v.brief); },
+    }).then(function (res) { if (res) UI.toast('Adopted as the coordinator of ' + s.name + '.'); return res; });
+  }
+
+  function confirmStreamRelease(p, s) {
+    return UI.form({
+      title: 'Release the coordinator of ' + s.name,
+      submit: 'Release',
+      intro: 'Its session stops being the stream’s coordinator and keeps running in its earlier role, in the stream. The project’s coordinator handles the stream until you start or adopt another.',
+      onSubmit: function () { return API.releaseStream(p.id, s.id); },
+    });
+  }
+
+  // streamCard draws a standing stream's coordinator, after the project's coordinator (roles.md, "UI").
+  function streamCard(p, s, sessions, reload) {
+    function after(promise) { return promise.then(function (res) { if (res) reload(); }); }
+    var allowed = p.standing_leads_allowed !== false;
+    var buttons = streamActions(s, allowed).map(function (a) {
+      switch (a) {
+        case 'start': return h('button', { class: 'btn small primary', type: 'button', text: 'Start', onclick: function () { after(streamStartDialog(p, s, false)); } });
+        case 'restart': return h('button', { class: 'btn small primary', type: 'button', text: 'Restart', onclick: function () { after(streamStartDialog(p, s, true)); } });
+        case 'adopt': return h('button', { class: 'btn small', type: 'button', text: 'Adopt', onclick: function () { after(streamAdoptDialog(p, s, sessions)); } });
+        case 'release': return h('button', { class: 'btn small', type: 'button', text: 'Release', onclick: function () { after(confirmStreamRelease(p, s)); } });
+        default: return UI.action('button', { class: 'btn small', type: 'button', text: 'Message', onclick: function () { S.messageDialog(s.address, s.address); } });
+      }
+    });
+    var current = null;
+    (sessions || []).forEach(function (x) { if (x.lane_id === s.coordinator_lane_id) current = x; });
+    var line;
+    if (!s.coordinator_lane_id) {
+      line = h('p', { class: 'note', text: 'No coordinator: the project’s coordinator handles the stream.' });
+    } else {
+      var row = current || { lane_id: s.coordinator_lane_id, kind: 'managed' };
+      line = h('p', { class: 'note stream-coordinator' }, UI.link(U.sessionHref(row), (current && current.handle) || U.shortId(s.coordinator_lane_id)), ' ', UI.stateBadge(s.state || 'ended'));
+    }
+    return h('article', { class: 'role-card stream-coordinator-card', 'data-stream': s.slug },
+      h('header', { class: 'folder-head' },
+        h('div', { class: 'folder-title' }, h('strong', { text: 'Coordinator of ' + s.name }), ' ', h('span', { class: 'sub mono', text: s.address })),
+        h('div', { class: 'folder-badges' }, UI.badge('standing', 'accent'), UI.badge('stream', 'muted'), s.coordinator_adopted ? UI.badge('adopted', 'warn') : null)),
+      line,
+      allowed ? null : h('p', { class: 'note warn', text: 'Standing stream coordinators are off for this project: the stream keeps the one it has, and gets no new one.' }),
+      h('div', { class: 'btn-row wrap' }, buttons));
+  }
+
+  // panel is the Roles panel: the coordinator's card (coordinator, the Coordinator panel's content), a card per
+  // standing stream coordinator, then a card per role, and Add role.
   function panel(p, coordinator, sessions, machines, reload) {
     var live = machines.filter(function (m) { return m.status !== 'revoked'; });
     var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add role', onclick: function () { addRole(p, live).then(function (res) { if (res) reload(); }); } });
@@ -384,7 +555,7 @@
         h('div', { class: 'folder-title' }, h('strong', { text: 'Coordinator' }), ' ', h('span', { class: 'sub mono', text: 'coordinator:' + p.slug })),
         h('div', { class: 'folder-badges' }, UI.badge('standing', 'accent'), UI.badge('built in', 'muted'))),
       coordinator);
-    var cards = [coordinatorCard].concat(roles.map(function (r) { return card(p, r, sessions, machines, reload); }));
+    var cards = [coordinatorCard].concat(standingStreams(p).map(function (s) { return streamCard(p, s, sessions, reload); })).concat(roles.map(function (r) { return card(p, r, sessions, machines, reload); }));
     var content = h('div', null, h('div', { class: 'role-cards' }, cards),
       roles.length ? null : h('p', { class: 'note empty', text: 'No roles yet. A role is a session with a job: a planner, a reviewer, a folder’s manager.' }));
     var node = UI.panel('Roles', content, add);

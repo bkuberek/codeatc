@@ -73,6 +73,8 @@ func (n cachedLinearNames) CachedLinearProjects(string, string, json.RawMessage)
 	return n
 }
 
+func (cachedLinearNames) CachedItemPriority(string, string) (int, bool) { return 0, false }
+
 func TestLinearBriefReusesCachedNamesWithoutResolution(t *testing.T) {
 	config := json.RawMessage(`{"scope":"mine","token_file":"/srv/key.toml"}`)
 	p := store.Project{ID: "project", TrackerKind: "linear", TrackerConfig: config}

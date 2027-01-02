@@ -331,6 +331,8 @@ type seat struct {
 	noThread bool
 	// parent is the lane of the session this one is nested in.
 	parent string
+	// stream is the ID of the project's stream the session works for.
+	stream string
 }
 
 var nextPID = 100
@@ -342,7 +344,7 @@ func (r *rig) session(m *machine, s seat) store.Session {
 	pid, started := nextPID, r.clock.Now().UnixMilli()
 	d := store.Discovered{
 		MachineID: m.id, ProjectID: s.project, Provider: s.provider, Role: s.role, State: s.state, StateSource: store.StateSourceRegistry,
-		PID: &pid, ProcessStartedAt: &started, Title: s.name, CWD: "/home/user/repo", ParentLaneID: s.parent,
+		PID: &pid, ProcessStartedAt: &started, Title: s.name, CWD: "/home/user/repo", ParentLaneID: s.parent, StreamID: s.stream,
 	}
 	if d.Provider == "" {
 		d.Provider = store.ProviderClaude

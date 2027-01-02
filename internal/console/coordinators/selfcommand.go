@@ -82,7 +82,7 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 		case atPrompt(s) != nil:
 			if now.Sub(time.UnixMilli(sc.RequestedAt)) > SelfCommandTTL && m.dropSelfCommand(ctx, sc) {
 				m.log.Info("a coordinator's command for itself was not typed in time", "lane", lane, "command", sc.Command, "state", s.State)
-				m.notifyLane(ctx, s, selfCommandExpired(sc, s))
+				m.notifySelfCommand(ctx, s, sc, selfCommandExpired(sc, s))
 			}
 			continue
 		}
@@ -92,6 +92,9 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 		if ctx.Err() != nil {
 			// Shutting down: leave the row for the next start rather than claim a command that cannot be typed.
 			return
+		}
+		if sc.ActorKind == store.ActorSystem && !m.systemCommandClear(ctx, sc, now) {
+			continue
 		}
 		if !m.dropSelfCommand(ctx, sc) {
 			continue
@@ -211,17 +214,17 @@ func (m *Module) settleSelfCommand(ctx context.Context, s store.Session, sc stor
 	case stage == terminal.CommandTyped && inputEmpty:
 		m.log.Warn("a coordinator's command for itself was typed but not submitted, and its input is empty", "lane", sc.LaneID,
 			"command", sc.Command, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandNotSubmitted(sc))
+		m.notifySelfCommand(context.WithoutCancel(ctx), s, sc, selfCommandNotSubmitted(sc))
 		return false
 	case inputEmpty:
 		m.log.Warn("a coordinator's command for itself may or may not have been submitted, and its input is empty", "lane", sc.LaneID,
 			"command", sc.Command, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandUnknown(sc))
+		m.notifySelfCommand(context.WithoutCancel(ctx), s, sc, selfCommandUnknown(sc))
 		return false
 	}
 	toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.Command, "", s, s)
 	noticeCtx, cancelNotice := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	m.notifyLane(noticeCtx, s, toCoordinator)
+	m.notifySelfCommand(noticeCtx, s, sc, toCoordinator)
 	m.notifyOwner(noticeCtx, s.LaneID, toOwner)
 	cancelNotice()
 	m.log.Warn("a coordinator's command for itself could not be confirmed", "lane", sc.LaneID, "command", sc.Command,
@@ -248,7 +251,7 @@ func (m *Module) retrySelfCommand(ctx context.Context, s store.Session, sc store
 		m.forgetSelfAttempts(sc)
 		m.log.Info("a coordinator's command for itself was not typed, and is dropped", "lane", sc.LaneID, "command", sc.Command,
 			"attempts", a.count, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandRefused(sc, a.count))
+		m.notifySelfCommand(context.WithoutCancel(ctx), s, sc, selfCommandRefused(sc, a.count))
 		return
 	}
 	m.log.Info("a coordinator's command for itself was not typed yet; it is tried again", "lane", sc.LaneID, "command", sc.Command,
@@ -263,7 +266,7 @@ func (m *Module) restoreSelfCommand(ctx context.Context, s store.Session, sc sto
 	cancel()
 	if restoreErr != nil {
 		m.log.Warn("coordinator self command could not be restored", "error", restoreErr)
-		m.notifyLane(context.WithoutCancel(ctx), s, "Your "+sc.Command+" was dropped because its retry could not be stored.")
+		m.notifySelfCommand(context.WithoutCancel(ctx), s, sc, "Your "+sc.Command+" was dropped because its retry could not be stored.")
 	}
 }
 
@@ -316,4 +319,37 @@ func selfCommandExpired(sc store.SelfCommand, s store.Session) string {
 		"and in the %d minutes since you first asked for it you never were (your machine reports you %s). Ask again "+
 		"once your turn ends; work that goes on after your turn (a background agent or task) can keep you from it.",
 		sc.Command, int(SelfCommandTTL.Minutes()), state)
+}
+
+// notifySelfCommand tells a coordinator what became of its command for itself. A command the console queued as the
+// system (a compaction between tasks) was never the coordinator's request, so it is told nothing: a notice would wake
+// it, and word an ask it never made (coordinators.md, "Compaction"). The log line already says what happened.
+func (m *Module) notifySelfCommand(ctx context.Context, s store.Session, sc store.SelfCommand, body string) {
+	if sc.ActorKind == store.ActorSystem {
+		return
+	}
+	m.notifyLaneAs(ctx, s, store.ClassWake, body)
+}
+
+// systemCommandClear says a command the console queued itself (a compaction) may be typed now: what held a compaction
+// back when it was queued (messages in flight, a pending command, hands-off, a paused project) still does not. A
+// refused attempt can leave it waiting a minute or more, long enough for the owner to send the coordinator a task or
+// turn hands-off on. A command that is held back stays queued, and is dropped silently once past SelfCommandTTL.
+func (m *Module) systemCommandClear(ctx context.Context, sc store.SelfCommand, now time.Time) bool {
+	free, err := m.st.CompactionGatesClear(ctx, sc.LaneID)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("a coordinator's compaction could not be checked before typing it", "lane", sc.LaneID, "error", err)
+		}
+		return false
+	}
+	if free {
+		return true
+	}
+	if now.Sub(time.UnixMilli(sc.RequestedAt)) > SelfCommandTTL && m.dropSelfCommand(ctx, sc) {
+		m.log.Info("a compaction was held back and is dropped", "lane", sc.LaneID, "command", sc.Command)
+	} else {
+		m.log.Debug("a compaction is held back: something is waiting for the coordinator, or the owner paused it", "lane", sc.LaneID)
+	}
+	return false
 }

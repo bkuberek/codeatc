@@ -51,7 +51,7 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 func directoryText(d protocol.Directory) string {
 	var b strings.Builder
 	table := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "HANDLE\tADDRESS\tPROVIDER\tMACHINE\tPROJECT\tROLE\tSTATE\tRECEIVES")
+	_, _ = fmt.Fprintln(table, "HANDLE\tADDRESS\tPROVIDER\tMACHINE\tPROJECT\tROLE\tTIER\tSTATE\tRECEIVES")
 	for _, s := range d.Sessions {
 		address := s.LaneID
 		if len(s.Addresses) > 0 {
@@ -68,7 +68,7 @@ func directoryText(d protocol.Directory) string {
 		if s.CanReceive {
 			receives = "yes"
 		}
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, state, receives)
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Handle), address, s.Provider, s.Machine, dash(s.Project), s.Role, tierCell(s), state, receives)
 	}
 	_ = table.Flush()
 	if len(d.Projects) > 0 {
@@ -82,6 +82,13 @@ func directoryText(d protocol.Directory) string {
 				b.WriteString(", paused")
 			}
 			b.WriteString("\n")
+			for _, s := range p.Streams {
+				fmt.Fprintf(&b, "  %s (%d live)", s.Broadcast, s.Live)
+				if s.Coordinator != "" {
+					fmt.Fprintf(&b, ", %s", s.Coordinator)
+				}
+				b.WriteString("\n")
+			}
 		}
 	}
 	fmt.Fprintf(&b, "\n%s reaches the owner. `atc sessions --json` lists every address of every session.\n", d.Owner)
@@ -93,4 +100,13 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// tierCell is a session's TIER: its tier, and for an escalation the attempt it escalated (coordinators.md,
+// "Escalation").
+func tierCell(s protocol.DirectorySession) string {
+	if s.EscalatedFrom == "" {
+		return dash(s.Tier)
+	}
+	return dash(s.Tier) + ", escalated from " + s.EscalatedFrom
 }

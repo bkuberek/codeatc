@@ -684,3 +684,65 @@ func TestSetSessionStateRejectsStaleSnapshotUnderLock(t *testing.T) {
 		}
 	}
 }
+
+// A launch stores the lane it escalates in its transaction, and a relaunch of that launch keeps it (migration 0059;
+// coordinators.md, "Escalation").
+func TestALaunchKeepsTheLaneItEscalates(t *testing.T) {
+	f := newFixture(t)
+	m := f.machine(t, "alpha")
+	p := f.project(t, "example")
+	failed := f.launch(t, m.ID, p.ID)
+	if failed.EscalatedFromLaneID != nil {
+		t.Fatalf("a launch that escalates nothing: %v", *failed.EscalatedFromLaneID)
+	}
+	up, created, err := f.CreateLaunch(f.ctx, store.LaunchRequest{
+		LaunchID: f.NewID(), MachineID: m.ID, ProjectID: p.ID, Provider: store.ProviderCodex, Role: store.RoleWorker,
+		Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(owner), Tier: "deep", EscalatedFromLaneID: failed.LaneID,
+	})
+	if err != nil || !created || up.EscalatedFromLaneID == nil || *up.EscalatedFromLaneID != failed.LaneID {
+		t.Fatalf("escalation: %+v, created %v, %v", up.EscalatedFromLaneID, created, err)
+	}
+	if _, _, err := f.EndSession(f.ctx, up.LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := f.RelaunchSession(f.ctx, store.Relaunch{LaneID: up.LaneID, LaunchID: f.NewID(), Reason: store.StartRelaunch, RequestedBy: store.OwnerActor(owner)})
+	if err != nil || again.EscalatedFromLaneID == nil || *again.EscalatedFromLaneID != failed.LaneID {
+		t.Fatalf("relaunch: %v, %v", again.EscalatedFromLaneID, err)
+	}
+}
+
+// The escalation's link to the failed lane is a foreign key: a launch that names no lane is refused, and retention's
+// delete of the failed lane clears the link (ON DELETE SET NULL) and leaves the escalation (migration 0059).
+func TestRetentionClearsTheLinkToADeletedFailedLane(t *testing.T) {
+	f := newFixture(t)
+	f.zone(t, "Europe/Paris")
+	m := f.machine(t, "alpha")
+	p := f.project(t, "example")
+	spec := func(from string) store.LaunchRequest {
+		return store.LaunchRequest{
+			LaunchID: f.NewID(), MachineID: m.ID, ProjectID: p.ID, Provider: store.ProviderCodex, Role: store.RoleWorker,
+			Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(owner), Tier: "deep", EscalatedFromLaneID: from,
+		}
+	}
+	if _, _, err := f.CreateLaunch(f.ctx, spec("01JF3ZZZZZZZZZZZZZZZZZZZZZ")); err == nil {
+		t.Fatal("an escalation of a lane that does not exist was accepted")
+	}
+	failed := f.launch(t, m.ID, p.ID)
+	up, _, err := f.CreateLaunch(f.ctx, spec(failed.LaneID))
+	if err != nil || up.EscalatedFromLaneID == nil {
+		t.Fatalf("escalation: %v, %v", up.EscalatedFromLaneID, err)
+	}
+	f.end(t, failed.LaneID, store.EndExited)
+	f.clock.Advance(401 * 24 * time.Hour)
+	report, err := f.RunRetention(f.ctx)
+	if err != nil || report.Deleted["sessions"] != 1 {
+		t.Fatalf("retention: %+v, %v", report.Deleted, err)
+	}
+	if _, err := f.GetSession(f.ctx, failed.LaneID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the failed lane after retention: %v", err)
+	}
+	after, err := f.GetSession(f.ctx, up.LaneID)
+	if err != nil || after.EscalatedFromLaneID != nil {
+		t.Fatalf("the escalation after its failed lane went: link %v, %v", after.EscalatedFromLaneID, err)
+	}
+}

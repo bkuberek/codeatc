@@ -63,9 +63,11 @@ const maxLaneRef = 64
 // BroadcastSelect is which sessions a broadcast is for: a filter, or chosen sessions (Lanes), never both. Empty
 // strings and empty lists are an absent field.
 type BroadcastSelect struct {
-	Role          string   `json:"role,omitempty"`
-	RoleSlug      string   `json:"role_slug,omitempty"`
-	Project       string   `json:"project,omitempty"`
+	Role     string `json:"role,omitempty"`
+	RoleSlug string `json:"role_slug,omitempty"`
+	Project  string `json:"project,omitempty"`
+	// Stream is a stream of Project, by slug: only its sessions (messaging.md, "Owner broadcasts").
+	Stream        string   `json:"stream,omitempty"`
 	Machine       string   `json:"machine,omitempty"`
 	States        []string `json:"states,omitempty"`
 	IncludeNested bool     `json:"include_nested,omitempty"`
@@ -78,7 +80,7 @@ func (s BroadcastSelect) Chosen() bool { return len(s.Lanes) > 0 }
 // Validate checks what no console state is needed for.
 func (s BroadcastSelect) Validate() error {
 	if s.Chosen() {
-		if s.Role != "" || s.RoleSlug != "" || s.Project != "" || s.Machine != "" || len(s.States) > 0 || s.IncludeNested {
+		if s.Role != "" || s.RoleSlug != "" || s.Project != "" || s.Stream != "" || s.Machine != "" || len(s.States) > 0 || s.IncludeNested {
 			return errors.New("lanes goes with no other field of select")
 		}
 		if len(s.Lanes) > MaxBroadcastRecipients {
@@ -106,6 +108,10 @@ func (s BroadcastSelect) Validate() error {
 		return errors.New("role_slug goes with the role roles")
 	case s.RoleSlug != "" && !ValidRoleSlug(s.RoleSlug):
 		return errors.New("role_slug is a role's slug")
+	case s.Stream != "" && s.Project == "":
+		return errors.New("stream goes with the project it belongs to")
+	case s.Stream != "" && !ValidStreamSlug(s.Stream):
+		return errors.New("stream is a stream's slug")
 	case len(s.Project) > 256 || len(s.Machine) > 256 || strings.ContainsAny(s.Project+s.Machine, "\r\n\x00"):
 		return errors.New("project and machine are names or IDs")
 	}
@@ -124,6 +130,8 @@ type BroadcastSelectRecord struct {
 	RoleSlug      string   `json:"role_slug,omitempty"`
 	ProjectID     string   `json:"project_id,omitempty"`
 	Project       string   `json:"project,omitempty"`
+	StreamID      string   `json:"stream_id,omitempty"`
+	Stream        string   `json:"stream,omitempty"`
 	MachineID     string   `json:"machine_id,omitempty"`
 	Machine       string   `json:"machine,omitempty"`
 	States        []string `json:"states,omitempty"`
@@ -134,7 +142,7 @@ type BroadcastSelectRecord struct {
 // Select is the record as the owner reads it: the project's slug and the machine's name.
 func (r BroadcastSelectRecord) Select() BroadcastSelect {
 	return BroadcastSelect{
-		Role: r.Role, RoleSlug: r.RoleSlug, Project: r.Project, Machine: r.Machine, States: r.States,
+		Role: r.Role, RoleSlug: r.RoleSlug, Project: r.Project, Stream: r.Stream, Machine: r.Machine, States: r.States,
 		IncludeNested: r.IncludeNested, Lanes: r.Lanes,
 	}
 }
@@ -258,3 +266,8 @@ type BroadcastSent struct {
 	Redacted  bool  `json:"redacted,omitempty"`
 	ExpiresAt int64 `json:"expires_at"`
 }
+
+// PathSessionDigest is the owner's Deliver now (messaging.md, "Digest"): POST flushes the messages the console holds
+// for a coordinator's digest, and answers {"digest_id", "held"}: the digest's ID, null when nothing was held, and
+// what is still held, 0.
+const PathSessionDigest = "/v1/sessions/{lane_id}/digest"

@@ -96,3 +96,11 @@ test('card signatures ignore check timestamps but include account and machine ch
   assert.equal(A.cardSignature(machine, withWindow), A.cardSignature(machine, { ...withWindow, windows: [{ ...withWindow.windows[0], observed_at: 2, resets_at: 2000 }] }));
   assert.notEqual(A.cardSignature(machine, withWindow), A.cardSignature(machine, { ...withWindow, windows: [{ ...withWindow.windows[0], used_pct: 20 }] }));
 });
+
+test('a window shows its pace only while a budget guard is on', () => {
+  const until = (at, now) => Math.round((at - now) / 60000) + 'm';
+  assert.equal(A.windowText({ window_name: 'weekly', used_pct: 62, even_pct: 40, resets_at: 600000 }, 0, until), 'Weekly 62% · resets in 10m');
+  assert.equal(A.windowText({ window_name: 'weekly', used_pct: 62, even_pct: 40, resets_at: 600000, pace_guard: true }, 0, until),
+    'Weekly 62% · resets in 10m · Pace 40%, 22 points ahead');
+  assert.equal(A.windowText({ window_name: 'weekly', used_pct: null, even_pct: null, pace_guard: true }, 0, until), 'Weekly unknown');
+});

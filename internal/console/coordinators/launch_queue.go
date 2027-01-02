@@ -25,6 +25,9 @@ type queueRequest struct {
 	// ServedLaneID is the role launch's resolved for_lane: the launch request never serializes it, so the entry and
 	// the approval keep it here and prepareQueued sets it back (roles.md, atc_launch {role}).
 	ServedLaneID string `json:"served_lane_id,omitempty"`
+	// Guard says the budget guard queued the launch on its own, though it did not ask to queue: a repeat of its
+	// launch ID answers the entry whatever its queue and TTL say (sameRetry).
+	Guard bool `json:"guard,omitempty"`
 }
 
 // newQueueRequest is the stored form of a launch the queue or an approval holds.
@@ -36,7 +39,8 @@ func queueableBlock(code string) bool {
 	switch code {
 	case protocol.BlockUnreachable, protocol.BlockNoReport, protocol.BlockNoCapacity,
 		protocol.BlockMemoryLow, protocol.BlockMemoryPressure, protocol.BlockDiskLow,
-		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached:
+		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached,
+		protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		return true
 	}
 	return false
@@ -75,6 +79,11 @@ func (m *Module) browserQueueLaunch(ctx context.Context, req terminal.LaunchRequ
 }
 
 func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+	return m.queueLabLaunch(ctx, c, in, false)
+}
+
+// queueLabLaunch queues a launch of atc_launch; guard is set when the budget guard queues it on its own.
+func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLaunch, guard bool) (protocol.LabLaunchReply, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	raw, err := json.Marshal(in)
@@ -98,7 +107,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := json.Unmarshal(a.Request, &stored); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		if stored.QueuedRequest == nil || !sameQueueInput(stored.QueuedRequest.Input, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
+		if stored.QueuedRequest == nil || !sameRetry(*stored.QueuedRequest, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
 			return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 		}
 		return m.approvalReply(ctx, a, false)
@@ -119,6 +128,12 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 	}
 	if !c.owner {
 		if err := m.gate(ctx, p); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		if err := checkTierChoice(p, in.Tier, in.Escalates); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 	}
@@ -155,10 +170,16 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		if !c.owner {
+			if err := checkFixedOptions(p, in.Provider, in.Model, in.Effort); err != nil {
+				return protocol.LabLaunchReply{}, err
+			}
+		}
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
 	}
 	queued := newQueueRequest(req, raw, in.TTL)
+	queued.Guard = guard
 	// Validate the full launch before a limit can cause it to be queued or approved.
 	if _, _, _, err := m.prepareQueued(ctx, queued, by); err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -186,7 +207,7 @@ func (m *Module) repeatQueued(ctx context.Context, launchID string, input json.R
 	if err := json.Unmarshal(entry.Request, &req); err != nil {
 		return protocol.LabLaunchReply{}, true, err
 	}
-	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameQueueInput(req.Input, input) {
+	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameRetry(req, input) {
 		return protocol.LabLaunchReply{}, true, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 	}
 	reply, err := m.queuedReply(ctx, entry)
@@ -280,7 +301,13 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		return blocks, nil
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, notLead, target, req.Provider, req.Stream, guardLaunch{IssueRef: req.IssueRef}); err != nil {
+		if hold := asGuardHold(err); hold != nil {
+			if hold.refuse {
+				return nil, hold
+			}
+			return append(blocks, hold.block), nil
+		}
 		var refusal *protocol.Error
 		if !errors.As(err, &refusal) || refusal.Code() != protocol.CodeLimitReached {
 			return nil, err
@@ -334,7 +361,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 				return err
 			}
 			queued := store.QueuedLaunch{ID: m.st.NewID(), LaunchID: req.Launch.LaunchID, ProjectID: p.ID, MachineID: &target.ID,
-				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + ttl.Milliseconds(), LastReasons: reasons}
+				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + guardTTL(blocks, ttl, m.nowMs()).Milliseconds(), LastReasons: reasons}
 			if approval != nil {
 				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decision.By, Note: decision.Note, Source: decision.Source, Queue: &queued})
 				if errors.Is(err, store.ErrApprovalExpired) {
@@ -532,6 +559,9 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 		if len(blocks) > 0 {
 			held = true
 			scope = holdForQueueBlocks(blocks)
+			if err := extendGuardHold(ctx, tx.Queries, entry, blocks); err != nil {
+				return err
+			}
 			return checkQueuedReasons(ctx, tx.Queries, entry, blocks)
 		}
 		if entry.ExpiresAt <= m.nowMs() {
@@ -615,16 +645,25 @@ func (m *Module) finishQueued(ctx context.Context, tx *store.Tx, entry store.Que
 			text += ": " + r.Message
 		}
 	}
+	// A start and a cancellation by another actor need nothing of the coordinator (messaging.md, "Digest"); an expiry or
+	// a failure leaves the work undone, so it wakes.
+	class := store.ClassWake
+	switch state {
+	case "started":
+		class = store.DigestLaunchStarted
+	case "canceled":
+		class = store.DigestCancellation
+	}
 	if state != "started" {
 		lane = ""
 	}
-	return m.queueNotice(ctx, tx, entry, lane, text)
+	return m.queueNotice(ctx, tx, entry, lane, class, text)
 }
 
 // queueNotice tells the launcher while it is live, else the project's coordinator, else the owner, of a queued launch's
 // end. A notice of a start is about the session that started, which the owner's reply to it reaches.
-func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, started, text string) error {
-	msg := store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: started}
+func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, started, class, text string) error {
+	msg := store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: started, Class: class}
 	if entry.RequestedByKind == store.ActorSession {
 		s, err := tx.GetSession(ctx, entry.RequestedByID)
 		if err != nil || !s.Live() {
@@ -647,13 +686,22 @@ func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.Queu
 	return err
 }
 
-func (m *Module) queueViews(ctx context.Context, project, machine string) (protocol.QueueReply, error) {
+// queueViews lists the queue, filtered by project and machine; a stream's ID lists only the launches into that stream
+// (coordinators.md, "Launch queue").
+func (m *Module) queueViews(ctx context.Context, project, machine, stream string) (protocol.QueueReply, error) {
 	entries, err := m.st.ListLaunchQueue(ctx, project, machine)
 	reply := protocol.QueueReply{Entries: []protocol.QueueEntry{}}
 	if err != nil {
 		return reply, err
 	}
 	for _, entry := range entries {
+		in, err := m.queuedInStream(ctx, entry, stream)
+		if err != nil {
+			return reply, err
+		}
+		if !in {
+			continue
+		}
 		var req queueRequest
 		if err := json.Unmarshal(entry.Request, &req); err != nil {
 			return reply, err
@@ -703,7 +751,7 @@ func (m *Module) listQueue(w http.ResponseWriter, r *http.Request, _ console.Own
 	if err != nil {
 		return err
 	}
-	reply, err := m.queueViews(r.Context(), project, machine)
+	reply, err := m.queueViews(r.Context(), project, machine, "")
 	if err != nil {
 		return err
 	}
@@ -712,7 +760,7 @@ func (m *Module) listQueue(w http.ResponseWriter, r *http.Request, _ console.Own
 }
 
 func (m *Module) deleteQueue(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
-	reply, err := m.cancelQueued(r.Context(), r.PathValue("queue_id"), "", store.OwnerActor(owner.Login))
+	reply, err := m.cancelQueued(r.Context(), r.PathValue("queue_id"), "", "", store.OwnerActor(owner.Login))
 	if err != nil {
 		return err
 	}
@@ -720,7 +768,9 @@ func (m *Module) deleteQueue(w http.ResponseWriter, r *http.Request, owner conso
 	return nil
 }
 
-func (m *Module) cancelQueued(ctx context.Context, id, project string, by store.Actor) (protocol.QueueReply, error) {
+// cancelQueued cancels a queued launch. A coordinator names its project, and a stream's coordinator its stream's ID:
+// it cancels only the launches into that stream (coordinators.md, "Launch queue").
+func (m *Module) cancelQueued(ctx context.Context, id, project, stream string, by store.Actor) (protocol.QueueReply, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	entry, err := m.st.GetQueuedLaunch(ctx, id)
@@ -729,6 +779,13 @@ func (m *Module) cancelQueued(ctx context.Context, id, project string, by store.
 	}
 	if project != "" && entry.ProjectID != project {
 		return protocol.QueueReply{}, protocol.NewError(protocol.CodeForbidden, "a coordinator cancels only its own project's queued launches")
+	}
+	in, err := m.queuedInStream(ctx, entry, stream)
+	if err != nil {
+		return protocol.QueueReply{}, err
+	}
+	if !in {
+		return protocol.QueueReply{}, protocol.NewError(protocol.CodeForbidden, "a stream's coordinator cancels only the queued launches into its own stream")
 	}
 	if entry.State == "queued" {
 		if err := m.endQueued(ctx, entry, "canceled", "", nil, by); err != nil {
@@ -754,13 +811,13 @@ func (m *Module) postLabQueue(w http.ResponseWriter, r *http.Request, machine st
 	if err != nil {
 		return err
 	}
-	project := req.Project
+	project, stream := req.Project, ""
 	if !c.owner {
 		p, err := m.coordinatorProject(ctx, c, project)
 		if err != nil {
 			return err
 		}
-		project = p.ID
+		project, stream = p.ID, c.session.CoordinatedStream(p)
 	}
 	project, target, err := m.queueFilters(ctx, project, req.Machine)
 	if err != nil {
@@ -768,9 +825,9 @@ func (m *Module) postLabQueue(w http.ResponseWriter, r *http.Request, machine st
 	}
 	var reply protocol.QueueReply
 	if req.ID != "" {
-		reply, err = m.cancelQueued(ctx, req.ID, project, c.actor(m.owner))
+		reply, err = m.cancelQueued(ctx, req.ID, project, stream, c.actor(m.owner))
 	} else {
-		reply, err = m.queueViews(ctx, project, target)
+		reply, err = m.queueViews(ctx, project, target, stream)
 	}
 	if err != nil {
 		return err
@@ -819,7 +876,8 @@ func holdForQueueBlocks(blocks []protocol.LaunchBlock) queueHold {
 	var hold queueHold
 	for _, block := range blocks {
 		switch block.Code {
-		case protocol.BlockApprovalRequired:
+		// The budget guard holds one launch: it checks each entry with its own item, so a younger entry may proceed.
+		case protocol.BlockApprovalRequired, protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		case protocol.BlockProjectPolicy, protocol.CodeLimitReached:
 			hold.project = true
 		default:
@@ -838,4 +896,27 @@ func checkQueuedReasons(ctx context.Context, q *store.Queries, entry store.Queue
 		return nil
 	}
 	return q.CheckQueuedLaunch(ctx, entry.ID, blocks)
+}
+
+// queuedInStream says whether a queued launch goes into the stream, an ID: its stored request names that stream, by
+// ID or slug. No stream admits every entry; a request without a stream, or with a stream since deleted, is in none.
+func (m *Module) queuedInStream(ctx context.Context, entry store.QueuedLaunch, stream string) (bool, error) {
+	if stream == "" {
+		return true, nil
+	}
+	var req queueRequest
+	if err := json.Unmarshal(entry.Request, &req); err != nil {
+		return false, err
+	}
+	if req.Launch.Stream == "" {
+		return false, nil
+	}
+	s, err := m.st.FindStream(ctx, entry.ProjectID, req.Launch.Stream)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.ID == stream, nil
 }

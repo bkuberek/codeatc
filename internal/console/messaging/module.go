@@ -88,6 +88,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+protocol.PathInboxMark, m.postInboxMark)
 	r.Owner("POST "+protocol.PathInboxReply, m.postInboxReply)
 	r.Owner("GET "+protocol.PathSessionMessages, m.getConversation)
+	r.Owner("POST "+protocol.PathSessionDigest, m.postDeliverNow)
 
 	// The owner's broadcasts are the browser's alone: no machine route, and nothing of atcd, carries them.
 	r.Owner("POST "+protocol.PathBroadcastPreview, m.postBroadcastPreview)
@@ -199,10 +200,17 @@ func (m *Module) directory(ctx context.Context) (protocol.Directory, error) {
 	if err != nil {
 		return protocol.Directory{}, err
 	}
+	// Only the directory lists streams, so a send does not read them.
+	if b.streams, err = m.st.ListStreams(ctx, liveProjectIDs(b)...); err != nil {
+		return protocol.Directory{}, err
+	}
 	d := b.directory()
 	lanes := make([]string, len(d.Sessions))
 	for i, s := range d.Sessions {
 		lanes[i] = s.LaneID
+	}
+	if err := escalatedHandles(ctx, m.st.Queries, d.Sessions); err != nil {
+		return protocol.Directory{}, err
 	}
 	use, err := m.st.LatestContextUse(ctx, lanes)
 	if err != nil {
@@ -210,7 +218,7 @@ func (m *Module) directory(ctx context.Context) (protocol.Directory, error) {
 	}
 	for i := range d.Sessions {
 		if u, ok := use[d.Sessions[i].LaneID]; ok {
-			d.Sessions[i].ContextPct = u.Pct
+			d.Sessions[i].ContextPct, d.Sessions[i].ContextUsedTokens = u.Pct, u.UsedTokens
 		}
 	}
 	return d, nil
@@ -236,13 +244,37 @@ func (m *Module) Desired(ctx context.Context, _ store.Machine, d *protocol.Desir
 	for _, item := range d.Messages {
 		ids = append(ids, item.ID)
 	}
-	attached, err := m.st.MessageAttachments(ctx, ids)
+	riders, err := m.st.DigestRiders(ctx, ids)
+	if err != nil {
+		return err
+	}
+	withRiders := slices.Clone(ids)
+	for _, rows := range riders {
+		for _, r := range rows {
+			withRiders = append(withRiders, r.ID)
+		}
+	}
+	attached, err := m.st.MessageAttachments(ctx, withRiders)
 	if err != nil {
 		return err
 	}
 	for i := range d.Messages {
 		for _, a := range attached[d.Messages[i].ID] {
 			d.Messages[i].Attachments = append(d.Messages[i].Attachments, attachmentOf(a))
+		}
+		if carriedRows := riders[d.Messages[i].ID]; len(carriedRows) > 0 {
+			// The held messages ride along in the body (messaging.md, "Digest").
+			carriedText := make([]carried, len(carriedRows))
+			for j, r := range carriedRows {
+				carriedText[j] = carried{id: r.ID, from: b.carriedFrom(r), kind: r.Kind, body: r.Body}
+				// Its files come with the carrier, which takes at most protocol.MaxAttachments; the rest stay in the thread.
+				for _, a := range attached[r.ID] {
+					if len(d.Messages[i].Attachments) < protocol.MaxAttachments {
+						d.Messages[i].Attachments = append(d.Messages[i].Attachments, attachmentOf(a))
+					}
+				}
+			}
+			d.Messages[i].Body = withCarried(d.Messages[i].Body, carriedText)
 		}
 		from := &d.Messages[i].From
 		if from.Kind != protocol.FromSession {
@@ -276,6 +308,7 @@ func (m *Module) releaseLoop(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+		m.flushDigests(ctx)
 		saturated, err := m.st.SaturatedProjects(ctx, m.now().Add(-store.ProjectMessageWindow).UnixMilli(), store.ProjectMessageLimit)
 		if err != nil {
 			m.releaseFailed(ctx, "projects at their message limit could not be looked for", err)
@@ -309,4 +342,28 @@ func (m *Module) releaseFailed(ctx context.Context, what string, err error) {
 	if ctx.Err() == nil {
 		m.log.Warn(what, "error", err)
 	}
+}
+
+// escalatedHandles names each escalation's failed attempt by its handle, which the book of live sessions does not
+// hold once that attempt ended; a lane with no handle stays named by its lane ID.
+func escalatedHandles(ctx context.Context, q *store.Queries, sessions []protocol.DirectorySession) error {
+	var lanes []string
+	for _, s := range sessions {
+		if s.EscalatedFrom != "" {
+			lanes = append(lanes, s.EscalatedFrom)
+		}
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	handles, err := q.SessionHandles(ctx, lanes)
+	if err != nil {
+		return err
+	}
+	for i := range sessions {
+		if h := handles[sessions[i].EscalatedFrom]; h != "" {
+			sessions[i].EscalatedFrom = h
+		}
+	}
+	return nil
 }

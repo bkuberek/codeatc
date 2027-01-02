@@ -31,18 +31,6 @@ func (r *rig) setCapMax(v any) {
 	}
 }
 
-// stream adds a stream to a project and returns it.
-func (r *rig) stream(project string, body map[string]any) coordinators.StreamView {
-	r.t.Helper()
-	got := r.do(http.MethodPost, "/v1/projects/"+project+"/streams", body)
-	if got.status != http.StatusCreated {
-		r.t.Fatalf("add stream %v = %d %s", body, got.status, got.body)
-	}
-	var out streamAnswer
-	got.json(r.t, &out)
-	return out.Stream
-}
-
 type projectAnswer struct {
 	Project             coordinators.ProjectView `json:"project"`
 	ProjectWorkerCapMax int                      `json:"project_worker_cap_max"`

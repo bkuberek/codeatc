@@ -94,10 +94,21 @@ type SessionLaunchRequested struct {
 	// Folder and Folders are the launch's folders by slug, the attached ones included (folders.md, "Launches").
 	Folder  string   `json:"folder,omitempty"`
 	Folders []string `json:"folders,omitempty"`
+	// StreamID is the stream of the project the session works for (data-model.md, "Workstreams"), absent for none.
+	StreamID string `json:"stream_id,omitempty"`
 	// Override is true for the owner's launch over the machine's safeties, and Overridden names the safeties it
 	// launched over (terminal.md, "Owner override").
 	Override   bool          `json:"override,omitempty"`
 	Overridden []LaunchBlock `json:"overridden,omitempty"`
+	// Tier is the tier the launch resolved, TierReason the coordinator's reason, and TierOverride the fields the launch
+	// set that differ from the tier's entry, named or default_tier (coordinators.md, "Tiers"). TierEffortDropped says
+	// the tier's effort was dropped on a machine whose atcd cannot apply one.
+	Tier              string   `json:"tier,omitempty"`
+	TierReason        string   `json:"tier_reason,omitempty"`
+	TierOverride      []string `json:"tier_override,omitempty"`
+	TierEffortDropped bool     `json:"tier_effort_dropped,omitempty"`
+	// Escalates is the lane of the failed attempt the launch escalates to a higher tier (coordinators.md, "Escalation").
+	Escalates string `json:"escalates,omitempty"`
 }
 
 // LaunchStarted is the data of session.launch_started, uploaded by atcd when the tmux session exists.
@@ -464,6 +475,8 @@ type SessionRoleChanged struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	ProjectID string `json:"project_id,omitempty"`
+	// StreamID is the stream a session adopted as a stream's coordinator takes (slice W3b of proposal 0012).
+	StreamID string `json:"stream_id,omitempty"`
 }
 
 // CommandSent is the data of session.command_sent: a coordinator typed a slash command at its worker's prompt
@@ -472,6 +485,18 @@ type CommandSent struct {
 	Command           string `json:"command"`
 	Generation        int    `json:"generation"`
 	InstructionsBytes int    `json:"instructions_bytes"`
+}
+
+// CompactionQueued is the data of session.compaction_queued: the console queued /compact for a coordinator between
+// tasks (coordinators.md, "Compaction"). It counts the instructions, never their text.
+type CompactionQueued struct {
+	Command           string `json:"command"`
+	Generation        int    `json:"generation"`
+	InstructionsBytes int    `json:"instructions_bytes"`
+	ContextUsedTokens int64  `json:"context_used_tokens"`
+	ThresholdTokens   int64  `json:"threshold_tokens"`
+	TriggerLaneID     string `json:"trigger_lane_id"`
+	TriggerReason     string `json:"trigger_reason"`
 }
 
 // WorkChanged is the data of session.work_changed: a session's atc_progress changed what it says about its work

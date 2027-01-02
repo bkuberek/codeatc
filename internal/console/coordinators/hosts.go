@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -144,6 +145,7 @@ func hostWindows(windows []store.ProviderWindow, machineID, provider string, now
 		if hw.Freshness != store.WindowExpired {
 			used, headroom := w.UsedPct, 100-w.UsedPct
 			hw.UsedPct, hw.HeadroomPct = &used, &headroom
+			hw.EvenPct = w.EvenPctOf(now)
 		}
 		out = append(out, hw)
 	}
@@ -197,17 +199,27 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return protocol.ProjectSettings{}, err
 	}
+	// The model and effort a new coordinator starts with: the project's override, else the coordinator tier, whose
+	// effort the machine it would start on drops when its atcd cannot apply one, as the start does.
+	coordinatorModel, coordinatorEffort := coordinatorTier(p, deref(p.CoordinatorProvider))
+	if deref(p.CoordinatorEffort) == "" {
+		if machine, err := coordinatorMachine(ctx, m.st.Queries, p); err == nil {
+			coordinatorEffort, _ = terminal.TierEffort(machine, coordinatorEffort, "")
+		}
+	}
 	out := protocol.ProjectSettings{
 		ID: p.ID, Slug: p.Slug, Name: p.Name, Repositories: []protocol.ProjectRepository{},
 		TrackerKind: p.TrackerKind, TrackerRef: deref(p.TrackerRef), MemoryKind: p.MemoryKind, MemoryRef: deref(p.MemoryRef), Autonomy: p.Autonomy,
 		Paused: p.Paused, MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy,
+		Tiers: p.EconomySettings().Project(),
 		Coordinator: protocol.ProjectCoordinator{
-			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), Effort: deref(p.CoordinatorEffort), LaneID: deref(p.CoordinatorLaneID),
+			Provider: deref(p.CoordinatorProvider), LaneID: deref(p.CoordinatorLaneID), Model: coordinatorModel, Effort: coordinatorEffort,
 			Machine: defaultMachine, Address: protocol.AddressCoordinator + p.Slug,
 		},
 		Limits: protocol.ProjectLimits{
 			MaxWorkers: p.MaxWorkers, Machines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 			LaunchesPerHour: p.LaunchesPerHour, StopIdleWorkersAfterMinutes: p.StopIdleWorkersAfterMinutes, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
+			LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth, MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream,
 		},
 	}
 	if p.CoordinatorMachineID != nil {
@@ -220,13 +232,11 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	}
 	if current != nil {
 		out.Coordinator.Provider, out.Coordinator.Machine = current.Provider, names[current.MachineID]
-		out.Coordinator.Effort = lastOptionsItem(*current).Effort
-		if effort := deref(current.Effort); effort != "" {
-			out.Coordinator.Effort = effort
-		}
-		if model := deref(current.Model); model != "" {
-			out.Coordinator.Model = model
-		}
+		// What it runs: what discovery reported, else what its launch asked for; empty, shown as unknown, when neither
+		// names it (the CLI's default ran), never the tier's, which a coordinator launched before tiers did not take.
+		item := lastOptionsItem(*current)
+		out.Coordinator.Model = cmpOr(deref(current.Model), item.Model)
+		out.Coordinator.Effort = cmpOr(deref(current.Effort), item.Effort)
 	}
 	// The names of earlier releases, kept until v0.3.0 for an earlier atc project (worker-protocol.md, "Issue
 	// references across versions").
@@ -278,13 +288,25 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	for _, r := range roles[p.ID] {
 		pr := protocol.ProjectRole{
 			MachineChoice: r.MachineChoice, Machine: r.Machine, Slug: r.Slug, Name: r.Name, Description: r.Description, Address: r.Address, Lifecycle: r.Lifecycle, Home: r.Home,
-			Provider: r.Provider, Model: r.Model, Effort: r.Effort, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Provider: r.Provider, Model: r.Model, Effort: r.Effort, Tier: r.Tier, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
 			Sessions: []protocol.ProjectRoleSession{},
 		}
 		for _, s := range r.Sessions {
 			pr.Sessions = append(pr.Sessions, protocol.ProjectRoleSession{LaneID: s.LaneID, Handle: s.Handle, State: s.State, Machine: s.Machine})
 		}
 		out.Roles = append(out.Roles, pr)
+	}
+	streams, err := m.st.ListStreams(ctx, p.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Streams = []protocol.ProjectStream{}
+	for _, s := range streams {
+		out.Streams = append(out.Streams, protocol.ProjectStream{
+			Slug: s.Slug, Name: s.Name, ScopeKind: s.ScopeKind, ScopeRef: deref(s.ScopeRef), Paths: nonNilStrings(s.Paths),
+			NotesRoot: deref(s.NotesRoot), NotesPath: deref(s.NotesPath), MaxWorkers: s.MaxWorkers, Lead: s.Lead,
+			Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Broadcast: protocol.StreamProjectAddress(p.Slug, s.Slug),
+		})
 	}
 	all, err := m.st.ListMachines(ctx, true)
 	if err != nil {
@@ -305,6 +327,9 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		return out, err
 	}
 	if out.LaunchesLastHour, err = m.launchesLastHour(ctx, p.ID); err != nil {
+		return out, err
+	}
+	if out.LiveLeads, err = m.st.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, Leads: true, Kind: store.KindManaged, Live: true}); err != nil {
 		return out, err
 	}
 	pending, err := m.st.ListApprovals(ctx, store.ApprovalFilter{ProjectID: p.ID, State: store.ApprovalPending, Limit: 1000})

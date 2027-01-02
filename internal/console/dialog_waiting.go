@@ -77,7 +77,7 @@ func (a *applier) tellDialog(ctx context.Context, tx *store.Tx, s store.Session,
 		switch {
 		case err == nil && coordinator.Live():
 			body := dialogFactsLine(s, a.machine.Name, dialog, cause) + " " + coordinatorAdvice(dialog, cause, s.LaneID)
-			if _, err := systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID}, body); err != nil {
+			if _, err := systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID, Class: store.ClassWake}, body); err != nil {
 				return err
 			}
 			notice.Coordinator = true

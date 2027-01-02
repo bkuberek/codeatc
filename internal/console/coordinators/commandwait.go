@@ -125,7 +125,7 @@ func (m *Module) noticeWaitingCommand(ctx context.Context, lane string, d pendin
 	ref := console.SessionRef(worker)
 	waited := time.Duration(now-d.wait.queuedAt) * time.Millisecond
 	left := time.Duration(d.at-now) * time.Millisecond
-	m.notifyLane(ctx, coord, fmt.Sprintf("Your %s for %s has waited %s and is not typed yet: %s. It stays queued for %s more, "+
+	m.notifyLaneAs(ctx, coord, store.ClassWake, fmt.Sprintf("Your %s for %s has waited %s and is not typed yet: %s. It stays queued for %s more, "+
 		"then expires; atc screen %s shows its terminal.", d.wait.command, ref, roundMinutes(waited), waitingWhy(d.wait.reason, ref),
 		roundMinutes(left), ref))
 	m.log.Info("a pending command's coordinator was told why it waits", "lane", lane, "command_id", d.id, "reason", d.wait.reason.Reason)

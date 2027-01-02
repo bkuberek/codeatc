@@ -100,7 +100,7 @@ func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
 // read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
 // owner commits in between reaches the step only through what the step reads again itself.
 func SuperviseRead(ctx context.Context, m *Module, p store.Project, roles []store.Role, handsOff bool) error {
-	return m.supervise(ctx, p, handsOff, roles)
+	return m.supervise(ctx, p, handsOff, roles, nil)
 }
 
 // SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
@@ -111,8 +111,28 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 			err = fmt.Errorf("the supervisor panicked: %v", v)
 		}
 	}()
-	return m.supervise(ctx, p, handsOff, nil)
+	return m.supervise(ctx, p, handsOff, nil, nil)
 }
+
+// NoticeGuardWindows runs the budget guard's notification pass once.
+func NoticeGuardWindows(ctx context.Context, m *Module, projects []store.Project) error {
+	return m.noticeGuardWindows(ctx, projects)
+}
+
+// ForgetGuardNotices forgets the budget guard's notifications the module remembers, as a restart does.
+func ForgetGuardNotices(m *Module) {
+	m.estimates.mu.Lock()
+	defer m.estimates.mu.Unlock()
+	m.estimates.notified, m.estimates.noticedAt = nil, 0
+}
+
+// ExpectedPoints is the budget guard's expected cost of a launch of the project on the window.
+func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.ProviderWindow) (float64, error) {
+	return m.expectedPoints(ctx, m.st.Queries, p, w, m.nowMs())
+}
+
+// QueueCompactions runs one tick of the compaction of coordinators between tasks.
+func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }
 
 // ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
 // command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.

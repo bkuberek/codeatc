@@ -212,13 +212,20 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
-	parentIDs := make([]string, 0)
+	held, err := c.st.HeldDigestCounts(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	linkedIDs := make([]string, 0)
 	for _, s := range sessions {
 		if s.ParentLaneID != nil {
-			parentIDs = append(parentIDs, *s.ParentLaneID)
+			linkedIDs = append(linkedIDs, *s.ParentLaneID)
+		}
+		if s.EscalatedFromLaneID != nil {
+			linkedIDs = append(linkedIDs, *s.EscalatedFromLaneID)
 		}
 	}
-	parents, err := c.st.SessionHandles(r.Context(), parentIDs)
+	handles, err := c.st.SessionHandles(r.Context(), linkedIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -227,13 +234,20 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	for _, s := range sessions {
 		v := sessionView(s, byID[s.MachineID], now)
 		if s.ParentLaneID != nil {
-			if handle, ok := parents[*s.ParentLaneID]; ok {
+			if handle, ok := handles[*s.ParentLaneID]; ok {
 				v.ParentHandle = &handle
 			}
 		}
+		if s.EscalatedFromLaneID != nil {
+			v.EscalatedFrom = handles[*s.EscalatedFromLaneID]
+		}
 		use, ok := contexts[s.LaneID]
 		v.withContext(use, ok)
+		v.Held = held[s.LaneID]
 		views = append(views, v)
+	}
+	if err := c.nameStreams(r.Context(), sessions, views); err != nil {
+		return nil, err
 	}
 	if err := c.placeDirectoryLaunches(r.Context(), views, byID); err != nil {
 		return nil, err
@@ -241,13 +255,20 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	return views, nil
 }
 
-// listSessions lists sessions, the live ones unless live=0. The filters are machine, project, provider, role, kind,
+// listSessions lists sessions, the live ones unless live=0. The filters are machine, project, stream, provider, role, kind,
 // state (repeatable), since (a creation time in epoch milliseconds) and limit.
 func (c *Console) listSessions(w http.ResponseWriter, r *http.Request, _ Owner) error {
 	q := r.URL.Query()
 	f := store.SessionFilter{
 		MachineID: q.Get("machine"), ProjectID: q.Get("project"), Provider: q.Get("provider"), Role: q.Get("role"),
 		Kind: q.Get("kind"), States: q["state"], Live: queryFlag(r, "live", true),
+	}
+	if named := q.Get("stream"); named != "" {
+		id, err := c.streamFilter(r.Context(), named, q.Get("project"))
+		if err != nil {
+			return err
+		}
+		f.StreamID = id
 	}
 	limit, err := queryInt(r, "limit")
 	if err != nil {
@@ -298,8 +319,21 @@ func (c *Console) getSessionDetail(w http.ResponseWriter, r *http.Request, _ Own
 		}
 		views[0].ParentHandle = &parent.Handle
 	}
+	if s.EscalatedFromLaneID != nil {
+		if failed, err := c.st.GetSession(r.Context(), *s.EscalatedFromLaneID); err == nil {
+			views[0].EscalatedFrom = failed.Handle
+		}
+	}
 	use, ok := contexts[s.LaneID]
 	views[0].withContext(use, ok)
+	held, err := c.st.HeldDigestCounts(r.Context())
+	if err != nil {
+		return err
+	}
+	views[0].Held = held[s.LaneID]
+	if err := c.nameStreams(r.Context(), []store.Session{s}, views); err != nil {
+		return err
+	}
 	if err := c.placeDirectoryLaunches(r.Context(), views, map[string]store.Machine{m.ID: m}); err != nil {
 		return err
 	}

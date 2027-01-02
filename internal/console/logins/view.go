@@ -40,6 +40,8 @@ type WindowView struct {
 	ObservedAt int64    `json:"observed_at"`
 	ResetsAt   *int64   `json:"resets_at"`
 	Machine    string   `json:"machine"`
+	// EvenPct is the window's pace (coordinators.md, "Budget guard"); null without one.
+	EvenPct *float64 `json:"even_pct"`
 }
 
 // SessionView is a live session of the provider on the machine.
@@ -84,6 +86,10 @@ func (m *Module) subscriptions(w http.ResponseWriter, r *http.Request, _ console
 		byID[s.ID] = s
 	}
 	readings, err := m.st.LatestProviderWindows(ctx)
+	if err != nil {
+		return err
+	}
+	guard, err := m.st.BudgetGuardOn(ctx)
 	if err != nil {
 		return err
 	}
@@ -153,6 +159,8 @@ func (m *Module) subscriptions(w http.ResponseWriter, r *http.Request, _ console
 			EnvRefused: slices.Contains(reportWarnings(machine), protocol.WarnEnvRefused)},
 		"as_of":     now,
 		"providers": accounts,
+		// pace_guard: a project's budget guard is on, so the panel draws each window's pace mark.
+		"pace_guard": guard,
 	})
 	return nil
 }
@@ -181,6 +189,7 @@ func windows(readings []store.ProviderWindow, provider, subID, machineID string,
 		if v.Freshness != store.WindowExpired {
 			pct := w.UsedPct
 			v.UsedPct = &pct
+			v.EvenPct = w.EvenPctOf(now)
 		}
 		v.AtLeast = v.Freshness == store.WindowAged
 		out = append(out, v)
