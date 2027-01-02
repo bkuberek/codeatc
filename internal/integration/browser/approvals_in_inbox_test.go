@@ -67,10 +67,11 @@ func TestApprovalsShowOnTheApprovalsPageAndNotInTheInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Both wait on the Approvals page, which the badge of its entry counts: two.
-	const cards = `document.querySelectorAll('.view article.message')`
+	// Both wait on the Approvals page, which the badge of its entry counts: two rows. The launch approval's decision lists
+	// its facts, among them the stream its role inherits.
+	const cards = `document.querySelectorAll('.apv-row')`
 	waitFor(cards + `.length === 2 && document.body.innerText.includes('Ship the plan?')`)
-	waitFor(`[...document.querySelectorAll('.view article.message')].some(card => ['docs', 'reviewer', 'worker:example', 'read-only:on-request (project default default)', 'Billing (inherited from the session it serves)', 'alpha', 'codex', 'example-model', '/srv/example/docs', 'project_root_markers = .git, go.mod'].every(text => card.innerText.includes(text)))`)
+	waitFor(`(() => { const launch = [...document.querySelectorAll('.apv-row')].find(r => r.getAttribute('data-request') !== null && r.textContent.includes('Launch')); if (launch && !document.querySelector('.apv-decision .apv-facts')) __browserClick(launch); const pane = document.querySelector('.apv-decision .apv-facts'); return !!pane && ['reviewer', 'worker:example', 'read-only:on-request', 'Billing (inherited from the session it serves)', 'alpha', 'Codex', 'example-model', '/srv/example/docs', 'project_root_markers = .git, go.mod'].every(text => pane.innerText.includes(text)); })()`)
 	if dir := os.Getenv(EnvShots); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)

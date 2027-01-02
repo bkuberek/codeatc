@@ -91,7 +91,7 @@ func TestApprovalOfARoleLaunchNamesTheStreamItInherits(t *testing.T) {
 				p.navigate(w.base + "/#/approvals/" + reply.ApprovalID)
 				p.waitFor(`!!document.querySelector('.apv-decision.page[data-entry="` + reply.ApprovalID + `"] .apv-option')`)
 			}
-			if got := p.read(`document.querySelector('.apv-decision').textContent`); !strings.Contains(got, "StreamBilling (the stream of the session it serves)") {
+			if got := p.read(`document.querySelector('.apv-decision').textContent`); !strings.Contains(got, "StreamBilling (inherited from the session it serves)") {
 				t.Errorf("the approval does not name the stream its role inherits: %q", got)
 			}
 			p.shoot("approval")

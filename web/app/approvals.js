@@ -419,7 +419,7 @@
       ['Role', req.role ? req.role + (req.for_lane ? ', to serve ' + req.for_lane : '') : ''],
       ['Repository', req.directory ? 'the directory ' + req.directory : req.role ? '' : (req.repository || 'the home repository')],
       ['Branch', req.branch], ['Permission mode', req.permission_mode],
-      ['Stream', req.lead && req.stream ? req.stream + ' (a lead of the stream)' : req.stream || (inherited ? inherited + ' (the stream of the session it serves)' : '')],
+      ['Stream', req.lead && req.stream ? req.stream + ' (a lead of the stream)' : req.stream || (inherited ? inherited + ' (inherited from the session it serves)' : '')],
       ['Folders', (req.folders || (req.folder ? [req.folder] : [])).join(', ')], ['Mode', req.mode], ['Name', req.name],
       ['Queue if blocked', req.queue ? 'Yes, for up to ' + (req.ttl || '30m') + ' after approval' : ''],
     ];

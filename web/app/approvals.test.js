@@ -522,7 +522,7 @@ test('a launch approval shows what the owner approves: machine, provider, model,
   const facts = () => { const p = pane(host); const dt = p.byTag('dt'), dd = p.byTag('dd'); return Object.fromEntries(dt.map((d, i) => [d.textContent, dd[i].textContent])); };
   assert.deepStrictEqual(Object.assign({}, facts()), { Machine: 'beta', Provider: 'Codex', Model: 'gpt-5.5, high effort', Repository: 'example/repo', Branch: 'fix/keys', 'Permission mode': 'acceptEdits', Stream: 'billing' });
   host.byClass('apv-row').find((r) => r.getAttribute('data-request') === 'L2').click();
-  assert.deepStrictEqual(Object.assign({}, facts()), { Machine: 'alpha', Provider: 'Claude Code', Role: 'reviewer, to serve worker-1', Stream: 'web (the stream of the session it serves)' });
+  assert.deepStrictEqual(Object.assign({}, facts()), { Machine: 'alpha', Provider: 'Claude Code', Role: 'reviewer, to serve worker-1', Stream: 'web (inherited from the session it serves)' });
 });
 
 // --- what the page reads: all of what waits, the latest of what was decided, and an entry the address names ---
