@@ -84,8 +84,8 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 				NoSessions  bool   `json:"noSessions"`
 				Approvals   bool   `json:"approvals"`
 			}
-			// The page is drawn once the coordinator's card is: with the coordinator, its facts; without, its offer.
-			drawn := `!!document.querySelector('.role-card') && !!document.querySelector('.ptab-panel')`
+			// The Overview is drawn once the coordinator's card is: with the coordinator, its facts; without, its offer.
+			drawn := `!!document.querySelector('.role-card')`
 			read := func() page {
 				t.Helper()
 				checkPoll(ctx, t, drawn)
@@ -114,9 +114,15 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkPoll(ctx, t, `document.body.textContent.indexOf('coordinator:`+w.project.Slug+`') >= 0 || document.body.textContent.indexOf('No coordinator') >= 0`)
-			// The sessions list reads on its own: its rows, or its empty note.
-			checkPoll(ctx, t, `!!document.querySelector(".ptab-body tbody tr") || document.body.textContent.indexOf("No live session in this project.") >= 0`)
 			check("by slug", read())
+			// The Sessions tab's list reads on its own: its rows, or its empty note.
+			if _, err := chromedp.Run(ctx, evaluate[bool](`__browserClick(document.querySelector('.project-tab[data-tab="sessions"]')), true`)); err != nil {
+				t.Fatal(err)
+			}
+			checkPoll(ctx, t, `!!document.querySelector(".project-tab-panel tbody tr") || document.body.textContent.indexOf("No live session in this project.") >= 0`)
+			if none, err := chromedp.Run(ctx, evaluate[bool](`document.body.textContent.indexOf("No live session in this project.") >= 0`)); err != nil || none {
+				t.Errorf("by slug: the Sessions tab lists no session (%v)", err)
+			}
 			if shots := os.Getenv(EnvShots); shots != "" {
 				if err := os.MkdirAll(shots, 0o755); err != nil {
 					t.Fatal(err)
@@ -139,11 +145,13 @@ func TestTheProjectPageBySlugInABrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
 				t.Fatal(err)
 			}
+			// The Files tab is shown; the Overview then tells the coordinator and the approvals of the project the slug names.
+			checkPoll(ctx, t, `document.querySelector('.project-tab[data-tab="files"]')?.getAttribute('aria-selected') === 'true' && !!document.querySelector('.project-tab-panel .ptab-panel')`)
+			if _, err := chromedp.Run(ctx, evaluate[bool](`__browserClick(document.querySelector('.project-tab[data-tab="overview"]')), true`)); err != nil {
+				t.Fatal(err)
+			}
 			checkPoll(ctx, t, `document.body.textContent.indexOf('coordinator:`+w.project.Slug+`') >= 0 || document.body.textContent.indexOf('No coordinator') >= 0`)
-			got := read()
-			// The Files tab is shown: the sessions list is not, so the coordinator and the approvals tell.
-			got.NoSessions = false
-			check("Files tab", got)
+			check("Files tab", read())
 
 			mu.Lock()
 			defer mu.Unlock()

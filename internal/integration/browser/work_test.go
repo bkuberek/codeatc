@@ -338,8 +338,8 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
 				t.Fatal(err)
 			}
-			wait(".ptabs")
-			eval(`__browserClick(document.querySelector('.ptabs [data-tab="work"]'))`)
+			wait(".project-tabs")
+			eval(`__browserClick(document.querySelector('.project-tabs [data-tab="work"]'))`)
 			// A manual project's ready queue is a strip, closed until opened, with a launch per item.
 			wait("details.work-ready > summary")
 			if strip, err := chromedp.Run(ctx, evaluate[string](`(function(){ var d = document.querySelector('details.work-ready');
@@ -736,13 +736,15 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
 				t.Fatal(err)
 			}
-			wait(".ptabs")
+			wait(".project-tabs")
 			eval(`window.originalWatch = LabLive.watch; LabLive.watch = function(opts, fn){
 			if (opts.types.length === 1 && opts.types[0] === 'project.') window.settingsRefresh = fn;
 			return window.originalWatch(opts, fn); };
 			window.originalFetch = fetch; window.settingsPatches = []; window.projectReads = 0;
 			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); if(String(url).endsWith('/v1/projects/` + w.project.ID + `') && !(options && options.method && options.method !== 'GET')) window.projectReads++; return window.originalFetch(url, options); };`)
-			eval(`__browserClick([].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0])`)
+			eval(`__browserClick(document.querySelector('.phead-more'))`)
+			wait(`dialog.menu-sheet[open] a.sheet-item[href$="/settings"]`)
+			eval(`__browserClick(document.querySelector('dialog.menu-sheet[open] a.sheet-item[href$="/settings"]'))`)
 			wait(".tracker-field")
 			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); __browserClick(b); })()`)
 			wait(".tracker-seen")

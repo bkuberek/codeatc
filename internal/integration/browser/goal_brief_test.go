@@ -99,8 +99,8 @@ func TestProjectGoalAndBriefSettings(t *testing.T) {
 			wait(`!document.querySelector('dialog[open] .md').textContent.includes('Use this custom opening.') && document.documentElement.scrollWidth<=innerWidth`)
 			wait(`document.querySelector('dialog[open]').textContent.includes('Save changes first') && document.querySelector('dialog[open]').scrollTop===0 && document.querySelector('dialog[open] h2').getBoundingClientRect().top>=0`)
 			shot("brief-preview")
-			eval(`__browserClick(document.querySelector('dialog[open] button'));location.hash='#/projects/` + w.project.ID + `'`)
-			wait(`Array.from(document.querySelectorAll('.panel')).some(p=>p.querySelector('h2')?.textContent==='Settings' && p.textContent.includes('Help teams plan work. Focus on reliable handoffs.'))`)
+			eval(`__browserClick(document.querySelector('dialog[open] button'));location.hash='#/projects/` + w.project.ID + `?tab=setup'`)
+			wait(`document.querySelector('.psetup-card[data-section="general"] .pclamp')?.textContent.includes('Help teams plan work. Focus on reliable handoffs.')`)
 		})
 	}
 }

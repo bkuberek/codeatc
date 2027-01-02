@@ -176,13 +176,15 @@ function projectView() {
   const p = page();
   const made = { stats: 0, browse: 0, messagesStopped: 0 };
   const read = landing('project');
-  p.ctx.localStorage = { getItem: () => 'files', setItem() {} }; // the Files tab is remembered
+  p.ctx.localStorage = { getItem: () => 'activity', setItem() {} }; // the Activity tab, with the Stats panel, is remembered
   p.ctx.LabAPI = {
     project: () => read.read,
     sessions: () => Promise.resolve({ sessions: [] }),
     approvals: () => Promise.resolve({ approvals: [] }),
     eventsFor: () => Promise.resolve([]),
     launchQueue: () => Promise.resolve({ entries: [] }),
+    workSummaries: () => Promise.resolve({ summaries: [] }),
+    projectStats: () => Promise.resolve({}),
   };
   const node = () => p.document.createElement('div');
   p.ctx.LabSessions = {
@@ -195,6 +197,7 @@ function projectView() {
   p.ctx.LabRoles = { panel: () => node() };
   p.ctx.LabStats = { projectPanel: () => { made.stats++; return { node: node(), update() {}, stop() {} }; } };
   p.ctx.LabBrowse = { panel: () => { made.browse++; return { node: node(), update() {}, open() {}, show() {}, hide() {}, stop() {} }; } };
+  p.run('project-page.js');
   p.run('projects.js');
   const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
   const detail = () => read.land({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } });

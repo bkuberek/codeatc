@@ -304,6 +304,8 @@ The owner has three switches. The console's page flips each both ways. Through `
 - **Stop project workers:** stops every worker of the project immediately; worktrees stay for inspection.
 - **Hands off:** pauses every coordinator in every project. Sessions the owner drives are not affected.
 
+On a project's page, Pause (Resume while paused) sits in the header beside Launch a worker, and Stop workers is in the header's menu, away from Launch, and asks to confirm ([console-api.md, "The project page"](./console-api.md#web-ui)).
+
 A project's workers, for these switches, include the observed session a worker's process became when the console ended its managed lane while it ran ([worker-protocol.md](./worker-protocol.md#heartbeat)): it keeps the worker's role, so a pause tells it and holds its messages, and stop-workers stops it (with `observed_confirmed`, which its launch stands for). A switch that missed it would leave a worker running.
 
 Every switch is recorded as an event with the owner as actor.
