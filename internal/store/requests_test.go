@@ -507,6 +507,13 @@ func TestAskerCountsAndOpenDeadlines(t *testing.T) {
 	if err != nil || len(all) != 2 || all[0].ID != a.ID {
 		t.Fatalf("with the closed = %+v, %v", all, err)
 	}
+	closed, err := f.ListRequests(f.ctx, store.RequestFilter{ClosedOnly: true})
+	if err != nil || len(closed) != 1 || closed[0].ID != b.ID {
+		t.Fatalf("the closed alone = %+v, %v", closed, err)
+	}
+	if later, err := f.ListRequests(f.ctx, store.RequestFilter{ClosedOnly: true, ClosedSince: f.ms() + 1}); err != nil || len(later) != 0 {
+		t.Fatalf("the closed since later = %+v, %v", later, err)
+	}
 }
 
 func TestInboxMarkSkipsAnOpenRequestsMessage(t *testing.T) {

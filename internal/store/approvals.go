@@ -162,9 +162,14 @@ type ApprovalFilter struct {
 	ProjectID string
 	State     string
 	Limit     int
+	// SettledSince, when set, keeps only the approvals that are no longer pending and were decided (or, with no
+	// decision time, expired) at or after this time, in epoch milliseconds.
+	SettledSince int64
+	// Newest lists the latest created first; the default is the oldest first.
+	Newest bool
 }
 
-// ListApprovals returns approvals, oldest first.
+// ListApprovals returns approvals, oldest first, or the newest first when f.Newest is set.
 func (q *Queries) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval, error) {
 	var conds []string
 	var args []any
@@ -176,13 +181,21 @@ func (q *Queries) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approv
 		args = append(args, f.State)
 		conds = append(conds, "state = $"+strconv.Itoa(len(args)))
 	}
+	if f.SettledSince > 0 {
+		args = append(args, f.SettledSince)
+		conds = append(conds, "state <> 'pending' AND COALESCE(decided_at, expires_at) >= $"+strconv.Itoa(len(args)))
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
+	order := "created_at, id"
+	if f.Newest {
+		order = "created_at DESC, id DESC"
+	}
 	args = append(args, clampLimit(f.Limit))
 	return queryAll[Approval](ctx, q.db,
-		"SELECT "+approvalCols+" FROM approvals"+where+" ORDER BY created_at, id LIMIT $"+strconv.Itoa(len(args)), args...)
+		"SELECT "+approvalCols+" FROM approvals"+where+" ORDER BY "+order+" LIMIT $"+strconv.Itoa(len(args)), args...)
 }
 
 // Decision is the owner's answer to an approval.

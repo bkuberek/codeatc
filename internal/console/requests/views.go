@@ -115,12 +115,14 @@ func (m *Module) filter(ctx context.Context, r *http.Request) (store.RequestFilt
 	f := store.RequestFilter{Limit: defaultPage, Kind: q.Get("kind")}
 	switch state := q.Get("state"); {
 	case state == "" || state == "open":
+	case state == "closed":
+		f.ClosedOnly = true
 	case state == "all":
 		f.States = []string{store.RequestAtCoordinator, store.RequestAtOwner, store.RequestAnswered, store.RequestExpired, store.RequestCanceled}
 	case slices.Contains([]string{store.RequestAtCoordinator, store.RequestAtOwner, store.RequestAnswered, store.RequestExpired, store.RequestCanceled}, state):
 		f.States = []string{state}
 	default:
-		return f, protocol.Invalid("state is open, all, at_coordinator, at_owner, answered, expired or canceled")
+		return f, protocol.Invalid("state is open, closed, all, at_coordinator, at_owner, answered, expired or canceled")
 	}
 	if f.Kind != "" && !slices.Contains(protocol.RequestKinds, f.Kind) {
 		return f, protocol.Invalid("kind is decision, approval or check")

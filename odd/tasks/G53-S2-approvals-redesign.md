@@ -30,14 +30,20 @@ X170 (Approvals before Machines), X171 (Approve and Deny on a push) and the badg
 
 - `node --test web/app/*.test.js`: all pass. `web/app/approvals.test.js` is new (27 tests: the entries, tabs, order, kind chips, search, expiry, head, footer lines, outcome, answer body, keys, marks and address; and the page in a tiny DOM: the queue beside the decision, choosing a row, answering a request and a launch approval, a launch approval's facts, refusals, the comment's limit, keys, the coordinators' tab, Decided, an unknown request, the phone, hostile text). Each fails on the base, which has no `approvals.js`. The old page's tests in `requests.test.js` went with the old page.
 - Browser: `TestApprovalsQueueBesideTheDecision` (new) at 1440x900 and 390x844, light and dark: the queue's order and counts, the footer not moving while a long detail scrolls, one weight of options, a digit in the comment staying a digit, 2 then Enter answering through the route, the launch approval, and on a phone the decision's page. It fails on the base (no queue). The existing browser tests of the area pass: `TestApprovalsComeBeforeMachines`, `TestTheThemeFollowsTheSystemScheme` (now waits for the decision), `TestAnHTMLArtifactCannotActAsTheOwner` (now in a desk's window, where `?request=` stays the address), `TestTheFilesTabInABrowser`, `TestABrowsedHTMLFileCannotActAsTheOwner`, `TestTheHeaderIsOneRowOnADesk`, `TestStreamForms` and `TestStreamSettingsShowLeads` (now open the launch approval to read its facts), `TestOwnerBlockersOnTheWorkPage`, `TestTheProjectPageBySlugInABrowser`.
-- Stress: `scripts/stress.sh -tags browser -run '^TestApprovalsQueueBesideTheDecision
-
-## Not done
-
-- The artifact viewer, files as cards, and the document beside the question: slice S3.
-- A project's Approvals tab: slice S4. Notes and answering with notes: slice S6.
- ./internal/integration/browser` passed 20 runs with `-race` beside two busy loops (macOS, no `taskset`).
+- Stress: `scripts/stress.sh -tags browser -run '^TestApprovalsQueueBesideTheDecision$' ./internal/integration/browser` passed 20 runs with `-race` beside two busy loops (macOS, no `taskset`).
 - `go test -race ./internal/demo/` passes except `TestTheDemoStartsAndStopsCleanly`, which times out waiting for the demo to be ready on the macOS machine this ran on, on the base too; CI runs it on Linux. `golangci-lint run --build-tags browser` on the changed packages: no issues. `make hygiene`: passes.
+
+## Review fixes (round 2)
+
+The review asked for changes; each item is fixed.
+
+- **The Decided history is read newest first (must 1).** `GET /v1/approvals` takes `order=desc` and `closed_since`; the page reads the launch approvals settled in the last 7 days, newest first, up to 1000, so a console with more than a page of older approvals still shows its latest decision. A launch approval the lists do not hold (decided more than 7 days ago) is read from `GET /v1/approvals/{id}`, not `/v1/requests`; the address `?approval=` asks that route first, and `#/approvals/<id>` asks the request route, then the approval route. A failed read of the history shows its error.
+- **Nothing that waits is hidden (must 2).** The open requests are read apart from the history, following `next` to the end (no page cap); `GET /v1/requests` takes `state=closed` (answered, expired and canceled, those closed since `closed_since` when it is set) for the history. A read that fails says so and the queue never reads as empty.
+- **An unknown or gone decision says Not found (must 4).** The first draw always runs (the drawn signature starts null), so `#/approvals/<unknown>` ends on "Not found. It may already have been answered, or the console does not know it." instead of Loading, on a phone and in a desk's pane.
+- **Expiry labels move every minute (should 5).** A phone's decision page and a desk's pane and queue update their expiry labels each minute, and on each unchanged read, without drawing the decision again.
+- **Inherited stream (must 3).** See the end of this record.
+
+Tests: `web/app/approvals.test.js` grows by six tests (open requests across pages equal the badge's count, a failing read, a busy console's latest decision, a deep link to an old launch approval on a desk and a phone, Not found, the minute timer); each fails on the previous page. Go: `TestListApprovalsNewestFirstAndSettledSince`, the closed read in `TestAskerCountsAndOpenDeadlines`, and route checks in `TestSupervisedLaunchWaitsForApproval` and the requests route test. Browser: `TestApprovalsPageOnABusyConsole` (110 decided launch approvals and one 20 days old, on a desk and a phone).
 
 ## Not done
 

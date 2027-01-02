@@ -217,7 +217,9 @@ const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => 
 function load(data, opts) {
   opts = opts || {};
   const document = fakeDOM();
-  const ctx = vm.createContext({ document, console, URL, Date, JSON, Object, Array, Promise, String, Number, Math, Infinity, setTimeout, clearTimeout });
+  const timers = [];
+  const ctx = vm.createContext({ document, console, URL, Date, JSON, Object, Array, Promise, String, Number, Math, Infinity, setTimeout, clearTimeout,
+    setInterval: (fn, ms) => { timers.push({ fn, ms, on: true }); return timers.length - 1; }, clearInterval: (i) => { if (timers[i]) timers[i].on = false; } });
   ctx.window = ctx;
   const wide = opts.wide !== false;
   ctx.matchMedia = (q) => ({ matches: /min-width: 1024px/.test(q) ? wide : /max-width: 720px/.test(q) ? !wide : false, addEventListener() {}, removeEventListener() {} });
@@ -230,9 +232,29 @@ function load(data, opts) {
   const calls = [];
   ctx.LabUI.toast = () => {};
   ctx.LabAPI = {
-    requests: (p) => { calls.push(['requests', p]); return Promise.resolve({ requests: data.requests || [] }); },
-    request: (id) => { const r = (data.more || []).find((x) => x.id === id); return r ? Promise.resolve({ request: r }) : Promise.reject({ status: 404 }); },
-    approvals: (state) => Promise.resolve({ approvals: (data.approvals || []).filter((a) => !state || a.state === state) }),
+    // The server's reads: open is the two open states, closed the others (since closed_since), oldest first, in pages that follow next.
+    requests: (p) => {
+      calls.push(['requests', p]);
+      if (data.requestsFail && data.requestsFail(p)) return Promise.reject(new Error('the console is down'));
+      const isOpen = (r) => r.state === 'at_owner' || r.state === 'at_coordinator';
+      let list = (data.requests || []).filter((r) => (p.state === 'closed' ? !isOpen(r) && (!p.closed_since || r.closed_at >= p.closed_since) : isOpen(r)));
+      const size = data.pageSize || p.limit || 100;
+      const from = p.cursor ? Number(p.cursor) : 0;
+      const next = from + size < list.length ? String(from + size) : undefined;
+      list = list.slice(from, from + size);
+      return Promise.resolve({ requests: list, at_owner: (data.requests || []).filter((r) => r.state === 'at_owner').length, next });
+    },
+    request: (id) => { calls.push(['request', id]); const r = (data.more || []).find((x) => x.id === id && x.source !== 'approval'); return r ? Promise.resolve({ request: r }) : Promise.reject({ status: 404 }); },
+    approval: (id) => { calls.push(['approval', id]); const a = (data.moreApprovals || []).find((x) => x.id === id); return a ? Promise.resolve({ approval: a }) : Promise.reject({ status: 404 }); },
+    approvals: (q) => {
+      q = typeof q === 'object' ? q : { state: q };
+      calls.push(['approvals', q]);
+      if (data.approvalsFail) return Promise.reject(new Error('approvals are down'));
+      let list = (data.approvals || []).filter((a) => !q.state || a.state === q.state);
+      if (q.closed_since) list = list.filter((a) => a.state !== 'pending' && (a.decided_at || a.expires_at) >= q.closed_since);
+      if (q.order === 'desc') list = list.slice().sort((a, b) => b.created_at - a.created_at);
+      return Promise.resolve({ approvals: list.slice(0, q.limit || 100) });
+    },
     sessions: () => Promise.resolve({ sessions: data.sessions || [] }),
     answerRequest: (...a) => { calls.push(['answer', ...a]); return opts.answer ? opts.answer(...a) : Promise.resolve({ request: Object.assign({}, data.requests.find((r) => r.id === a[0]), { state: 'answered', closed_at: NOW, answer: { option: a[1], index: 1, comment: a[2], by: 'owner', at: NOW } }) }); },
     decideApproval: (...a) => { calls.push(['decide', ...a]); return Promise.resolve({ approval: { id: a[0], state: a[1] ? 'approved' : 'denied' } }); },
@@ -240,7 +262,7 @@ function load(data, opts) {
   ctx.LabSessions = { context: () => Promise.resolve({ machines: [], projects: [], projectsById: { P1: { id: 'P1', slug: 'example' } } }) };
   ctx.LabLive = { watch: (o, fn) => { ctx.watched = o; ctx.reload = fn; return () => {}; } };
   run('approvals.js');
-  return { document, ctx, calls, A: ctx.LabApprovals };
+  return { document, ctx, calls, timers, A: ctx.LabApprovals };
 }
 
 function open(h, query) {
@@ -286,9 +308,12 @@ test('the desk page: the queue by expiry beside the first decision, the head, th
   assert.strictEqual(new Set(options.map((b) => b.className)).size, 1, 'all of one weight');
   assert.strictEqual(p.byClass('apv-answer-note')[0].textContent, 'Your choice and comment go to worker-1 in the request’s thread.');
   assert.deepStrictEqual(Array.from(h.ctx.watched.types), ['request.', 'approval.', 'project.', 'launch.']);
-  const asked = h.calls.find((c) => c[0] === 'requests')[1];
-  assert.strictEqual(asked.state, 'open');
-  assert.ok(asked.closed_since > Date.now() - 7 * 24 * H - 5000, 'the decided of the last 7 days are read for their tab');
+  const asked = h.calls.filter((c) => c[0] === 'requests').map((c) => c[1]);
+  const openRead = asked.find((p) => p.state === 'open'), closed = asked.find((p) => p.state === 'closed');
+  assert.ok(openRead && !openRead.closed_since, 'the open ones are read alone, so no history can push one off the page');
+  assert.ok(closed.closed_since > Date.now() - 7 * 24 * H - 5000, 'the decided of the last 7 days are read apart, for their tab');
+  const settled = h.calls.find((c) => c[0] === 'approvals' && c[1].closed_since)[1];
+  assert.strictEqual(settled.order, 'desc', 'the latest decided launch approvals come first');
 });
 
 test('a row opens in the pane on a desk, and the address follows without drawing the page again', async () => {
@@ -434,7 +459,7 @@ test('?request= of a request decided long ago is read on its own; an unknown one
   const h2 = load(world());
   const host2 = open(h2, { request: 'nope' });
   await tick();
-  assert.match(pane(host2).textContent, /not known to the console/);
+  assert.match(pane(host2).textContent, /Not found\. It may already have been answered/);
 });
 
 test('on a phone the queue is the page, and an address that names an entry opens its own page', async () => {
@@ -498,4 +523,147 @@ test('a launch approval shows what the owner approves: machine, provider, model,
   assert.deepStrictEqual(Object.assign({}, facts()), { Machine: 'beta', Provider: 'Codex', Model: 'gpt-5.5, high effort', Repository: 'example/repo', Branch: 'fix/keys', 'Permission mode': 'acceptEdits', Stream: 'billing' });
   host.byClass('apv-row').find((r) => r.getAttribute('data-request') === 'L2').click();
   assert.deepStrictEqual(Object.assign({}, facts()), { Machine: 'alpha', Provider: 'Claude Code', Role: 'reviewer, to serve worker-1', Stream: 'web (the stream of the session it serves)' });
+});
+
+// --- what the page reads: all of what waits, the latest of what was decided, and an entry the address names ---
+
+test('a console with more open requests than a page lists every one, and the count is the badge\'s', async () => {
+  const data = world();
+  data.requests = [];
+  for (let i = 0; i < 7; i++) data.requests.push(req({ id: 'open' + i, question: 'Question ' + i + '?', expires_at: NOW + (i + 1) * H }));
+  for (let i = 0; i < 40; i++) data.requests.push(req({ id: 'closed' + i, state: 'answered', question: 'Closed ' + i, created_at: NOW - 40 * H + i, closed_at: Date.now() - H - i }));
+  data.requests.push(req({ id: 'last', question: 'Created after every closed one', created_at: NOW + H, expires_at: NOW + 30 * H }));
+  data.pageSize = 3;
+  const h = load(data);
+  const host = open(h);
+  await tick();
+  assert.strictEqual(rows(host).filter((q) => /^(Question|Created after)/.test(q)).length + rows(host).filter((q) => /Launch a/.test(q)).length, 9, 'every open request and the launch approval');
+  const seg = host.byClass('apv-seg-btn').map((b) => b.textContent);
+  assert.strictEqual(seg[0], 'Waiting on you9', 'the requests at the owner and the pending approval: what the badge adds');
+  assert.strictEqual(seg[2], 'Decided40', 'every closed request of the week, though it takes many pages');
+  const openReads = h.calls.filter((c) => c[0] === 'requests' && c[1].state === 'open');
+  assert.strictEqual(openReads.length, 3, 'the open requests are read to the last page');
+  assert.strictEqual(openReads[0][1].closed_since, undefined, 'and apart from the history');
+  assert.strictEqual(host.byClass('apv-lede')[0].textContent, '9 wait for you');
+});
+
+test('a read that fails says so and never stands for an empty queue', async () => {
+  const data = world();
+  data.requestsFail = (p) => p.state === 'open';
+  const h = load(data);
+  const host = open(h);
+  await tick();
+  assert.match(host.byClass('error')[0].textContent, /the console is down/);
+  host.byClass('apv-seg-btn').find((b) => b.getAttribute('data-tab') === 'coordinator').click();
+  assert.match(host.byClass('apv-clear')[0].textContent, /could not be read in full/);
+  const d = world();
+  d.approvalsFail = true;
+  const h2 = load(d);
+  const host2 = open(h2);
+  await tick();
+  assert.match(host2.byClass('error')[0].textContent, /approvals are down/, 'the history of launches failing is shown, not swallowed');
+});
+
+test('Decided shows the latest launch approval on a busy console, read newest first', async () => {
+  const data = world();
+  data.requests = [];
+  data.approvals = [];
+  for (let i = 0; i < 150; i++) data.approvals.push(launch({ id: 'H' + i, state: 'approved', created_at: NOW - 100 * H + i, decided_at: Date.now() - 3 * H - i, expires_at: NOW + H }));
+  data.approvals.push(launch({ id: 'TODAY', state: 'denied', created_at: NOW - 5 * M, decided_at: Date.now() - M, expires_at: NOW + H }));
+  const h = load(data);
+  const host = open(h, { show: 'decided' });
+  await tick();
+  assert.strictEqual(host.byClass('apv-seg-btn')[2].textContent, 'Decided151', 'none is left out by a page of the oldest');
+  assert.strictEqual(host.byClass('apv-row')[0].getAttribute('href'), '#/approvals/TODAY', 'the latest decision is the first row');
+  const read = h.calls.find((c) => c[0] === 'approvals' && c[1].closed_since)[1];
+  assert.strictEqual(read.order, 'desc');
+  assert.ok(read.limit >= 1000, 'the whole window, not the default page');
+});
+
+test('a deep link to a launch approval decided long ago reads it from the approval route', async () => {
+  const data = world();
+  data.moreApprovals = [launch({ id: 'OLDLAUNCH', state: 'approved', decided_at: NOW - 40 * 24 * H, created_at: NOW - 41 * 24 * H })];
+  const h = load(data);
+  const host = open(h, { approval: 'OLDLAUNCH' });
+  await tick();
+  assert.strictEqual(question(host), 'Launch a Claude Code worker on beta for EX-22');
+  assert.deepStrictEqual(h.calls.filter((c) => c[0] === 'approval').map((c) => c[1]), ['OLDLAUNCH']);
+  assert.strictEqual(h.calls.filter((c) => c[0] === 'request').length, 0, 'an address that says approval does not ask the request route first');
+  assert.strictEqual(host.byClass('apv-seg-btn').find((b) => b.classList.contains('on')).getAttribute('data-tab'), 'decided');
+  await h.ctx.reload();
+  await tick();
+  assert.strictEqual(h.calls.filter((c) => c[0] === 'approval').length, 1, 'read once, and kept across the live reads');
+  assert.strictEqual(question(host), 'Launch a Claude Code worker on beta for EX-22');
+
+  // On a phone the address is only the id: the request route says no and the approval route has it.
+  const p = load(data, { wide: false });
+  const page = p.document.createElement('main');
+  p.A.decisionView(page, { id: 'OLDLAUNCH' });
+  await tick();
+  assert.strictEqual(page.byClass('apv-question')[0].textContent, 'Launch a Claude Code worker on beta for EX-22');
+  assert.deepStrictEqual(p.calls.filter((c) => c[0] === 'request').map((c) => c[1]), ['OLDLAUNCH']);
+  assert.deepStrictEqual(p.calls.filter((c) => c[0] === 'approval').map((c) => c[1]), ['OLDLAUNCH']);
+});
+
+test('an unknown or answered-and-gone decision on a phone says Not found, and never stays on Loading', async () => {
+  const h = load(world(), { wide: false });
+  const page = h.document.createElement('main');
+  h.A.decisionView(page, { id: 'nope' });
+  assert.match(page.textContent, /Loading/);
+  await tick();
+  assert.doesNotMatch(page.textContent, /Loading/);
+  assert.match(page.textContent, /Not found\. It may already have been answered/);
+  assert.strictEqual(page.byClass('apv-decision').length, 0);
+
+  // A read that broke is an error, not "not found".
+  const d = world();
+  d.requestsFail = () => true;
+  const h2 = load(d, { wide: false });
+  const page2 = h2.document.createElement('main');
+  h2.A.decisionView(page2, { id: 'soon' });
+  await tick();
+  assert.match(page2.byClass('error')[0].textContent, /the console is down/);
+  assert.doesNotMatch(page2.textContent, /Loading/);
+
+  // A desk with nothing in its queue says so at once.
+  const e = world();
+  e.requests = []; e.approvals = [];
+  const h3 = load(e);
+  const host = open(h3);
+  await tick();
+  assert.match(pane(host).textContent, /Nothing to decide here/);
+});
+
+test('the expiry labels move every minute on a phone and on a desk, though the data did not change', async () => {
+  let clock = NOW;
+  const data = world();
+  data.requests = [req({ id: 'x', question: 'Soon?', expires_at: NOW + 2 * H + 30 * M })];
+  data.approvals = [];
+  const h = load(data, { wide: false });
+  h.ctx.Date = class extends Date { static now() { return clock; } };
+  const page = h.document.createElement('main');
+  h.A.decisionView(page, { id: 'x' });
+  await tick();
+  const label = () => page.byClass('apv-expiry')[0].textContent;
+  assert.strictEqual(label(), 'in 2h 30m');
+  const timer = h.timers.find((t) => t.on && t.ms === 60000);
+  assert.ok(timer, 'a timer of one minute');
+  clock += 90 * M;
+  timer.fn();
+  assert.strictEqual(label(), 'in 1h 0m');
+  assert.strictEqual(page.byClass('apv-question').length, 1, 'the decision was not drawn again');
+
+  const d = load(data);
+  d.ctx.Date = class extends Date { static now() { return clock - 90 * M; } };
+  const host = open(d);
+  await tick();
+  const rowLabel = () => host.byClass('apv-row')[0].byClass('apv-expiry')[0].textContent;
+  assert.strictEqual(rowLabel(), 'in 2h 30m');
+  assert.strictEqual(pane(host).byClass('apv-expiry')[0].textContent, 'in 2h 30m');
+  d.ctx.Date = class extends Date { static now() { return clock; } };
+  d.timers.find((t) => t.on && t.ms === 60000).fn();
+  assert.strictEqual(rowLabel(), 'in 1h 0m');
+  assert.strictEqual(pane(host).byClass('apv-expiry')[0].textContent, 'in 1h 0m');
+  d.stop();
+  assert.strictEqual(d.timers.filter((t) => t.on).length, 0, 'leaving the page stops its timer');
 });

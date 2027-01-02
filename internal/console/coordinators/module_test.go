@@ -693,6 +693,20 @@ func TestSupervisedLaunchWaitsForApproval(t *testing.T) {
 	if got.status != http.StatusOK {
 		t.Fatalf("approve = %d %s", got.status, got.body)
 	}
+	// The decided approval is read back newest first and by the time it settled, and bad parameters are refused.
+	r.do(http.MethodGet, "/v1/approvals?state=all&order=desc&closed_since=1&limit=5", nil).json(t, &listed)
+	if len(listed.Approvals) != 1 || listed.Approvals[0].ID != reply.ApprovalID || listed.Approvals[0].State != store.ApprovalApproved {
+		t.Fatalf("decided approvals = %+v", listed.Approvals)
+	}
+	r.do(http.MethodGet, "/v1/approvals?closed_since=9999999999999", nil).json(t, &listed)
+	if len(listed.Approvals) != 0 {
+		t.Fatalf("approvals settled in the future = %+v", listed.Approvals)
+	}
+	for _, bad := range []string{"order=sideways", "closed_since=soon", "closed_since=0"} {
+		if got := r.do(http.MethodGet, "/v1/approvals?"+bad, nil); got.status != http.StatusBadRequest {
+			t.Errorf("GET /v1/approvals?%s = %d, want 400", bad, got.status)
+		}
+	}
 	var decided struct {
 		LaneID string `json:"lane_id"`
 	}

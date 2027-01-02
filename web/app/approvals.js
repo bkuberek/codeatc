@@ -15,6 +15,9 @@
   var SOON = 6 * HOUR;
   var DECIDED_DAYS = 7;
   var MAX_KEYS = 6;
+  var MINUTE = 60000;
+  var NOT_FOUND = 'Not found. It may already have been answered, or the console does not know it.';
+  var PAGE = 500;   // requests per read; the page follows the cursor to the end
   var KIND_LABEL = { decision: 'Decision', approval: 'Approval', check: 'Check', launch: 'Launch' };
   // TABS: [key, the desk's label, the phone's label].
   var TABS = [['owner', 'Waiting on you', 'For you'], ['coordinator', 'On coordinators', 'Coordinators'], ['decided', 'Decided', 'Decided']];
@@ -65,8 +68,9 @@
   }
 
   // entries builds the queue's entries from the requests and the launch approvals; a decided launch approval counts
-  // only when it was decided in the last 7 days, as the decided requests are read.
-  function entries(requests, approvals, lanes, now) {
+  // only when it was decided in the last 7 days, as the decided requests are read, except the one the address names
+  // (keep), which was read on its own.
+  function entries(requests, approvals, lanes, now, keep) {
     var since = now - DECIDED_DAYS * 86400000;
     var seen = {};
     var out = (requests || []).map(fromRequest);
@@ -74,7 +78,7 @@
       if (seen[a.id]) return;
       seen[a.id] = true;
       var e = fromApproval(a, lanes);
-      if (e.tab === 'decided' && !(e.closed_at >= since)) return;
+      if (e.tab === 'decided' && !(e.closed_at >= since) && a.id !== keep) return;
       out.push(e);
     });
     return out;
@@ -576,33 +580,94 @@
     return node;
   }
 
-  // load reads what the page shows: the open requests and those closed in the last 7 days (following the cursor), the
-  // launch approvals (pending, and every state for the decided), the sessions of the coordinators that asked for a
-  // launch, and the projects. A refusal of one read is answered as an error beside what the others read.
-  function load() {
+  // pages reads a list whole: it follows the cursor until the server has no more, so no page cap hides what comes
+  // last. A read that fails keeps what the pages before it held, and says why.
+  function pages(params) {
     var all = [];
-    function page(cursor, left) {
-      return API.requests({ state: 'open', limit: 100, cursor: cursor || '', closed_since: Date.now() - DECIDED_DAYS * 86400000 }).then(function (r) {
+    function next(cursor) {
+      return API.requests(Object.assign({ limit: PAGE, cursor: cursor || '' }, params)).then(function (r) {
         all = all.concat(r.requests || []);
-        return r.next && left > 1 ? page(r.next, left - 1) : { requests: all };
-      });
+        return r.next ? next(r.next) : { requests: all };
+      }, function (err) { return { requests: all, error: err }; });
     }
-    var requests = page('', 5).catch(function (err) { return { requests: all, error: err }; });
-    var pending = API.approvals('pending').catch(function (err) { return { approvals: [], error: err }; });
-    var decided = API.approvals('').catch(function () { return { approvals: [] }; });
-    return Promise.all([requests, pending, decided, S.context()]).then(function (r) {
-      var approvals = (r[1].approvals || []).concat(r[2].approvals || []);
-      var since = Date.now() - DECIDED_DAYS * 86400000;
-      var lanesWanted = approvals.some(function (a) { return a.requested_by_lane_id && (a.state === 'pending' || (a.decided_at || a.expires_at) >= since); });
-      var lanes = lanesWanted ? API.sessions({ limit: 1000 }).then(function (x) {
-        var by = {};
-        (x.sessions || []).forEach(function (s) { by[s.lane_id] = s; });
-        return by;
-      }, function () { return {}; }) : Promise.resolve({});
-      return lanes.then(function (byLane) {
-        return { requests: r[0].requests, approvals: approvals, lanes: byLane, ctx: r[3], error: r[0].error || r[1].error };
+    return next('');
+  }
+
+  // notFound says a read failed because the console has no such entry, not because the read broke.
+  function notFound(err) {
+    if (err && (err.status === 404 || err.code === 'not_found')) return null;
+    throw err;
+  }
+
+  // fetchOne reads the entry an address names when the lists do not hold it (one decided more than 7 days ago): a
+  // request from its route, a launch approval from its own (first when the address says approval). {request},
+  // {approval}, or null when neither route knows it.
+  function fetchOne(id, approvalFirst) {
+    var asRequest = function () { return API.request(id).then(function (r) { return r && r.request ? { request: r.request } : null; }).catch(notFound); };
+    var asApproval = function () { return API.approval(id).then(function (r) { return r && r.approval ? { approval: r.approval } : null; }).catch(notFound); };
+    var order = approvalFirst ? [asApproval, asRequest] : [asRequest, asApproval];
+    return order[0]().then(function (got) { return got || order[1](); });
+  }
+
+  // load reads what the page shows. Every open request (no page cap, so none is hidden and the waiting count is the
+  // badge's), every pending launch approval, and, apart from them, the history of the last 7 days: the requests closed
+  // since then and the launch approvals settled since then, newest first. Then the sessions of the coordinators that
+  // asked for a launch, and the projects. A read that fails is answered as an error beside what the others read.
+  // keep holds what the address names, read once on its own: {request, approval, missing, approvalFirst}.
+  function load(pick, keep) {
+    keep = keep || {};
+    var since = Date.now() - DECIDED_DAYS * 86400000;
+    var open = pages({ state: 'open' });
+    var closed = pages({ state: 'closed', closed_since: since });
+    var pending = API.approvals({ state: 'pending', limit: 1000 }).catch(function (err) { return { approvals: [], error: err }; });
+    var settled = API.approvals({ closed_since: since, order: 'desc', limit: 1000 }).catch(function (err) { return { approvals: [], error: err }; });
+    return Promise.all([open, closed, pending, settled, S.context()]).then(function (r) {
+      var byId = {};
+      r[0].requests.concat(r[1].requests).forEach(function (q) { byId[q.id] = q; });   // one closed since the open read shows as closed
+      var requests = Object.keys(byId).map(function (id) { return byId[id]; });
+      var approvals = (r[2].approvals || []).concat(r[3].approvals || []);
+      var error = r[0].error || r[1].error || r[2].error || r[3].error;
+      var has = function (id) { return byId[id] || approvals.some(function (a) { return a.id === id; }); };
+      var read = Promise.resolve();
+      if (pick && !has(pick)) {
+        if (keep.request) requests.push(keep.request);
+        else if (keep.approval) approvals.push(keep.approval);
+        else if (!keep.missing) {
+          read = fetchOne(pick, keep.approvalFirst).then(function (got) {
+            if (!got) keep.missing = true;
+            else if (got.request) { keep.request = got.request; requests.push(got.request); }
+            else { keep.approval = got.approval; approvals.push(got.approval); }
+          }, function (err) { error = error || err; });
+        }
+      }
+      return read.then(function () {
+        var lanesWanted = approvals.some(function (a) { return a.requested_by_lane_id && (a.state === 'pending' || a.id === pick || (a.decided_at || a.expires_at) >= since); });
+        var lanes = lanesWanted ? API.sessions({ limit: 1000 }).then(function (x) {
+          var by = {};
+          (x.sessions || []).forEach(function (s) { by[s.lane_id] = s; });
+          return by;
+        }, function () { return {}; }) : Promise.resolve({});
+        return lanes.then(function (byLane) {
+          return { requests: requests, approvals: approvals, lanes: byLane, ctx: r[4], error: error, missing: !!keep.missing && !has(pick) };
+        });
       });
     });
+  }
+
+  // moveExpiry moves the expiry labels of an open decision in place, so a draw that leaves the decision alone keeps
+  // the comment being typed and still tells the time left.
+  function moveExpiry(scope, now) {
+    scope.querySelectorAll('[data-expires]').forEach(function (n) {
+      var x = expiry({ state: 'at_owner', expires_at: Number(n.getAttribute('data-expires')) }, now);
+      if (x) { n.className = 'apv-expiry apv-expiry-' + x.tone; U.setText(n.lastChild, x.text); }
+    });
+  }
+
+  // every runs fn each ms and answers the function that stops it (none where the page has no timers).
+  function every(ms, fn) {
+    if (typeof root.setInterval !== 'function') return null;
+    var timer = root.setInterval(fn, ms);
+    return function () { root.clearInterval(timer); };
   }
 
   function findEntry(list, id) { return (list || []).filter(function (e) { return e.id === id; })[0] || null; }
@@ -623,9 +688,10 @@
     var search = '';
     var selected = pick;
     var followPick = !!pick;   // once: the tab and the chip follow the entry the address names
-    var fetched = '';
+    var keep = { approvalFirst: !!query.approval && !query.request };   // what the address names, when the lists do not hold it
     var st = { drafts: {}, sending: {}, refused: {}, answered: {} };
-    var data = null, gone = false, drawnSig = '', drawnDesk = null;
+    // drawnSig null says nothing was drawn yet, so the first draw always runs, though its decision is empty or unknown.
+    var data = null, gone = false, drawnSig = null, drawnDesk = null;
 
     var lede = h('p', { class: 'apv-lede' });
     var input = h('input', { type: 'search', placeholder: 'Search questions', 'aria-label': 'Search questions', 'data-focus-key': 'apv-search',
@@ -645,7 +711,7 @@
 
     function entryList() {
       var now = Date.now();
-      var list = entries(data.requests, data.approvals, data.lanes, now);
+      var list = entries(data.requests, data.approvals, data.lanes, now, pick);
       // An answer just given shows until the read catches up with it.
       return list.map(function (e) { var done = st.answered[e.id]; return done && isOpen(e) ? done : e; });
     }
@@ -675,14 +741,14 @@
       if (data.error) errorNode.appendChild(UI.errorBox(data.error));
 
       U.clear(bar);
-      bar.appendChild(segmented(tab, c, function (t) { tab = t; selected = ''; drawnSig = ''; setAddress(null); draw(); }));
+      bar.appendChild(segmented(tab, c, function (t) { tab = t; selected = ''; drawnSig = null; setAddress(null); draw(); }));
       bar.appendChild(kindChips(kind, function (k) { kind = k; draw(); }));
 
       var shown = queue(all, { tab: tab, kind: kind, search: search });
       var isDesk = desk();
       // The entry the pane shows: the one chosen (kept after it is answered, though its tab no longer lists it), else the
       // queue's first.
-      var unknown = !!pick && selected === pick && fetched === pick && !target;
+      var unknown = !!pick && selected === pick && data.missing && !target;
       var current = target && (shown.indexOf(target) >= 0 || st.answered[target.id] || selected === pick) ? target : unknown ? null : shown[0] || null;
       if (!isDesk) current = null;
       var restore = UI.captureState(frame);
@@ -692,60 +758,46 @@
       });
       if (!shown.length) {
         var empty = { owner: 'Nothing waits for your decision.', coordinator: 'Nothing waits on a coordinator.', decided: 'Nothing was decided in the last 7 days.' }[tab];
+        // A list that could not be read whole never stands for an empty queue.
         queueNode.appendChild(h('div', { class: 'apv-clear' }, h('span', { class: 'apv-check big' }, UI.icon('approvals')),
-          h('strong', { text: search ? 'Nothing matches the search.' : empty }),
-          tab === 'owner' && !search ? h('span', { class: 'sub', text: 'New questions arrive here and on your phone.' }) : null));
+          h('strong', { text: data.error ? 'The queue could not be read in full.' : search ? 'Nothing matches the search.' : empty }),
+          tab === 'owner' && !search && !data.error ? h('span', { class: 'sub', text: 'New questions arrive here and on your phone.' }) : null));
       }
       frame.classList.toggle('single', !isDesk);
-      var sig = isDesk ? signature(current) : '';
+      var sig = isDesk ? signature(current) + (!current && unknown ? 'unknown' : '') : '';
       if (sig !== drawnSig || isDesk !== drawnDesk) {
         drawnSig = sig;
         drawnDesk = isDesk;
         U.clear(pane);
         if (current) {
-          pane.appendChild(decisionPane(current, data.ctx, st, { now: now, onAnswered: function (done) { selected = done.id; drawnSig = ''; draw(); refresh(); } }));
+          pane.appendChild(decisionPane(current, data.ctx, st, { now: now, onAnswered: function (done) { selected = done.id; drawnSig = null; draw(); refresh(); } }));
         } else if (isDesk) {
-          pane.appendChild(h('div', { class: 'apv-empty-pane' }, h('span', { class: 'sub', text: unknown ? 'That request is not known to the console.' : 'Nothing to decide here.' })));
+          pane.appendChild(h('div', { class: 'apv-empty-pane' }, h('span', { class: 'sub', text: unknown ? NOT_FOUND : 'Nothing to decide here.' })));
         }
       } else {
         // The same decision: only its expiry moves.
-        pane.querySelectorAll('[data-expires]').forEach(function (n) {
-          var x = expiry({ state: 'at_owner', expires_at: Number(n.getAttribute('data-expires')) }, now);
-          if (x) { n.className = 'apv-expiry apv-expiry-' + x.tone; U.setText(n.lastChild, x.text); }
-        });
+        moveExpiry(pane, now);
       }
       restore();
     }
 
-    // withPick reads the entry the address names when the lists do not hold it (a request decided more than 7 days ago).
-    function withPick(d) {
-      if (!pick || fetched === pick) return Promise.resolve(d);
-      var known = d.requests.some(function (r) { return r.id === pick; }) || d.approvals.some(function (a) { return a.id === pick; });
-      if (known) return Promise.resolve(d);
-      fetched = pick;
-      return API.request(pick).then(function (r) {
-        if (r && r.request) d.extra = r.request;
-        return d;
-      }, function () { return d; });
-    }
-
-    var extra = null;
     function refresh() {
-      return load().then(withPick).then(function (d) {
-        if (d.extra) extra = d.extra;
-        if (extra && !d.requests.some(function (r) { return r.id === extra.id; })) d.requests = d.requests.concat([extra]);
+      return load(pick, keep).then(function (d) {
         data = d;
         draw();
       }, function (err) { U.clear(queueNode); queueNode.appendChild(UI.errorBox(err)); });
     }
 
     var media = root.matchMedia ? [root.matchMedia('(min-width: 1024px)'), root.matchMedia('(max-width: 720px)')] : [];
-    function onMedia() { drawnSig = ''; draw(); }
+    function onMedia() { drawnSig = null; draw(); }
     media.forEach(function (m) { if (m.addEventListener) m.addEventListener('change', onMedia); });
     refresh();
     var stop = Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, refresh);
+    // The expiry labels move every minute though nothing else did.
+    var clock = every(MINUTE, draw);
     return function () {
       gone = true;
+      if (clock) clock();
       media.forEach(function (m) { if (m.removeEventListener) m.removeEventListener('change', onMedia); });
       if (stop) stop();
     };
@@ -759,35 +811,37 @@
     var st = { drafts: {}, sending: {}, refused: {}, answered: {} };
     var node = h('div', { class: 'apv-page' }, UI.loading());
     host.appendChild(node);
-    var gone = false, drawnSig = '', extra = null;
+    var keep = {};
+    var gone = false, drawnSig = null, last = null;   // null: nothing drawn yet, so the first draw always runs
     function draw(d) {
       if (gone) return;
+      last = d;
       var now = Date.now();
-      var list = entries(d.requests, d.approvals, d.lanes, now);
+      var list = entries(d.requests, d.approvals, d.lanes, now, id);
       var e = st.answered[id] || findEntry(list, id);
       var fresh = findEntry(list, id);
       if (fresh && st.answered[id] && !isOpen(fresh)) { e = fresh; delete st.answered[id]; }
-      var sig = signature(e);
-      if (sig === drawnSig) return;
+      var sig = signature(e) + '|' + (e ? '' : d.missing ? 'missing' : '') + '|' + (d.error ? UI.messageOf(d.error) : '');
+      if (sig === drawnSig) { moveExpiry(node, now); return; }
       drawnSig = sig;
       var restore = UI.captureState(node);
       U.clear(node);
       if (d.error) node.appendChild(UI.errorBox(d.error));
-      if (!e) { node.appendChild(h('p', { class: 'note empty', text: 'That request is not known to the console.' })); return; }
-      node.appendChild(decisionPane(e, d.ctx, st, { now: now, page: true, onAnswered: function () { drawnSig = ''; draw(d); refresh(); } }));
+      if (!e) {
+        // Not found, or the read failed (its error shows above): never Loading for good.
+        if (d.missing) node.appendChild(h('p', { class: 'note empty', role: 'status', text: NOT_FOUND }));
+        return;
+      }
+      node.appendChild(decisionPane(e, d.ctx, st, { now: now, page: true, onAnswered: function () { drawnSig = null; draw(d); refresh(); } }));
       restore();
     }
     function refresh() {
-      return load().then(function (d) {
-        if (extra) d.requests = d.requests.concat([extra]);
-        var known = d.requests.some(function (r) { return r.id === id; }) || d.approvals.some(function (a) { return a.id === id; });
-        if (known || extra) return d;
-        return API.request(id).then(function (r) { if (r && r.request) { extra = r.request; d.requests = d.requests.concat([extra]); } return d; }, function () { return d; });
-      }).then(draw, function (err) { U.clear(node); node.appendChild(UI.errorBox(err)); });
+      return load(id, keep).then(draw, function (err) { U.clear(node); drawnSig = null; node.appendChild(UI.errorBox(err)); });
     }
     refresh();
     var stop = Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, refresh);
-    return function () { gone = true; if (stop) stop(); };
+    var clock = every(MINUTE, function () { if (last) draw(last); });
+    return function () { gone = true; if (clock) clock(); if (stop) stop(); };
   }
 
   A.page = page;
