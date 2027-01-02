@@ -336,6 +336,7 @@ func (q *Queries) lockRequest(ctx context.Context, id string) (Request, error) {
 
 // RequestAnswer is an answer to store.
 type RequestAnswer struct {
+	Notes   *RequestNotes
 	Index   int
 	Comment string
 	// CoordinatorLaneID is the coordinator that answers, empty for the owner. A coordinator answers only a request
@@ -345,6 +346,13 @@ type RequestAnswer struct {
 	Owner string
 	// Source is where the owner answered, for the event: empty, or protocol.AnswerSourceNotification.
 	Source string
+}
+
+// RequestNotes are owner content delivered to the asker alone.
+type RequestNotes struct {
+	Body        string
+	Attachments []string
+	Annotations []Annotation
 }
 
 // AnswerRequest answers an open request (owner-requests.md, "Checks"): the update, the answer to the asker, the
@@ -367,6 +375,9 @@ func (q *Queries) AnswerRequest(ctx context.Context, id string, a RequestAnswer)
 		case a.Index < 0 || a.Index >= len(r.Options):
 			return invalid("the answer's index is out of the options")
 		}
+		if a.Notes != nil && a.CoordinatorLaneID != "" {
+			return invalid("only the owner sends annotation drafts")
+		}
 		by := RequestAnsweredByOwner
 		actor := OwnerActor(a.Owner)
 		if a.CoordinatorLaneID != "" {
@@ -385,7 +396,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 		if a.CoordinatorLaneID != "" {
 			answerer, from = q.coordinatorAddress(ctx, r), NewMessage{FromKind: FromSession, FromID: a.CoordinatorLaneID}
 		}
-		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment)); err != nil {
+		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment), a.Notes); err != nil {
 			return err
 		}
 		if a.CoordinatorLaneID == "" && r.CoordinatorLaneID != nil {
@@ -404,7 +415,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 }
 
 // answerAsker sends the answer to the asker's lane, as it is now, when it is live.
-func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string) error {
+func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string, extras ...*RequestNotes) error {
 	s, err := q.GetSession(ctx, r.AskerLaneID)
 	if errors.Is(err, ErrNotFound) || err == nil && s.State == StateEnded {
 		return nil
@@ -414,9 +425,31 @@ func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, b
 	}
 	generation := s.Generation
 	from.Address, from.ToLaneID, from.ToGeneration = protocol.AddressLane+s.LaneID, s.LaneID, &generation
+	var notes *RequestNotes
+	if len(extras) > 0 {
+		notes = extras[0]
+	}
+	if notes != nil {
+		body = notes.Body
+	}
 	from.Kind, from.Body, from.RequestID = MsgAnswer, body, r.ID
-	_, err = q.sendRequestMessage(ctx, from)
-	return err
+	msg, err := q.sendRequestMessage(ctx, from)
+	if err != nil || notes == nil {
+		return err
+	}
+	for _, n := range notes.Annotations {
+		a, e := q.GetAttachment(ctx, n.AttachmentID)
+		if e != nil {
+			return e
+		}
+		if a.RequestID == nil || *a.RequestID != r.ID {
+			return invalid("annotation is outside the request")
+		}
+	}
+	if _, err := q.AttachToMessage(ctx, notes.Attachments, FromOwner, from.FromID, msg.ID); err != nil {
+		return err
+	}
+	return q.SendAnnotations(ctx, notes.Annotations, msg.ID, from.FromID)
 }
 
 // coordinatorAddress is how a request names its coordinator: coordinator:<slug> of its project, else its lane.
@@ -795,6 +828,7 @@ FROM owner_requests WHERE asker_lane_id = $1`, laneID, since)
 
 // RequestFilter selects requests for the owner's list.
 type RequestFilter struct {
+	Item string
 	// States are the states to list; empty lists the open ones.
 	States []string
 	// ClosedSince adds the requests closed since this time, when it is set.
@@ -831,8 +865,9 @@ func (q *Queries) ListRequests(ctx context.Context, f RequestFilter) ([]Request,
 SELECT `+requestCols+` FROM owner_requests
 WHERE `+stateWhere+`
   AND ($3 = '' OR project_id = $3) AND ($4 = '' OR asker_lane_id = $4) AND ($5 = '' OR kind = $5)
+  AND ($9 = '' OR item = $9)
   AND ($6::bigint = 0 OR (created_at, id) > ($6::bigint, $7))
-ORDER BY created_at, id LIMIT $8`, states, f.ClosedSince, f.ProjectID, f.AskerLaneID, f.Kind, f.AfterCreated, f.AfterID, limit)
+ORDER BY created_at, id LIMIT $8`, states, f.ClosedSince, f.ProjectID, f.AskerLaneID, f.Kind, f.AfterCreated, f.AfterID, limit, f.Item)
 }
 
 // ListItemRequests lists a project's open requests that name a tracker item, oldest first, for its Work view

@@ -46,7 +46,7 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
-			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID), chromedp.WaitVisible(chromedp.CSS(".page-head button.primary"))); err != nil {
+			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID), chromedp.WaitVisible(chromedp.CSS(".phead button.primary"))); err != nil {
 				t.Fatal(err)
 			}
 			eval := func(js string) {
@@ -88,7 +88,7 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			eval(`__browserClick(document.querySelector('.page-head button.primary'))`)
+			eval(`__browserClick(document.querySelector('.phead button.primary'))`)
 			waitFor(`!!document.querySelector('dialog input[aria-label="Queue it if it cannot start now"]')`)
 			waitFor(`(() => {
 			  const checkbox = document.querySelector('dialog input[aria-label="Queue it if it cannot start now"]');
@@ -125,10 +125,10 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 				t.Fatalf("cancel: %+v %v", entries, err)
 			}
 			// Exercise the refusal dialog's Queue it action as well as the opt-in field.
-			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID), chromedp.WaitVisible(chromedp.CSS(".page-head button.primary"))); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID), chromedp.WaitVisible(chromedp.CSS(".phead button.primary"))); err != nil {
 				t.Fatal(err)
 			}
-			eval(`__browserClick(document.querySelector('.page-head button.primary'))`)
+			eval(`__browserClick(document.querySelector('.phead button.primary'))`)
 			waitFor(`!!document.querySelector('dialog select[name="mode"]')`)
 			eval(`document.querySelector('dialog select[name="mode"]').value='checkout';__browserClick(document.querySelector('dialog button[type="submit"]'))`)
 			waitFor(`Array.from(document.querySelectorAll('dialog button')).some(b => b.textContent === 'Queue it')`)

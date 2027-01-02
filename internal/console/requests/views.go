@@ -112,7 +112,10 @@ func (m *Module) getRequests(w http.ResponseWriter, r *http.Request, _ console.O
 // filter reads the query of GET /v1/requests.
 func (m *Module) filter(ctx context.Context, r *http.Request) (store.RequestFilter, error) {
 	q := r.URL.Query()
-	f := store.RequestFilter{Limit: defaultPage, Kind: q.Get("kind")}
+	if err := protocol.CheckRequestItem(q.Get("item")); err != nil {
+		return store.RequestFilter{}, err
+	}
+	f := store.RequestFilter{Item: q.Get("item"), Limit: defaultPage, Kind: q.Get("kind")}
 	switch state := q.Get("state"); {
 	case state == "" || state == "open":
 	case state == "closed":

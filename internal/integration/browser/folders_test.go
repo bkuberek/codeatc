@@ -339,11 +339,11 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, poll(`document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
 				t.Fatal(err)
 			}
-			// The project overview keeps read-only summaries and Settings deep links.
-			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+			// The project page's Setup tab keeps read-only summaries and Settings deep links.
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"?tab=setup")); err != nil {
 				t.Fatal(err)
 			}
-			wait(`.resource-summary`)
+			wait(`.pfolders`)
 			if err := chromedp.Do(ctx, poll(`!document.querySelector('.folder-card') && !!document.querySelector('a[href$="settings?section=folders"]') && !!document.querySelector('a[href$="settings?section=repositories"]')`)); err != nil {
 				t.Fatal(err)
 			}

@@ -117,8 +117,11 @@
   function ruleSummary(state, scope) {
     return state.rules && state.rules[scope] ? 'custom' : 'global defaults';
   }
-  function summary(scope) {
-    var link = UI.link('#/projects/' + encodeURIComponent(scope) + '/settings?section=notifications', 'Loading…', 'notification-summary');
+  // summary is a project's notification rules in a few words: a link to its Settings section, or with plain the words
+  // alone, for a place that is a link already.
+  function summary(scope, plain) {
+    var link = plain ? h('span', { class: 'notification-summary', text: 'Loading…' })
+      : UI.link('#/projects/' + encodeURIComponent(scope) + '/settings?section=notifications', 'Loading…', 'notification-summary');
     call('GET', '').then(function (state) { link.textContent = ruleSummary(state, scope); }, function () { link.textContent = 'unavailable'; });
     return link;
   }

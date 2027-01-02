@@ -40,7 +40,7 @@ func TestWorkShowsASilentTrackersFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, candidate := range desired.Relays {
-			if candidate.Kind == protocol.RelayWork {
+			if candidate.Kind == protocol.RelayWork && candidate.Work != nil && !candidate.Work.Once {
 				item = candidate
 				break
 			}

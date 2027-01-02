@@ -63,8 +63,8 @@ function page() {
   ctx.window = ctx;
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
   for (const f of ['util.js', 'ui.js']) run(f);
-  const live = { started: 0, stopped: 0 };
-  ctx.LabLive = { watch: () => { live.started++; let on = true; return () => { if (on) { on = false; live.stopped++; } }; } };
+  const live = { started: 0, stopped: 0, refreshes: [] };
+  ctx.LabLive = { watch: (opts, fn) => { live.started++; live.refreshes.push({ types: opts.types, fn }); let on = true; return () => { if (on) { on = false; live.stopped++; } }; } };
   const host = document.createElement('main');
   document.body.appendChild(host);
   return { document, ctx, run, live, host };
@@ -176,13 +176,15 @@ function projectView() {
   const p = page();
   const made = { stats: 0, browse: 0, messagesStopped: 0 };
   const read = landing('project');
-  p.ctx.localStorage = { getItem: () => 'files', setItem() {} }; // the Files tab is remembered
+  p.ctx.localStorage = { getItem: () => 'activity', setItem() {} }; // the Activity tab, with the Stats panel, is remembered
   p.ctx.LabAPI = {
     project: () => read.read,
     sessions: () => Promise.resolve({ sessions: [] }),
     approvals: () => Promise.resolve({ approvals: [] }),
     eventsFor: () => Promise.resolve([]),
     launchQueue: () => Promise.resolve({ entries: [] }),
+    workSummaries: () => Promise.resolve({ summaries: [] }),
+    projectStats: () => Promise.resolve({}),
   };
   const node = () => p.document.createElement('div');
   p.ctx.LabSessions = {
@@ -195,6 +197,7 @@ function projectView() {
   p.ctx.LabRoles = { panel: () => node() };
   p.ctx.LabStats = { projectPanel: () => { made.stats++; return { node: node(), update() {}, stop() {} }; } };
   p.ctx.LabBrowse = { panel: () => { made.browse++; return { node: node(), update() {}, open() {}, show() {}, hide() {}, stop() {} }; } };
+  p.run('project-page.js');
   p.run('projects.js');
   const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
   const detail = () => read.land({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } });
@@ -218,6 +221,66 @@ test('a project page read before it is left builds its Stats and Files panels on
   v.stop();
   assert.strictEqual(v.live.started - v.live.stopped, 0);
 });
+
+
+// projectPageKept opens the project page on a kept tab, with a Sessions read the test can fail. refresh() is the live
+// watch's refresh; it resolves when the page has taken the answer.
+function projectPageKept(tab) {
+  const p = page();
+  const state = { fail: false };
+  const node = (cls) => { const n = p.document.createElement('div'); n.className = cls; return n; };
+  const kept = { sessions: node('kept-sessions'), inbox: node('kept-inbox'), browse: node('kept-browse') };
+  p.ctx.localStorage = { getItem: () => tab, setItem() {} };
+  p.ctx.LabAPI = {
+    project: () => Promise.resolve({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } }),
+    sessions: () => (state.fail ? Promise.reject(Object.assign(new Error('Bad Gateway'), { status: 502 })) : Promise.resolve({ sessions: [] })),
+    approvals: () => Promise.resolve({ approvals: [] }),
+    eventsFor: () => Promise.resolve([]),
+    launchQueue: () => Promise.resolve({ entries: [] }),
+    workSummaries: () => Promise.resolve({ summaries: [] }),
+    projectStats: () => Promise.resolve({}),
+  };
+  p.ctx.LabSessions = {
+    context: () => Promise.resolve({ machines: [], projects: [], projectsById: {} }),
+    sessionList: () => ({ node: kept.sessions, stop() {}, setContext() {} }),
+  };
+  p.ctx.LabMessages = { threadsPanel: () => ({ node: kept.inbox, stop() {} }) };
+  p.ctx.LabLaunch = { queuePanel: () => null };
+  p.ctx.LabControl = { approvalList: () => node('') };
+  p.ctx.LabRoles = { panel: () => node('') };
+  p.ctx.LabStats = { projectPanel: () => ({ node: node(''), update() {}, stop() {} }) };
+  p.ctx.LabBrowse = { panel: () => ({ node: kept.browse, update() {}, open() {}, show() {}, hide() {}, stop() {} }) };
+  p.run('project-page.js');
+  p.run('projects.js');
+  const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
+  const errors = () => p.host.all((e) => e.tagName === 'P' && e.className === 'error').length;
+  const shown = (n) => p.host.contains(n);
+  const refresh = () => p.live.refreshes.filter((w) => w.types.includes('session.'))[0].fn();
+  return { p, state, kept, stop, refresh, errors, shown };
+}
+
+for (const [tab, key] of [['sessions', 'sessions'], ['inbox', 'inbox'], ['files', 'browse']]) {
+  test('the ' + tab + ' tab shows its panel again when a refresh succeeds after one that failed', async () => {
+    const v = projectPageKept(tab);
+    const until = Date.now() + 5000;
+    while (!v.shown(v.kept[key])) {
+      if (Date.now() > until) assert.fail('the ' + tab + ' panel was never drawn');
+      await new Promise((r) => setImmediate(r));
+    }
+    assert.strictEqual(v.errors(), 0);
+
+    v.state.fail = true; // the console restarts: the refresh's read answers 502
+    await v.refresh();
+    assert.strictEqual(v.errors(), 1, 'the failed refresh shows its error');
+    assert.strictEqual(v.shown(v.kept[key]), false);
+
+    v.state.fail = false;
+    await v.refresh();
+    assert.strictEqual(v.errors(), 0, 'the error stays after the next refresh succeeded');
+    assert.ok(v.shown(v.kept[key]), 'the ' + tab + ' panel is back after the next refresh succeeded');
+    v.stop();
+  });
+}
 
 // --- the machine page ---
 
