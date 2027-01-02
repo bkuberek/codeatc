@@ -163,6 +163,9 @@ type SettingsValues struct {
 	// ProjectWorkerCapMax is the most workers a project may allow, the ceiling of a new max_workers (console-api.md,
 	// "Settings").
 	ProjectWorkerCapMax int `json:"project_worker_cap_max"`
+	// ApprovalsInInbox also writes an inbox message for each approval and owner request that waits for the owner
+	// (owner-requests.md, "Where an approval shows").
+	ApprovalsInInbox bool `json:"approvals_in_inbox"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -183,6 +186,7 @@ type SettingDefaults struct {
 	AnswerFirstRunDialogs    bool   `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes int    `json:"command_wait_notice_minutes"`
 	ProjectWorkerCapMax      int    `json:"project_worker_cap_max"`
+	ApprovalsInInbox         bool   `json:"approvals_in_inbox"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -225,6 +229,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
+			ApprovalsInInbox:         s.ApprovalsInInbox,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -234,6 +239,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
+			ApprovalsInInbox:         def.ApprovalsInInbox,
 		},
 		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
@@ -273,6 +279,12 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Ow
 	for _, k := range changed {
 		if k == store.SettingTimeZone {
 			c.wakeRetention()
+		}
+		if k == store.SettingApprovalsInInbox {
+			// Turned off, the approvals and requests that wait in the inbox leave it now, not at the next sweep.
+			if _, err := c.st.HideApprovalCopies(ctx); err != nil {
+				c.log.Warn("the approvals in the inbox could not be hidden", "error", err)
+			}
 		}
 	}
 	if len(changed) > 0 {
@@ -359,7 +371,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

@@ -67,6 +67,7 @@ func itemOf(t *testing.T, s store.Session) protocol.LaunchItem {
 // atcd without launch_options is refused.
 func TestACoordinatorsLaunchOptionsStayInItsProject(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, beta := r.machine("alpha"), r.machine("beta")
 	beta.upgrade()
 	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}},
@@ -254,6 +255,7 @@ func TestLabRelaunch(t *testing.T) {
 // generation; one whose lane was relaunched in between is canceled.
 func TestASupervisedRelaunchWaitsForTheOwner(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, beta := r.machine("alpha"), r.machine("beta")
 	beta.upgrade()
 	p := r.project(map[string]any{"slug": "vega", "name": "Vega", "repositories": []map[string]any{{"repo_url": "https://github.com/example/vega"}},

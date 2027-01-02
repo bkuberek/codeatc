@@ -24,14 +24,14 @@ func (q *Queries) bumpAllDesiredRevs(ctx context.Context) error {
 	return nil
 }
 
-// ApprovalsAwaitingNotice returns the approvals that are no longer pending
-// whose inbox message, which shares the approval's ID, still waits for an
-// answer: the coordinators feature settles the message and tells the
-// coordinator. Oldest first.
+// ApprovalsAwaitingNotice returns the approvals that are no longer pending and
+// whose coordinator has not been told how they ended (noticed_at): the
+// coordinators feature settles the approval's inbox message, when it has one,
+// and tells the coordinator. Oldest first.
 func (q *Queries) ApprovalsAwaitingNotice(ctx context.Context, limit int) ([]Approval, error) {
 	return queryAll[Approval](ctx, q.db, `
-SELECT `+prefixed("a", approvalCols)+` FROM approvals a JOIN messages m ON m.id = a.id
-WHERE a.state <> 'pending' AND m.to_lane_id IS NULL AND m.state = 'admitted'
+SELECT `+prefixed("a", approvalCols)+` FROM approvals a
+WHERE a.state <> 'pending' AND a.noticed_at IS NULL
 ORDER BY a.created_at, a.id LIMIT $1`, clampLimit(limit))
 }
 

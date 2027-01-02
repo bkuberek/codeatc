@@ -1178,6 +1178,11 @@ test("the inbox's and the approvals' counts are the owner's rows", () => {
   assert.deepStrictEqual(R.inboxRows(2, 3).map(r => [r.key, r.href, r.text]), [
     ['inbox', '#/inbox', '2 messages wait for your answer'], ['approvals', '#/approvals', '3 launches wait for your approval']]);
   assert.strictEqual(R.inboxRows(0, 1)[0].text, '1 launch waits for your approval');
+  // A request that waits on the owner has no inbox message unless approvals_in_inbox is on: it has its own row.
+  assert.deepStrictEqual(R.inboxRows(0, 0, 1), [{ key: 'requests', badge: 'Approvals', href: '#/approvals', text: '1 request waits for your answer' }]);
+  assert.deepStrictEqual(R.inboxRows(1, 2, 3).map(r => [r.key, r.text]), [
+    ['inbox', '1 message waits for your answer'], ['approvals', '2 launches wait for your approval'], ['requests', '3 requests wait for your answer']]);
+  assert.deepStrictEqual(R.inboxRows(0, 0, 0), []);
 });
 
 test('the attention control names the rows of Needs attention', () => {

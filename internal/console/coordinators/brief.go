@@ -351,7 +351,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	}
 	switch p.Autonomy {
 	case store.AutonomySupervised:
-		d.AutonomyText = "Each atc_launch becomes an approval request in the owner's inbox; it proceeds when the owner approves it, and expires after 2 hours."
+		d.AutonomyText = "Each atc_launch becomes an approval request that waits for the owner on the Approvals page; it proceeds when the owner approves it, and expires after 2 hours."
 	case store.AutonomyAutonomous:
 		d.AutonomyText = "Your launches proceed within the limits below."
 	default:

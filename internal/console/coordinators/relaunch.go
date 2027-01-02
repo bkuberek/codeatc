@@ -195,15 +195,7 @@ func (m *Module) requestRelaunchApproval(ctx context.Context, p store.Project, h
 		if err != nil || !created {
 			return err
 		}
-		seq, err := tx.NextSenderSeq(ctx, store.FromSession, lane.LaneID)
-		if err != nil {
-			return err
-		}
-		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
-			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: redactedBody(relaunchApprovalText(p, a, req)),
-		})
-		return err
+		return writeInboxCopy(ctx, tx, a, lane, redactedBody(relaunchApprovalText(p, a, req)))
 	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err

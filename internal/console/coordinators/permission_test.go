@@ -132,6 +132,7 @@ func TestCoordinatorPermissionModeNarrowsOnly(t *testing.T) {
 // the project's.
 func TestSupervisedApprovalShowsPermissionMode(t *testing.T) {
 	r := newRig(t, coordinators.WithTick(time.Hour))
+	r.approvalsInInbox(true)
 	alpha := r.machine("alpha", protocol.FeatureAllPermissionModes)
 	p := permissionProject(r, "manual", "workspace-write:on-request")
 	r.setModes(map[string]any{"autonomy": "supervised"})

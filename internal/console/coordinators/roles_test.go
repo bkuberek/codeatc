@@ -435,6 +435,7 @@ func TestTheMachineCapCountsRoleSessions(t *testing.T) {
 // A supervised project's role launch waits for the owner; approving it launches the role's session.
 func TestASupervisedRoleLaunchWaitsForApproval(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha := r.machine("alpha", protocol.FeatureRoles)
 	p := roleProject(r, "lyra", "supervised", nil)
 	coord := r.coordinator(alpha, p.ID)
