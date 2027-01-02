@@ -59,6 +59,10 @@ func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
 }
 
 func newWorkWorldWithOptions(t *testing.T, workOpts []work.Option, opts ...store.Option) *workWorld {
+	return newWorkWorldConfigured(t, workOpts, nil, opts...)
+}
+
+func newWorkWorldConfigured(t *testing.T, workOpts []work.Option, coordinatorOpts []coordinators.Option, opts ...store.Option) *workWorld {
 	t.Helper()
 	st := storetest.New(t, append([]store.Option{store.WithIDGenerator(fixedIDs())}, opts...)...)
 	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
@@ -79,7 +83,7 @@ func newWorkWorldWithOptions(t *testing.T, workOpts []work.Option, opts ...store
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term), requests.New(msgs),
+		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term, coordinatorOpts...), requests.New(msgs),
 			work.New(append([]work.Option{work.WithTiming(10*time.Second, 2*time.Second, time.Second)}, workOpts...)...), webui.New()))
 	if err != nil {
 		t.Fatal(err)

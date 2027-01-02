@@ -369,7 +369,7 @@
     var core = createPanelCore({
       send: send, now: function () { return Date.now(); },
       setTimeout: function (fn, ms) { return root.setTimeout(fn, ms); }, clearTimeout: function (t) { root.clearTimeout(t); },
-      hidden: function () { return document.visibilityState === 'hidden'; },
+      hidden: function () { return document.visibilityState === 'hidden' || (opts.active && !opts.active()); },
       render: setTiles, rangeTiles: opts.rangeTiles,
     });
     var sched = core.sched;
@@ -393,6 +393,7 @@
       // setLive changes the live tiles in place; it never reads the range or redraws a chart.
       setLive: core.setLive,
       answer: core.answer,
+      refresh: sched.tick,
       stop: function () {
         sched.stop();
         if (observer) observer.disconnect();
@@ -474,10 +475,12 @@
   }
 
   // projectPanel is the project page's panel. update({project, sessions, approvals, ctx}) is the page's own refresh.
-  function projectPanel(project) {
+  function projectPanel(project, opts) {
+    opts = opts || {};
     var p = project, sessions = [], approvals = [], ctx = { machines: [], projectsById: {} };
     var shell = panelShell({
       usageHref: usageHref('project', project.slug),
+      active: opts.active,
       triggers: PROJECT_TRIGGERS,
       match: function (ev) { return !ev.subject || ev.subject.kind !== 'project' || ev.subject.id === project.id; },
       rangeTiles: function (a) { return [launchesHourTile(a && a.launches)].concat(rangeTiles('project', a, { pending: approvals.length })); },
@@ -547,6 +550,7 @@
         p = data.project || p; sessions = data.sessions || sessions; approvals = data.approvals || approvals; ctx = data.ctx || ctx;
         liveTiles();
       },
+      refresh: shell.refresh,
       stop: shell.stop,
     };
   }

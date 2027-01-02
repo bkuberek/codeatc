@@ -166,7 +166,7 @@ func harborRun(p *play) {
 	for _, w := range StoryWorkers {
 		var reply protocol.LabLaunchReply
 		err := p.call(actor.CallLaunch, protocol.LabLaunch{
-			Machine: w.Machine, Provider: w.Provider, Project: w.Project, IssueRef: w.Issue, Model: w.Model,
+			Machine: w.Machine, Provider: w.Provider, Project: w.Project, Stream: w.Stream, IssueRef: w.Issue, Model: w.Model,
 			Prompt: "Work on " + w.Issue + ". Keep atc_progress current, open a PR when the tests pass, and message me when it is ready for review.",
 		}, &reply)
 		if err != nil {

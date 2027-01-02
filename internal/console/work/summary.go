@@ -10,18 +10,27 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// Summary is a project's work in counts (work.md, "Owner routes"): what project_work holds.
+// Summary is a project's work in counts (work.md, "Owner routes"): what project_work holds. Streams are the counts of
+// each stream that has an item, by slug, absent for a project with no stream (work.md, "Streams").
 type Summary struct {
-	Counts            map[string]int `json:"counts"`
-	Ready             int            `json:"ready"`
-	Unknown           int            `json:"unknown"`
-	Dropped           int            `json:"dropped"`
-	DroppedLowerBound bool           `json:"dropped_lower_bound,omitempty"`
-	Total             int            `json:"total"`
+	Counts            map[string]int          `json:"counts"`
+	Ready             int                     `json:"ready"`
+	Unknown           int                     `json:"unknown"`
+	Dropped           int                     `json:"dropped"`
+	DroppedLowerBound bool                    `json:"dropped_lower_bound,omitempty"`
+	Total             int                     `json:"total"`
+	Streams           map[string]StreamCounts `json:"streams,omitempty"`
 }
 
-// summarize counts a snapshot.
-func summarize(snap protocol.WorkSnapshot) Summary {
+// StreamCounts are one stream's items in counts per category, with its ready items.
+type StreamCounts struct {
+	Counts map[string]int `json:"counts"`
+	Ready  int            `json:"ready"`
+}
+
+// summarize counts a snapshot, and each stream's items apart: an item counts in the first stream, by position, whose
+// scope claims it.
+func summarize(snap protocol.WorkSnapshot, ss streamSet) Summary {
 	s := Summary{Counts: map[string]int{}, Dropped: snap.Dropped, DroppedLowerBound: snap.DroppedLowerBound, Total: len(snap.Items) + snap.Dropped}
 	for _, item := range snap.Items {
 		s.Counts[item.State]++
@@ -31,6 +40,27 @@ func summarize(snap protocol.WorkSnapshot) Summary {
 		if item.State == protocol.WorkUnknown {
 			s.Unknown++
 		}
+	}
+	if len(ss.streams) == 0 {
+		return s
+	}
+	for _, item := range snap.Items {
+		slug := ss.streamOf(item)
+		if slug == "" {
+			continue
+		}
+		if s.Streams == nil {
+			s.Streams = map[string]StreamCounts{}
+		}
+		c, ok := s.Streams[slug]
+		if !ok {
+			c.Counts = map[string]int{}
+		}
+		c.Counts[item.State]++
+		if item.Ready {
+			c.Ready++
+		}
+		s.Streams[slug] = c
 	}
 	return s
 }
@@ -90,8 +120,9 @@ func (s *summaries) list(ctx context.Context) ([]store.ProjectWork, error) {
 }
 
 // record stores a project's summary after a read: the snapshot's counts, or the last summary with the read's error
-// code. It writes only when the summary or the error code changed.
-func (s *summaries) record(ctx context.Context, projectID, machineID string, snap *protocol.WorkSnapshot, failed *protocol.ErrorFrame) {
+// code. It writes only when the summary or the error code changed. ss are the project's streams, which the summary
+// counts apart.
+func (s *summaries) record(ctx context.Context, projectID, machineID string, snap *protocol.WorkSnapshot, failed *protocol.ErrorFrame, ss streamSet) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(ctx); err != nil {
@@ -102,7 +133,7 @@ func (s *summaries) record(ctx context.Context, projectID, machineID string, sna
 	next := store.ProjectWork{ProjectID: projectID, MachineID: &machineID}
 	switch {
 	case snap != nil:
-		raw, _ := json.Marshal(summarize(*snap))
+		raw, _ := json.Marshal(summarize(*snap, ss))
 		next.Summary = raw
 	case had:
 		next.Summary = cur.Summary

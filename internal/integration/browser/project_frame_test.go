@@ -119,7 +119,7 @@ func TestTheProjectPageFrame(t *testing.T) {
 				if got := read(`[...document.querySelectorAll('.project-tabs [data-tab]')].map(b => b.dataset.tab).join(',')`); got != "overview,sessions,inbox,approvals,files,work,activity,setup" {
 					t.Errorf("the tabs = %s", got)
 				}
-				wait(`document.querySelector('.project-tab[data-tab="overview"]').getAttribute('aria-selected') === 'true' && !!document.querySelector('.project-tab-panel .role-card')`)
+				wait(`document.querySelector('.project-tab[data-tab="overview"]').getAttribute('aria-selected') === 'true' && !!document.querySelector('.project-tab-panel .poverview')`)
 				if got := read(`document.querySelector('.project-tab[data-tab="work"]').getAttribute('href')`); got != "#/projects/"+w.project.ID+"/work" {
 					t.Errorf("the Work tab's link = %s", got)
 				}

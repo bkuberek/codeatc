@@ -99,6 +99,16 @@ type Project struct {
 	Folders                        []Folder
 	Roles                          []Role
 	Items                          []Item
+	Streams                        []Stream
+	// Economy is the project's economy settings as JSON (data-model.md, "Projects"), empty for none.
+	Economy string
+}
+
+// Stream is a stream of a project's work (work.md, "Streams"): a label scope, the paths it owns and its worker cap.
+type Stream struct {
+	Slug, Name, Label string
+	Paths             []string
+	MaxWorkers        int
 }
 
 // Projects are the demo's projects.
@@ -129,6 +139,13 @@ var Projects = []Project{
 			{ID: "hb-122", Title: "Audit trail for refunds", State: "blocked", Type: "feature", Priority: 2, Labels: []string{"payments"}, Age: 2, BlockedBy: []string{"hb-112"}},
 			{ID: "hb-123", Title: "Spike: gRPC for the warehouse sync", State: "deferred", Type: "task", Priority: 4, Age: 8},
 		},
+		Streams: []Stream{
+			{Slug: "payments", Name: "Payments", Label: "payments", Paths: []string{"services/api/payments/"}, MaxWorkers: 2},
+			{Slug: "orders", Name: "Orders", Label: "api", Paths: []string{"services/api/orders/"}, MaxWorkers: 2},
+			{Slug: "web", Name: "Web", Label: "web", Paths: []string{"harbor-web/"}, MaxWorkers: 1},
+		},
+		// The budget guard with a daily cap well above a day of the seeded history, so it shows and holds nothing.
+		Economy: `{"budget_guard": true, "daily_spend_cap_usd": 500}`,
 	},
 	{
 		Slug: "lumen", Name: "Lumen", Color: "#a855f7", Tracker: "files", TrackerRef: "odd/tasks/*.md",
@@ -193,8 +210,10 @@ const (
 // Session is one session the demo starts when it starts. The live story launches more.
 type Session struct {
 	// Key names the session in the scripts.
-	Key      string
-	Project  string
+	Key     string
+	Project string
+	// Stream is the stream of the project a launched session works for, by slug, empty for none.
+	Stream   string
 	Part     string
 	Machine  string
 	Provider string
@@ -233,6 +252,6 @@ var Sessions = []Session{
 // StoryWorkers are the workers the harbor coordinator launches in each run of the live story, and the reviewer it
 // asks for.
 var StoryWorkers = []Session{
-	{Key: "story-118", Project: "harbor", Part: PartWorker, Machine: "vega", Provider: "claude", Model: "sonnet", Issue: "hb-118", Script: "story-worker-118"},
-	{Key: "story-119", Project: "harbor", Part: PartWorker, Machine: "atlas", Provider: "codex", Model: "gpt-5.5", Issue: "hb-119", Script: "story-worker-119"},
+	{Key: "story-118", Project: "harbor", Stream: "orders", Part: PartWorker, Machine: "vega", Provider: "claude", Model: "sonnet", Issue: "hb-118", Script: "story-worker-118"},
+	{Key: "story-119", Project: "harbor", Stream: "orders", Part: PartWorker, Machine: "atlas", Provider: "codex", Model: "gpt-5.5", Issue: "hb-119", Script: "story-worker-119"},
 }
