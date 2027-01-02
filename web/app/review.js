@@ -47,10 +47,11 @@
   // --- DOM ---
 
   // beside draws a request's file beside its question in host: opts {rail(r) → node, onClose}. It answers
-  // {update(r), destroy}: update draws the rail again (a refresh of the page) and keeps the viewer as it is.
+  // {update(r), destroy}: update draws the rail again (a refresh of the page) and keeps the viewer as it is; destroy
+  // takes back its Escape key and full screen, and may be called again.
   function beside(host, r, file, opts) {
     var U = root.LabUtil, h = U.h;
-    var full = false;
+    var full = false, gone = false;
     var railBox = h('div', { class: 'rv-rail' });
     var docBox = h('div', { class: 'rv-doc' });
     var node = h('div', { class: 'rv-beside', 'data-request': r.id, 'data-file': file.id }, docBox, railBox);
@@ -83,8 +84,14 @@
     document.addEventListener('keydown', onKey);
     return {
       node: node,
-      update: drawRail,
-      destroy: function () { if (v) v.destroy(); document.removeEventListener('keydown', onKey); document.body.classList.remove('rv-full'); },
+      update: function (req) { if (!gone) drawRail(req); },
+      destroy: function () {
+        if (gone) return;
+        gone = true;
+        if (v) v.destroy();
+        document.removeEventListener('keydown', onKey);
+        document.body.classList.remove('rv-full');
+      },
     };
   }
 

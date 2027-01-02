@@ -97,6 +97,7 @@
     var reviewReq = (query && query.review && query.request) || '';
     var reviewFile = reviewReq ? query.review : '';
     var beside = null;    // the file beside its request, drawn once: a refresh draws the rail again, not the viewer
+    var reviewed = null;  // the request under review as last read, kept when a read of it fails
     var fetched = '';          // the request asked for by the address, when the list did not hold it
     var pageState = R.newState();
     var data = null;
@@ -115,13 +116,15 @@
       });
     }
 
-    // drawBeside draws the request's file beside it, or only its rail again once it is drawn; false when the address
-    // names no file of a request the page holds, so the page draws its list.
+    // drawBeside draws the request's file beside it, or only its rail again once it is drawn, open or decided alike
+    // (withTarget reads the request on every refresh). When the request or its file is gone it closes the view
+    // (closeBeside); without review.js it answers false, so the page draws its list.
     function drawBeside() {
       var RV = root.LabReview;
+      if (!RV) return false;
       var r = data.requests.filter(function (x) { return x.id === reviewReq; })[0];
-      var file = r && RV ? RV.fileOf(r, reviewFile) : null;
-      if (!file) return false;
+      var file = r ? RV.fileOf(r, reviewFile) : null;
+      if (!file) { closeBeside(); return true; }
       if (!beside && RV.phone()) { root.location.replace(RV.href(r.id, file.id, true)); return true; }
       if (beside) { beside.update(r); return true; }
       U.clear(list);
@@ -139,6 +142,14 @@
         onClose: function () { root.location.hash = RV.backHref(reviewReq); },
       });
       return true;
+    }
+
+    // closeBeside ends the view of a file whose request or file is gone: the viewer and its keys go, the chips come
+    // back, and the address drops the file (in place), which draws the request's card, or says it is not known.
+    function closeBeside() {
+      if (beside) { beside.destroy(); beside = null; }
+      chips.classList.remove('hidden');
+      root.location.replace(root.LabReview.backHref(reviewReq));
     }
 
     function draw() {
@@ -184,9 +195,22 @@
       }
     }
 
-    // withTarget adds the request the address names when the list does not hold it (a decided one, with "Show decided" off),
-    // and drops a filter that would hide it.
+    // withTarget adds the request the address names when the list does not hold it. The request under review is read
+    // on every refresh, so its file stays beside it once it is decided, or when it was decided before; a failed read
+    // keeps the last one, and only an unknown request drops it. Any other request the address names is read once (a
+    // decided one, with "Show decided" off), and a filter that would hide it is dropped.
     function withTarget(requests) {
+      if (reviewReq) {
+        var held = requests.filter(function (r) { return r.id === reviewReq; })[0];
+        if (held) { reviewed = held; return Promise.resolve(requests); }
+        return API.request(reviewReq).then(function (r) {
+          reviewed = (r && r.request) || null;
+          return reviewed ? requests.concat([reviewed]) : requests;
+        }, function (e) {
+          if (e && e.status === 404) reviewed = null;
+          return reviewed ? requests.concat([reviewed]) : requests;
+        });
+      }
       if (!focusId) return Promise.resolve(requests);
       var found = requests.filter(function (r) { return r.id === focusId; })[0];
       if (found) {
@@ -208,7 +232,11 @@
           data = { requests: requests, approvals: approvals, ctx: r[2], error: r[0].error || r[1].error };
           draw();
         });
-      }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e)); });
+      }, function (e) {
+        if (beside) return; // a refresh that fails keeps the file beside its request as it is
+        U.clear(list);
+        list.appendChild(UI.errorBox(e));
+      });
     }
     drawChips();
     load();
