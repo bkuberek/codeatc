@@ -247,10 +247,10 @@ func (h *hub) run(rel *relay, t target) {
 			h.mu.Lock()
 			h.snapshot, h.lastErr, h.reading = &f, nil, false
 			h.mu.Unlock()
-			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, &f, nil)
+			h.createStreams(context.Background())
+			h.recordSummary(context.Background())
 			h.broadcast()
 			h.updateBranches(context.Background())
-			h.createStreams(context.Background())
 		case protocol.ErrorFrame:
 			if f.ReqID != "" {
 				h.answer(f.ReqID, f)
@@ -259,7 +259,7 @@ func (h *hub) run(rel *relay, t target) {
 			h.mu.Lock()
 			h.lastErr, h.reading = &ViewError{Code: f.Code, Message: f.Message, AtMs: h.m.st.Now().UnixMilli()}, false
 			h.mu.Unlock()
-			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, nil, &f)
+			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, nil, &f, streamSet{})
 			h.broadcast()
 		case protocol.ItemResult:
 			h.answer(f.ReqID, f)
@@ -429,6 +429,7 @@ func (h *hub) read(ctx context.Context) error {
 	h.streams = streams
 	h.sessions, h.requests, h.names, h.statusNow = sessions, requests, names, status
 	h.mu.Unlock()
+	h.recordSummary(ctx)
 	h.updateBranches(ctx)
 	return nil
 }
@@ -626,5 +627,18 @@ func (h *hub) updateBranches(ctx context.Context) {
 		h.mu.Lock()
 		h.lastHints = ""
 		h.mu.Unlock()
+	}
+}
+
+// recordSummary reuses the retained snapshot when stream assignments change.
+func (h *hub) recordSummary(ctx context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.snapshot != nil {
+		var failed *protocol.ErrorFrame
+		if h.lastErr != nil {
+			failed = &protocol.ErrorFrame{Code: h.lastErr.Code}
+		}
+		h.m.summaries.record(ctx, h.projectID, h.target.machine.ID, h.snapshot, failed, h.streams)
 	}
 }

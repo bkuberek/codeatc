@@ -119,7 +119,7 @@ func TestTheStreamCoordinatorCardInABrowser(t *testing.T) {
 				eval(`(function(){ var b = [].filter.call(document.querySelectorAll('` + card + ` .btn-row button'), function (b) { return b.textContent === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); __browserClick(b); })()`)
 			}
 
-			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+p.ID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+p.ID+"?tab=setup")); err != nil {
 				t.Fatal(err)
 			}
 			wait(`!!document.querySelector('` + card + `')`)

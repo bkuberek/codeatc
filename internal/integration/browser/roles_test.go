@@ -176,7 +176,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 				eval(`(function(){ var b = [].filter.call(document.querySelectorAll(` + jsString(scope+" button") + `), function (b) { return (b.getAttribute('aria-label') || b.textContent) === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); __browserClick(b); })()`)
 			}
 
-			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"?tab=setup")); err != nil {
 				t.Fatal(err)
 			}
 			wait(`.role-card[data-role="planner"]`)

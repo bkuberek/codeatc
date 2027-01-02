@@ -185,6 +185,9 @@ function projectView() {
     launchQueue: () => Promise.resolve({ entries: [] }),
     workSummaries: () => Promise.resolve({ summaries: [] }),
     projectStats: () => Promise.resolve({}),
+    requests: () => Promise.resolve({ requests: [] }),
+    inbox: () => Promise.resolve({ messages: [] }),
+    settings: () => Promise.resolve({ settings: { time_zone: 'UTC' } }),
   };
   const node = () => p.document.createElement('div');
   p.ctx.LabSessions = {
@@ -198,6 +201,7 @@ function projectView() {
   p.ctx.LabStats = { projectPanel: () => { made.stats++; return { node: node(), update() {}, stop() {} }; } };
   p.ctx.LabBrowse = { panel: () => { made.browse++; return { node: node(), update() {}, open() {}, show() {}, hide() {}, stop() {} }; } };
   p.run('project-page.js');
+  p.run('project-overview.js');
   p.run('projects.js');
   const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
   const detail = () => read.land({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } });
@@ -239,10 +243,13 @@ function projectPageKept(tab) {
     launchQueue: () => Promise.resolve({ entries: [] }),
     workSummaries: () => Promise.resolve({ summaries: [] }),
     projectStats: () => Promise.resolve({}),
+    requests: () => Promise.resolve({ requests: [] }),
+    inbox: () => Promise.resolve({ messages: [] }),
+    settings: () => Promise.resolve({ settings: { time_zone: 'UTC' } }),
   };
   p.ctx.LabSessions = {
     context: () => Promise.resolve({ machines: [], projects: [], projectsById: {} }),
-    sessionList: () => ({ node: kept.sessions, stop() {}, setContext() {} }),
+    sessionList: () => ({ node: kept.sessions, stop() {}, hide() {}, setContext() {} }),
   };
   p.ctx.LabMessages = { threadsPanel: () => ({ node: kept.inbox, stop() {} }) };
   p.ctx.LabLaunch = { queuePanel: () => null };
@@ -251,6 +258,7 @@ function projectPageKept(tab) {
   p.ctx.LabStats = { projectPanel: () => ({ node: node(''), update() {}, stop() {} }) };
   p.ctx.LabBrowse = { panel: () => ({ node: kept.browse, update() {}, open() {}, show() {}, hide() {}, stop() {} }) };
   p.run('project-page.js');
+  p.run('project-overview.js');
   p.run('projects.js');
   const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
   const errors = () => p.host.all((e) => e.tagName === 'P' && e.className === 'error').length;
