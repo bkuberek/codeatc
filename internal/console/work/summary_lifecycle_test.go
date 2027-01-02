@@ -45,10 +45,15 @@ func TestQueuedSummaryReadsStopWhenDisabledOrDisconnected(t *testing.T) {
 				_ = resp.Body.Close()
 				eventually(t, "no browsers", func() bool { return !r.con.Hub().HasBrowsers() })
 			}
-			// Release all occupied slots using real readers. A dropped fifth target
+			// Start every occupied reader before waiting, so later relays do not
+			// expire while an earlier reader finishes. A dropped fifth target
 			// leaves no pending relay after the batch completion barrier.
+			served := make([]<-chan struct{}, 0, 4)
 			for range 4 {
-				<-m.serve(t.Context())
+				served = append(served, m.serve(t.Context()))
+			}
+			for _, done := range served {
+				<-done
 			}
 			eventually(t, "completed summary batch", func() bool {
 				select {

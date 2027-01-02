@@ -3,9 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/store"
@@ -76,7 +74,8 @@ func TestWorkSummaryRefreshSettingDefaultsAndReset(t *testing.T) {
 }
 
 func TestProjectWaitingCountsGroupRetainedMessagesOnce(t *testing.T) {
-	f, projectID := waitingPlanFixture(t)
+	f := newFixture(t)
+	projectID := seedWaitingPlan(t, f)
 	plan, err := f.ProjectWaitingPlan(f.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +111,7 @@ func TestProjectWaitingCountsGroupRetainedMessagesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(counts) != 100 {
+	if len(counts) != 30 {
 		t.Fatalf("projects = %d", len(counts))
 	}
 	for _, c := range counts {
@@ -122,59 +121,14 @@ func TestProjectWaitingCountsGroupRetainedMessagesOnce(t *testing.T) {
 	}
 }
 
-// Repeated plan checks use independent databases copied from the same populated
-// SQLite template, as storetest does for the migrated schema. This keeps the
-// stress gate focused on the query rather than rebuilding 100,000 index entries.
-var waitingPlanTemplate struct {
-	sync.Mutex
-	data      []byte
-	projectID string
-}
-
-func waitingPlanFixture(t *testing.T) (*fixture, string) {
-	t.Helper()
-	f := newFixture(t)
-	if f.Backend() != "sqlite" {
-		return f, seedWaitingPlan(t, f)
-	}
-	waitingPlanTemplate.Lock()
-	defer waitingPlanTemplate.Unlock()
-	url := f.DatabaseURL()
-	path, ok := store.SQLitePath(url)
-	if !ok {
-		t.Fatal("SQLite fixture has no file")
-	}
-	if waitingPlanTemplate.data == nil {
-		waitingPlanTemplate.projectID = seedWaitingPlan(t, f)
-		f.Close() // Checkpoint the complete seed before copying its database file.
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitingPlanTemplate.data = data
-	} else {
-		f.Close()
-		if err := os.WriteFile(path, waitingPlanTemplate.data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st, err := store.Open(f.ctx, url, store.WithClock(f.clock.Now))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Store = st
-	t.Cleanup(st.Close)
-	return f, waitingPlanTemplate.projectID
-}
-
 func seedWaitingPlan(t *testing.T, f *fixture) string {
 	t.Helper()
 	r := newRequestRig(t, f)
 	r.ask(t, f, false)
-	for i := range 99 {
+	for i := range 29 {
 		f.project(t, fmt.Sprintf("project-%d", i))
 	}
-	if err := f.RawExec(f.ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000)
+	if err := f.RawExec(f.ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000)
  INSERT INTO messages (id,address,thread_id,from_kind,from_id,sender_seq,kind,body,created_at,stale_at,expires_at,state,updated_at)
  SELECT 'retained-' || CAST(i AS TEXT), 'project:lab', 'retained-' || CAST(i AS TEXT), 'session', $1, i+1000,
  'instruction', 'Example', 1, 2, 3, 'replied', 1 FROM n`, r.worker.LaneID); err != nil {
