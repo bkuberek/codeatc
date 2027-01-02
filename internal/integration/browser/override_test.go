@@ -122,7 +122,12 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	}
 	w.beat(beta, 2<<30, false)
 
-	// The inbox: a notice of the console, and 60 messages of the session that asked the seeded request.
+	// The inbox: a notice of the console, and 250 messages of the session that asked the seeded request, more than the
+	// Inbox's page of 200. The seeded request's own message is Approvals' (it leaves the inbox while approvals_in_inbox
+	// is off, its default), so it is taken out: the count below is the same with or without that rule.
+	if err := w.st.RawExec(ctx, "DELETE FROM messages WHERE address = 'owner'"); err != nil {
+		t.Fatal(err)
+	}
 	asker, err := w.st.ListSessions(ctx, store.SessionFilter{Kind: store.KindObserved, Limit: 1})
 	if err != nil || len(asker) != 1 {
 		t.Fatalf("the asking session: %v %v", asker, err)
@@ -145,8 +150,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := range 60 {
-		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %02d from the session", i))
+	for i := range 250 {
+		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %03d from the session", i))
 	}
 	send(store.FromSystem, store.SystemActor.ID, "a notice of the console")
 	// An hour old, each card says "1h" ago through every redraw below, so a card whose message did not change is not
@@ -217,7 +222,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 
 	// The Inbox: a conversation for each of the session's messages, the open one with a composer that replies, and the
 	// console's notice in the digest, whose Reply is off since it names no session.
-	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), poll(`document.querySelectorAll('.ib-row').length >= 60 && !!document.querySelector('.ib-thread .ib-input')`)); err != nil {
+	// The first page is 200 messages, newest first: the notice and 199 questions.
+	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), poll(`document.querySelectorAll('.ib-row').length === 199 && !!document.querySelector('.ib-thread .ib-input') && !!document.querySelector('.ib-more button')`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := eval(`String(!document.querySelector('.ib-thread .ib-input').disabled && !document.querySelector('.ib-thread .ib-send').disabled)`); got != "true" {
@@ -226,9 +232,22 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	eval(`__browserClick(document.querySelector('.ib-digest-head')); 'ok'`)
 	checkPoll(bctx, t, `(function(){var n=[].filter.call(document.querySelectorAll('li.ib-notice'),function(li){return li.textContent.indexOf('a notice of the console')>=0;})[0];
 		var b=n&&n.querySelector('button[aria-label="Reply"]');return !!b&&b.disabled;})()`)
-	// One read answers all 62 messages (a page is 200), so there is no "Older conversations".
-	if got := eval(`String(!!document.querySelector('.ib-more button'))`); got != "false" {
-		t.Errorf("the Inbox offers older conversations for 62 messages")
+	// Older conversations reads the rest: the 250 questions, and no next page.
+	eval(`__browserClick(document.querySelector('.ib-more button')); 'ok'`)
+	checkPoll(bctx, t, `document.querySelectorAll('.ib-row').length === 250 && !document.querySelector('.ib-more button')`)
+	// Open the oldest conversation, from the older page, then refresh (Mark all read; a live event and the fallback
+	// timer call the same read): the older page stays, and so do the open conversation and its row.
+	oldest := `[].filter.call(document.querySelectorAll('.ib-row'),function(r){return r.textContent.indexOf('question 000 from the session')>=0;})[0]`
+	eval(`(function(){var r=` + oldest + `;r.scrollIntoView({block:'center'});window.oldest=r.getAttribute('data-thread');__browserClick(r);return 'ok';})()`)
+	checkPoll(bctx, t, `document.querySelector('.ib-thread').getAttribute('data-thread') === window.oldest && location.hash === '#/inbox?thread=' + window.oldest`)
+	markAllRead := `(function(){var m=document.querySelector('.ib-filterbar .ib-menu');m.open=true;__browserClick([].filter.call(m.querySelectorAll('.ib-menu-item'),function(b){return b.textContent==='Mark all read';})[0]);return 'ok';})()`
+	refreshMark := w.rec.count()
+	eval(`window.inboxReadMark = performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length; 'ok'`)
+	eval(markAllRead)
+	checkPoll(bctx, t, `document.querySelector('.ib-lede').textContent.endsWith(' 0 unread') && document.querySelectorAll('.ib-row').length === 250 && document.querySelector('.ib-row.active').getAttribute('data-thread') === window.oldest && document.querySelector('.ib-thread').getAttribute('data-thread') === window.oldest`,
+		`performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length > window.inboxReadMark`)
+	if !inboxReadSince(w, refreshMark) {
+		t.Error("the Inbox was not read again after Mark all read")
 	}
 	// Dismiss far down the list, from the open conversation's menu: the list stays where it was, and the row stops
 	// waiting. Safari has no scroll anchoring, which hid such jumps in Chromium: it is turned off here as Safari has it.
@@ -257,6 +276,32 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	checkPoll(bctx, t, `/^1 selected from /.test(document.querySelector('.select-bar .select-count').textContent) && !!document.querySelector('.ib-row.picked input.ib-pick:checked')`)
 	eval(`__browserClick(document.querySelector('.select-bar .select-clear')); 'ok'`)
 	checkPoll(bctx, t, `document.querySelector('.select-bar').classList.contains('hidden') && !document.querySelector('.ib-pick')`)
+	// Select two conversations of the older page, refresh, and answer them together: the selection survives the
+	// refresh, and one answer to the session closes both.
+	eval(`(function(){var m=document.querySelector('.ib-filterbar .ib-menu');m.open=true;__browserClick(m.querySelectorAll('.ib-menu-item')[0]);return 'ok';})()`)
+	pickRow := func(text string) {
+		t.Helper()
+		eval(`(function(){var r=[].filter.call(document.querySelectorAll('.ib-row'),function(r){return r.textContent.indexOf(` + jsString(text) + `)>=0;})[0];r.scrollIntoView({block:'center'});__browserClick(r);return 'ok';})()`)
+	}
+	pickRow("question 001 from the session")
+	checkPoll(bctx, t, `/^1 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
+	pickRow("question 002 from the session")
+	checkPoll(bctx, t, `/^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
+	refreshMark = w.rec.count()
+	eval(`window.inboxReadMark = performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length; 'ok'`)
+	eval(markAllRead)
+	checkPoll(bctx, t, `/^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent) && document.querySelectorAll('.ib-row.picked').length === 2 && document.querySelectorAll('.ib-row').length === 250`,
+		`performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length > window.inboxReadMark`)
+	if !inboxReadSince(w, refreshMark) {
+		t.Error("the selected Inbox was not read again")
+	}
+	// Answer together opens on both, from the older page (this world's session cannot take a message, so the answer's
+	// own submission is TestAnswerTogetherInTheInboxInABrowser's); Cancel keeps the selection.
+	eval(`__browserClick(document.querySelector('.select-bar .btn.primary')); 'ok'`)
+	checkPoll(bctx, t, `(function(){var d=[].filter.call(document.querySelectorAll('dialog[open]'),function(d){return d.textContent.indexOf('Answer 2 messages')>=0;})[0];
+		return !!d && /question 001 from the session/.test(d.textContent) && /question 002 from the session/.test(d.textContent);})()`)
+	click("Answer 2 messages", "Cancel")
+	checkPoll(bctx, t, `!document.querySelector('dialog[open]') && /^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(errs) > 0 {

@@ -14,6 +14,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +32,8 @@ type inboxWorld struct {
 	*filesWorld
 	combobox, quill, harbor   store.Session
 	comboThread, harborThread string
+	// send stores a message as the world's own were: from, address, lane, the message it answers, kind, body, age.
+	send func(fromKind, from, address, toLane, replyTo, kind, body string, ago time.Duration, files ...[]byte) store.Message
 }
 
 // shot draws an invented screenshot: a card with a field in the accent colour and placeholder rows.
@@ -142,6 +146,7 @@ func newInboxWorld(t *testing.T) *inboxWorld {
 		}
 		return msg
 	}
+	w.send = send
 	purple, amber := color.RGBA{0xa8, 0x55, 0xf7, 0xff}, color.RGBA{0xf5, 0x9e, 0x0b, 0xff}
 	first := send(store.FromSession, w.combobox.LaneID, protocol.AddressOwner, "", "", store.MsgNotice,
 		"Loading state v2 for the station picker\n\nThe picker shows three skeleton rows while the stations load. v1 attached.", 3*time.Hour, shot(t, purple, 3))
@@ -240,14 +245,15 @@ func TestTheInboxInABrowser(t *testing.T) {
 					// The row now shows the owner's reply is not its latest, and its snippet is the session's last message.
 					p.waitFor(combo + `.querySelector('.ib-row-snippet').textContent.startsWith('Done: five rows')`)
 					capture("inbox")
-					// Waiting on you and Unread leave the digest out; the search finds by text.
+					// Waiting on you and Unread leave the digest out; the open conversation stays in both, read and answered or
+					// not, until another opens. The search finds by text, and the pane is always the highlighted row's.
 					p.read(`__browserClick(document.querySelector('.ib-seg-btn[data-show="waiting"]')), ''`)
 					p.waitFor(`document.querySelectorAll('.ib-row').length === 3 && !document.querySelector('.ib-digest') && /show=waiting/.test(location.hash)`)
 					p.read(`__browserClick(document.querySelector('.ib-seg-btn[data-show="unread"]')), ''`)
-					p.waitFor(`!document.querySelector('.ib-digest') && [...document.querySelectorAll('.ib-row')].every(r => r.classList.contains('unread'))`)
+					p.waitFor(`!document.querySelector('.ib-digest') && [...document.querySelectorAll('.ib-row')].every(r => r.classList.contains('unread') || r.classList.contains('active')) && document.querySelector('.ib-row.active')?.getAttribute('data-thread') === '` + w.comboThread + `'`)
 					p.read(`__browserClick(document.querySelector('.ib-seg-btn[data-show="all"]')), ''`)
 					p.read(`(() => { const s = document.querySelector('.ib-search input'); s.value = 'clearAll'; s.dispatchEvent(new Event('input', {bubbles: true})); return ''; })()`)
-					p.waitFor(`document.querySelectorAll('.ib-row').length === 1 && document.querySelector('.ib-row .ib-row-who').textContent === 'why-the-sync-queue-stalls' && !document.querySelector('.ib-digest')`)
+					p.waitFor(`document.querySelectorAll('.ib-row').length === 1 && document.querySelector('.ib-row .ib-row-who').textContent === 'why-the-sync-queue-stalls' && !document.querySelector('.ib-digest') && document.querySelector('.ib-row').classList.contains('active') && document.querySelector('.ib-thread .ib-thread-title')?.textContent === 'Found why the sync queue stalls' && document.querySelector('.ib-input').placeholder === 'Reply to why-the-sync-queue-stalls…'`)
 					p.read(`(() => { const s = document.querySelector('.ib-search input'); s.value = ''; s.dispatchEvent(new Event('input', {bubbles: true})); return ''; })()`)
 					// The digest opens in place to the notices' one-line texts, and reads them.
 					p.read(`__browserClick(document.querySelector('.ib-digest-head')), ''`)
@@ -283,6 +289,66 @@ func TestTheInboxInABrowser(t *testing.T) {
 					t.Fatalf("the reply = %+v; want the owner's reply to the newest message, to the worker", last)
 				}
 			})
+		}
+	}
+}
+
+// TestAnswerTogetherInTheInboxInABrowser sends one answer to two of a session's conversations from the Inbox's
+// selection, at a desk (messaging.md, "Owner inbox"; console-api.md, "Web UI"): "Select to answer together", a press
+// on each row, the bar naming the session, Answer together, the dialog quoting both, and Send store one message of the
+// owner to the session that answers the newer and names both, after which neither waits and the selection is gone.
+func TestAnswerTogetherInTheInboxInABrowser(t *testing.T) {
+	path := chromium(t)
+	w := newInboxWorld(t)
+	second := w.send(store.FromSession, w.combobox.LaneID, protocol.AddressOwner, "", "", store.MsgNotice,
+		"Which icon set for the station picker?\n\nThe map uses the outline set; the picker could match it or keep the filled one.", 5*time.Minute)
+	cookie := w.signIn()
+	p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, "desk", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+	defer func() {
+		if errs := p.errs(); len(errs) > 0 {
+			t.Errorf("errors in the page: %q", errs)
+		}
+	}()
+	p.navigate(w.base + "/#/inbox")
+	rowOf := func(thread string) string { return `document.querySelector('.ib-row[data-thread="` + thread + `"]')` }
+	p.waitFor(`document.querySelectorAll('.ib-row').length === 5 && !!` + rowOf(second.ThreadID) + ` && !!document.querySelector('.ib-thread')`)
+	p.read(`(() => { const m = document.querySelector('.ib-filterbar .ib-menu'); m.open = true; __browserClick([...m.querySelectorAll('.ib-menu-item')].find(b => b.textContent === 'Select to answer together')); return ''; })()`)
+	p.waitFor(`!document.querySelector('.select-bar').classList.contains('hidden') && !!` + rowOf(w.comboThread) + `.querySelector('input.ib-pick')`)
+	p.read(`__browserClick(` + rowOf(w.comboThread) + `), ''`)
+	p.waitFor(rowOf(w.comboThread) + `.classList.contains('picked')`)
+	p.read(`__browserClick(` + rowOf(second.ThreadID) + `), ''`)
+	p.waitFor(`document.querySelector('.select-bar .select-count').textContent === '2 selected from combobox-with-async-options' && !document.querySelector('.select-bar .btn.primary').disabled`)
+	p.read(`__browserClick(document.querySelector('.select-bar .btn.primary')), ''`)
+	dialog := `[...document.querySelectorAll('dialog[open]')].find(d => d.textContent.includes('Answer 2 messages'))`
+	p.waitFor(`(() => { const d = ` + dialog + `; return !!d && d.querySelectorAll('blockquote.quote').length === 2 && !!d.querySelector('textarea'); })()`)
+	p.read(`(() => { const a = (` + dialog + `).querySelector('textarea'); a.value = 'Five rows, and the outline icons to match the map.'; a.dispatchEvent(new Event('input', {bubbles: true})); return ''; })()`)
+	p.read(`__browserClick([...(` + dialog + `).querySelectorAll('button')].find(b => b.textContent === 'Send'), true, true), ''`)
+	// The dialog closes, the selection ends, and neither conversation waits.
+	p.waitFor(`!(` + dialog + `) && document.querySelector('.select-bar').classList.contains('hidden') && !document.querySelector('.ib-pick') && !` +
+		rowOf(w.comboThread) + `.classList.contains('waiting') && !` + rowOf(second.ThreadID) + `.classList.contains('waiting')`)
+	msgs, err := w.st.ListThread(t.Context(), second.ThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := msgs[len(msgs)-1]
+	if answer.FromKind != store.FromOwner || answer.ReplyTo == nil || *answer.ReplyTo != second.ID || answer.ToLaneID == nil || *answer.ToLaneID != w.combobox.LaneID ||
+		!strings.HasPrefix(answer.Body, "Answers ") || !strings.Contains(answer.Body, second.ID) || !strings.HasSuffix(answer.Body, "Five rows, and the outline icons to match the map.") {
+		t.Fatalf("the answer = %+v; want the owner's one answer to the newer message, naming both, to the worker", answer)
+	}
+	// The answer's first line names each message it answers: the combobox conversation's that waited, and the second.
+	named := strings.Split(strings.TrimPrefix(strings.SplitN(answer.Body, "\n", 2)[0], "Answers "), ", ")
+	if len(named) != 2 || !slices.Contains(named, second.ID) {
+		t.Fatalf("the answer names %q; want two messages, the second among them", named)
+	}
+	for _, thread := range []string{w.comboThread, second.ThreadID} {
+		all, err := w.st.ListThread(t.Context(), thread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range all {
+			if slices.Contains(named, m.ID) && m.State != store.MsgReplied {
+				t.Errorf("thread %s: message %s is %s after the answer; want replied", thread, m.ID, m.State)
+			}
 		}
 	}
 }

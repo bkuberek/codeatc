@@ -100,11 +100,14 @@
   }
 
   // shown is the list the filter keeps: All, Waiting on you or Unread, and the search. Waiting conversations come
-  // first in no filter: the list keeps the console's order, the one that changed last first.
-  function shown(list, show, q) {
+  // first in no filter: the list keeps the console's order, the one that changed last first. keep is the open
+  // conversation: it stays in Waiting on you and Unread once opening it read it or a reply ended its wait, so that
+  // opening one never opens the next by itself; the search still leaves it out when it does not match.
+  function shown(list, show, q, keep) {
     return list.filter(function (c) {
-      if (show === 'waiting' && !c.waiting) return false;
-      if (show === 'unread' && !c.unread) return false;
+      var kept = !!keep && c.id === keep;
+      if (show === 'waiting' && !c.waiting && !kept) return false;
+      if (show === 'unread' && !c.unread && !kept) return false;
       return matches(c, q);
     });
   }
@@ -131,6 +134,32 @@
 
   // unreadIds are the IDs of a conversation's unread messages, which opening it marks read.
   function unreadIds(messages) { return (messages || []).filter(function (m) { return m.unread; }).map(function (m) { return m.id; }); }
+
+  function byTime(a, b) { return a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
+
+  // paneMessages are the messages a conversation's pane draws, oldest first: the thread read in full, which may be
+  // older than the inbox's last read, with the inbox's fresher copy of each message it holds (unread, state) and the
+  // inbox's messages the thread does not hold yet. So a thread read before a new message came never hides it, and
+  // the pane draws every message that opening it marks read.
+  function paneMessages(c, thread) {
+    var fresh = {};
+    (c.messages || []).forEach(function (m) { fresh[m.id] = m; });
+    var seen = {}, out = [];
+    ((thread && thread.messages) || []).forEach(function (m) {
+      seen[m.id] = true;
+      out.push(fresh[m.id] ? Object.assign({}, m, fresh[m.id]) : m);
+    });
+    (c.messages || []).forEach(function (m) { if (!seen[m.id]) out.push(m); });
+    return out.sort(byTime);
+  }
+
+  // drawnUnread are the unread messages of the conversation among those the pane drew: the only ones its opening
+  // marks read.
+  function drawnUnread(c, drawn) {
+    var on = {};
+    (drawn || []).forEach(function (m) { on[m.id] = true; });
+    return unreadIds((c.messages || []).filter(function (m) { return on[m.id]; }));
+  }
 
   // queryOf is the view's filter from the address, else the one remembered: project, lane, show, q; the old
   // unread=1 reads as Unread.
@@ -369,10 +398,18 @@
         m.approval_pending ? h('p', { class: 'ib-msg-foot' }, UI.link('#/approvals', 'Decide in Approvals', 'btn small')) : null));
   }
 
+  // bubbleSig is what a message's bubble shows but its unread ring, which a redraw changes in place.
+  function bubbleSig(m, c) {
+    return JSON.stringify([Object.assign({}, m, { unread: null }), c.party, c.session && c.session.role, c.project && c.project.id]);
+  }
+
   // pane draws a conversation: its head, its project and item, the messages oldest first (scrolled to the newest)
-  // and the composer. opts: {thread, onChange, page, now}.
+  // and the composer. opts: {messages (paneMessages), onChange, now, composer (the conversation's own, kept across
+  // redraws), bubbles ({message ID: {sig, node}}, the bubbles drawn before)}. A message whose bubble did not change
+  // keeps its node, and with it what the owner started in it, such as a file link's answer.
   function pane(c, opts) {
-    var all = (opts.thread && opts.thread.messages) || c.messages.slice().reverse();
+    var all = opts.messages;
+    var bubbles = opts.bubbles || {}, keptBubbles = {};
     var waiting = all.filter(Sel.awaiting);
     var sessionId = c.party && c.party.kind === 'session' && !c.party.ended ? c.party.id : null;
     function closeAs(as) {
@@ -413,46 +450,73 @@
       var day = dayOf(m.created_at, opts.now);
       if (day !== lastDay) { log.appendChild(h('div', { class: 'ib-day', text: day })); lastDay = day; }
       if (m.request_id && m.from && m.from.kind === 'session') { log.appendChild(requestRow(m)); return; }
-      log.appendChild(bubble(m, c));
+      var sig = bubbleSig(m, c), had = bubbles[m.id];
+      var b = had && had.sig === sig ? had.node : bubble(m, c);
+      b.classList.toggle('unread', !!m.unread);
+      keptBubbles[m.id] = { sig: sig, node: b };
+      log.appendChild(b);
     });
     if (!all.length) log.appendChild(h('p', { class: 'note empty', text: 'This conversation is empty.' }));
     node.appendChild(log);
-    node.appendChild(composer(c, all, opts.onChange));
-    return { node: node, log: log };
+    var comp = opts.composer || composer();
+    comp.update(c, all, opts.onChange);
+    node.appendChild(comp.node);
+    return { node: node, log: log, bubbles: keptBubbles };
   }
 
   // composer is the reply box at the foot of a conversation: attach, the text, and Send. The reply answers the
-  // newest message of the session (replyTarget), in the thread; with none, it is off with the reason.
-  function composer(c, all, onChange) {
-    var target = replyTarget(all);
+  // newest message of the session (replyTarget), in the thread; with none, it is off with the reason. A conversation
+  // keeps one composer across its redraws: update sets the reply target from the messages drawn now, while the
+  // text, the chosen files and a send in flight stay. A send in flight takes no other; the text and the files it
+  // carried go once the console took it, and stay when it refused it.
+  function composer() {
+    var st = { c: null, target: null, to: null, onChange: null, busy: false };
     var picker = root.LabMessages.attachPicker();
-    var to = target && sameParty(target.from, c.party) ? c.party : target && target.from;
-    var ta = h('textarea', { rows: '1', class: 'ib-input', placeholder: target ? 'Reply to ' + partyName(to) + '…' : 'This conversation takes no reply', 'aria-label': 'Reply', disabled: !target });
-    var send = h('button', { type: 'submit', class: 'btn primary ib-send', disabled: !target }, UI.icon('send'), h('span', { text: 'Send' }));
-    var busy = false;
+    var ta = h('textarea', { rows: '1', class: 'ib-input', 'aria-label': 'Reply' });
+    var send = h('button', { type: 'submit', class: 'btn primary ib-send' }, UI.icon('send'), h('span', { text: 'Send' }));
+    var attach = iconButton('attach', 'Attach files', function () { if (!st.busy) picker.pick(); });
     function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; }
+    function sync() {
+      var on = !!st.target;
+      ta.placeholder = on ? 'Reply to ' + partyName(st.to) + '…' : 'This conversation takes no reply';
+      ta.disabled = !on;
+      ta.readOnly = st.busy;
+      send.disabled = !on || st.busy;
+      attach.disabled = st.busy;
+      attach.classList.toggle('hidden', !on);
+      form.classList.toggle('busy', st.busy);
+    }
     ta.addEventListener('input', grow);
     ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } });
     function submit() {
       var text = ta.value.trim();
-      if (!target || busy || !text) return;
-      busy = true; send.disabled = true;
+      if (!st.target || st.busy || !text) return;
+      var target = st.target, to = st.to, files = picker.files(), onChange = st.onChange;
+      st.busy = true; sync();
       var note = target.approval_pending ? 'It does not approve or deny the launch: decide it in Approvals.' : Sel.openRequest(target) ? 'It does not answer the request: choose an answer in Approvals.' : '';
-      UI.run(root.LabMessages.sendWith(picker.files(), null, text, target.id, 'answer')).then(function (r) {
-        busy = false; send.disabled = false;
+      UI.run(root.LabMessages.sendWith(files, null, text, target.id, 'answer')).then(function (r) {
+        st.busy = false;
+        if (r) { ta.value = ''; grow(); picker.clear(files); }
+        sync();
         if (!r) return;
-        ta.value = ''; grow(); picker.clear();
         UI.toast('Reply sent to ' + partyName(to) + '.' + (note ? ' ' + note : ''));
-        onChange();
+        if (onChange) onChange();
       });
     }
     var form = h('form', { class: 'ib-composer', onsubmit: function (e) { e.preventDefault(); submit(); } },
       h('div', { class: 'ib-composer-files' }, picker.list),
-      h('div', { class: 'ib-composer-row' },
-        iconButton('attach', 'Attach files', function () { picker.pick(); }, target ? '' : 'hidden'),
-        picker.inputs(), ta, send));
+      h('div', { class: 'ib-composer-row' }, attach, picker.inputs(), ta, send));
     picker.mount(form);
-    return form;
+    return {
+      node: form,
+      busy: function () { return st.busy; },
+      update: function (c, all, onChange) {
+        st.c = c; st.onChange = onChange;
+        st.target = replyTarget(all);
+        st.to = st.target && sameParty(st.target.from, c.party) ? c.party : st.target && st.target.from;
+        sync();
+      },
+    };
   }
 
   // --- the view ---
@@ -470,15 +534,19 @@
     var filter = queryOf(query, storedFilter());
     var openId = query.thread || '';
     var chosen = !!openId; // the owner named or chose the open conversation, so the address keeps it
+    var paneId = ''; // the conversation the pane draws: the open one while the list shows it
     var gone = false, loaded = [], next = '', reads = Sel.reads();
     var ctx = { sessions: {}, projects: {}, projectList: [] };
     var model = { list: [], notices: [] };
     var threads = {}; // the threads read in full, by ID
+    var stale = {}, fetching = {}, gen = 0; // threads the inbox read since, threads being read, and the inbox's reads
+    var reading = {}, readDone = {}; // messages being marked read, and those the console marked read
+    var composers = {}, bubbles = {}; // each conversation's composer, and the open conversation's bubbles
     var digestOpen = false, selecting = false, selected = {};
     var noticesSetting = true;
     var lede = h('p', { class: 'ib-lede' });
     var search = h('input', { type: 'search', placeholder: 'Search messages', 'aria-label': 'Search messages', value: filter.q || '',
-      oninput: function () { if (search.value.trim()) filter.q = search.value; else delete filter.q; keep(); drawList(); } });
+      oninput: function () { if (search.value.trim()) filter.q = search.value; else delete filter.q; drawList(); drawPane(); } });
     var projectSel = h('select', { class: 'ib-select', 'aria-label': 'Project', onchange: function () { setFilter('project', projectSel.value); } }, h('option', { value: '', text: 'All projects' }));
     var laneChip = h('span');
     var barHost = h('div', { class: 'ib-filterbar' });
@@ -505,16 +573,32 @@
     function keep() {
       var f = Object.assign({}, filter);
       try { root.localStorage.setItem(KEY, JSON.stringify({ project: f.project, lane: f.lane, show: f.show })); } catch (e) { /* private mode: the hash still holds it */ }
-      if (chosen && openId && isDesk()) f.thread = openId;
+      // Before the inbox is read the address keeps the conversation it named; after, the one the pane draws.
+      var thread = model.list.length ? paneId : openId;
+      if (chosen && thread && isDesk()) f.thread = thread;
       var hash = '#/inbox' + U.query(f);
       if (root.location.hash !== hash && root.history && root.history.replaceState) root.history.replaceState(root.history.state, '', hash);
     }
     function setFilter(k, v) { if (v) filter[k] = v; else delete filter[k]; keep(); reads.reset(); loaded = []; load(); }
     function show() { return filter.show || 'all'; }
     function read() { root.dispatchEvent(new root.Event('atc:inbox-read')); }
+    // markRead marks read the messages the owner saw. Once the console took it, they are read here at once (the
+    // rows, the head's counts and the filter), and stay read through an inbox read that started before; refused,
+    // they stay unread and are tried again when they show again.
     function markRead(ids) {
+      ids = ids.filter(function (id) { return !reading[id] && !readDone[id]; });
       if (!ids.length) return;
-      API.markRead(ids).then(read, function () { /* stays unread, and is tried again when it shows again */ });
+      ids.forEach(function (id) { reading[id] = true; });
+      API.markRead(ids).then(function () {
+        ids.forEach(function (id) { delete reading[id]; readDone[id] = true; });
+        if (gone) return;
+        rebuild(loaded);
+        drawList(); drawPane();
+        read();
+      }, function () { ids.forEach(function (id) { delete reading[id]; }); });
+    }
+    function applyRead(messages) {
+      (messages || []).forEach(function (m) { if (m.unread && readDone[m.id]) m.unread = false; });
     }
 
     function drawLane() {
@@ -571,18 +655,24 @@
       if (gone) return;
       var restore = UI.captureState(root_);
       drawHead(); drawBar();
-      var list = shown(model.list, show(), filter.q);
+      var list = shown(model.list, show(), filter.q, openId);
       var desk = isDesk();
       if (desk && model.list.length) {
-        // The conversation the page opens by itself stays out of the address; choosing one puts it there.
-        var o = opening(list, openId) || opening(model.list, openId);
-        openId = o ? o.id : '';
+        // The pane draws the conversation the highlighted row names: the open one while the list shows it, else the
+        // one the list opens (as a search that leaves the open one out does), and none while the list is empty. The
+        // conversation the page opens by itself stays out of the address; choosing one puts it there.
+        var o = opening(list, openId);
+        if (o) openId = o.id;
+        paneId = o ? o.id : '';
+      } else {
+        paneId = '';
       }
+      keep();
       var now = Date.now(), keepRows = {};
       var nodes = list.map(function (c) {
         keepRows[c.id] = true;
-        return rowFor(c, { active: desk && c.id === openId, now: now, desk: isDesk, selecting: selecting, picked: picked, pick: pick,
-          onOpen: function (x) { openId = x.id; chosen = true; keep(); drawList(); drawPane(); } });
+        return rowFor(c, { active: desk && c.id === paneId, now: now, desk: isDesk, selecting: selecting, picked: picked, pick: pick,
+          onOpen: function (x) { openId = x.id; chosen = true; drawList(); drawPane(); } });
       });
       Object.keys(rows).forEach(function (id) { if (!keepRows[id]) delete rows[id]; });
       if (!list.length) {
@@ -626,51 +716,66 @@
     }
 
     var paneFor = '', paneSig = '';
-    // drawPane draws the open conversation on a desk, from the thread read in full when it is there; a redraw that
-    // changes nothing keeps the pane, and one that does keeps the log at the newest message when it was there.
+    // drawPane draws the open conversation on a desk (paneId): the thread read in full merged with the inbox's
+    // fresher messages (paneMessages), so the reply target and what it marks read come from what it draws now. A
+    // redraw that changes nothing keeps the pane; one that does keeps the conversation's composer, the bubbles that
+    // did not change, and the log at the newest message when it was there. A thread the inbox read since is read again.
     function drawPane() {
       if (gone) return;
       if (!isDesk()) { U.clear(paneHost); paneFor = ''; paneSig = ''; return; }
-      var c = model.list.filter(function (x) { return x.id === openId; })[0];
+      var c = model.list.filter(function (x) { return x.id === paneId; })[0];
       if (!c) {
         if (paneFor !== '-') { U.clear(paneHost); paneHost.appendChild(h('div', { class: 'ib-pane-empty' }, h('span', { class: 'ib-empty-mark' }, UI.icon('inbox')), h('p', { text: 'Pick a conversation.' }))); }
         paneFor = '-'; paneSig = '';
         return;
       }
       var t = threads[c.id];
-      var sig = c.id + '|' + JSON.stringify(t || c.messages);
-      if (sig === paneSig) return;
-      var old = paneHost.querySelector && paneHost.querySelector('.ib-log');
-      var atEnd = !old || paneFor !== c.id || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
-      var keptScroll = old ? old.scrollTop : 0;
-      var draft = paneFor === c.id && paneHost.querySelector ? paneHost.querySelector('.ib-input') : null;
-      var text = draft ? draft.value : '';
-      var focused = draft && document.activeElement === draft;
-      var p = pane(withThread(c, t), { thread: t, onChange: refreshOpen, now: Date.now() });
-      U.clear(paneHost);
-      paneHost.appendChild(p.node);
-      if (text) { var ta = p.node.querySelector('.ib-input'); if (ta) { ta.value = text; if (focused) ta.focus(); } }
-      paneFor = c.id; paneSig = sig;
-      var toEnd = function () { p.log.scrollTop = atEnd ? p.log.scrollHeight : keptScroll; };
-      toEnd();
-      if (root.requestAnimationFrame) root.requestAnimationFrame(toEnd);
-      if (!t) readThread(c.id);
-      markRead(unreadIds(c.messages));
+      if (!t || stale[c.id]) readThread(c.id);
+      var all = paneMessages(c, t);
+      var shownC = withThread(c, t);
+      var sig = JSON.stringify([c.id, all, shownC.subject, c.party, c.session, c.project && c.project.id]);
+      if (sig !== paneSig) {
+        var old = paneHost.querySelector && paneHost.querySelector('.ib-log');
+        var atEnd = !old || paneFor !== c.id || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
+        var keptScroll = old ? old.scrollTop : 0;
+        var comp = composers[c.id] || (composers[c.id] = composer());
+        var focused = paneFor === c.id && document.activeElement && comp.node.contains && comp.node.contains(document.activeElement) ? document.activeElement : null;
+        var p = pane(shownC, { messages: all, onChange: refreshOpen, now: Date.now(), composer: comp, bubbles: paneFor === c.id ? bubbles : {} });
+        U.clear(paneHost);
+        paneHost.appendChild(p.node);
+        if (focused && focused.focus) focused.focus();
+        bubbles = p.bubbles;
+        paneFor = c.id; paneSig = sig;
+        var toEnd = function () { p.log.scrollTop = atEnd ? p.log.scrollHeight : keptScroll; };
+        toEnd();
+        if (root.requestAnimationFrame) root.requestAnimationFrame(toEnd);
+      }
+      markRead(drawnUnread(c, all));
     }
 
+    // readThread reads a conversation's thread in full. An answer to a read that an inbox read overtook is kept but
+    // stays stale, so the pane reads it again; what the pane draws meanwhile still holds the inbox's messages.
     function readThread(id) {
-      return API.thread(id).then(function (r) {
+      if (fetching[id]) return;
+      fetching[id] = true;
+      var at = gen;
+      API.thread(id).then(function (r) {
+        delete fetching[id];
         if (gone) return;
+        applyRead(r.messages);
         threads[id] = r;
-        if (id === openId) drawPane();
+        if (at === gen) delete stale[id];
         var c = model.list.filter(function (x) { return x.id === id; })[0];
-        if (c) { Object.assign(c, withThread(c, r)); drawList(); }
-      }, function () { /* the inbox's own messages still show */ });
+        if (c) Object.assign(c, withThread(c, r));
+        drawList();
+        if (id === paneId) drawPane();
+      }, function () { delete fetching[id]; /* the inbox's own messages still show */ });
     }
 
-    function refreshOpen() { delete threads[openId]; load(); }
+    function refreshOpen() { load(); }
 
     function rebuild(messages) {
+      applyRead(messages);
       model = conversations(messages, ctx);
       model.list.forEach(function (c) { if (threads[c.id]) Object.assign(c, withThread(c, threads[c.id])); });
       // The owner reads what the open conversation shows: its messages are read once drawn.
@@ -689,7 +794,10 @@
           if (gone) return;
           loaded = r.messages || [];
           next = r.next || '';
-          if (openId && threads[openId]) delete threads[openId]; // the open conversation reads again with the list
+          // Every thread read before is older than this read: the pane reads the open one again, and another when
+          // it opens; until then each draws merged with the inbox's messages.
+          gen++;
+          Object.keys(threads).forEach(function (id) { stale[id] = true; });
           rebuild(loaded);
           drawList(); drawPane();
         }, function (e) { if (gone) return; U.clear(listCol); listCol.appendChild(UI.errorBox(e)); });
@@ -745,34 +853,46 @@
     var gone = false, ctx = { sessions: {}, projects: {} }, thread = null, inboxMsgs = [];
     var node = h('div', { class: 'ib ib-page' }, UI.loading());
     host.appendChild(node);
-    var sig = '';
+    var sig = '', comp = composer(), bubbles = {}, reading = {}, readDone = {};
+    // markRead marks read what the page drew; once the console took it, the page draws it read at once.
+    function markRead(ids) {
+      ids = ids.filter(function (x) { return !reading[x] && !readDone[x]; });
+      if (!ids.length) return;
+      ids.forEach(function (x) { reading[x] = true; });
+      API.markRead(ids).then(function () {
+        ids.forEach(function (x) { delete reading[x]; readDone[x] = true; });
+        root.dispatchEvent(new root.Event('atc:inbox-read'));
+        draw();
+      }, function () { ids.forEach(function (x) { delete reading[x]; }); });
+    }
     function draw() {
       if (gone || !thread) return;
       var own = (thread.messages || []).filter(function (m) { return m.to && m.to.kind === 'owner'; });
       var byId = {};
-      inboxMsgs.forEach(function (m) { byId[m.id] = m; });
+      inboxMsgs.forEach(function (m) { byId[m.id] = m; if (readDone[m.id]) m.unread = false; });
       // The thread's messages to the owner carry the inbox's fields (unread) when the inbox holds them.
       var merged = own.map(function (m) { return Object.assign({}, m, byId[m.id] || {}); }).reverse();
       var model = conversations(merged.length ? merged : (thread.messages || []).slice().reverse(), ctx);
       var c = model.list[0];
       if (!c) { U.clear(node); node.appendChild(UI.errorBox('This conversation is not known to the console.')); return; }
+      var all = paneMessages(c, thread);
       c = withThread(c, thread);
-      var s = JSON.stringify(thread) + '|' + Object.keys(ctx.sessions).length;
-      if (s === sig) return;
-      var old = node.querySelector && node.querySelector('.ib-log');
-      var atEnd = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
-      var draft = node.querySelector ? node.querySelector('.ib-input') : null;
-      var text = draft ? draft.value : '';
-      var p = pane(c, { thread: thread, onChange: load, now: Date.now(), page: true });
-      U.clear(node);
-      node.appendChild(p.node);
-      if (text) { var ta = p.node.querySelector('.ib-input'); if (ta) ta.value = text; }
-      sig = s;
-      var toEnd = function () { if (atEnd) p.log.scrollTop = p.log.scrollHeight; };
-      toEnd();
-      if (root.requestAnimationFrame) root.requestAnimationFrame(toEnd);
-      var ids = unreadIds(merged);
-      if (ids.length) API.markRead(ids).then(function () { root.dispatchEvent(new root.Event('atc:inbox-read')); }, function () {});
+      var s = JSON.stringify([all, c.subject, c.party, c.session, c.project && c.project.id]);
+      if (s !== sig) {
+        var old = node.querySelector && node.querySelector('.ib-log');
+        var atEnd = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
+        var focused = document.activeElement && comp.node.contains && comp.node.contains(document.activeElement) ? document.activeElement : null;
+        var p = pane(c, { messages: all, onChange: load, now: Date.now(), composer: comp, bubbles: bubbles });
+        U.clear(node);
+        node.appendChild(p.node);
+        if (focused && focused.focus) focused.focus();
+        bubbles = p.bubbles;
+        sig = s;
+        var toEnd = function () { if (atEnd) p.log.scrollTop = p.log.scrollHeight; };
+        toEnd();
+        if (root.requestAnimationFrame) root.requestAnimationFrame(toEnd);
+      }
+      markRead(drawnUnread(c, all));
     }
     function load() {
       return Promise.all([API.thread(id), API.inbox({ limit: 200 }).catch(function () { return { messages: [] }; })]).then(function (r) {
@@ -799,6 +919,6 @@
   root.LabInbox = {
     inboxView: inboxView, conversationView: conversationView,
     conversations: conversations, withThread: withThread, counts: counts, matches: matches, shown: shown, digestShown: digestShown,
-    opening: opening, replyTarget: replyTarget, snippetOf: snippetOf, unreadIds: unreadIds, queryOf: queryOf, partyMeta: partyMeta, markRole: markRole, waits: waits,
+    opening: opening, replyTarget: replyTarget, snippetOf: snippetOf, unreadIds: unreadIds, paneMessages: paneMessages, drawnUnread: drawnUnread, queryOf: queryOf, partyMeta: partyMeta, markRole: markRole, waits: waits,
   };
 })(window);

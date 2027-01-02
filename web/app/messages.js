@@ -91,7 +91,8 @@
       inputs: function () { return h('span', { class: 'hidden' }, photo, any); },
       pick: function () { any.click(); },
       files: function () { return files.slice(); },
-      clear: function () { files = []; draw(); },
+      // clear drops the files, or only those of sent (a list files() gave), which a message carried.
+      clear: function (sent) { files = sent ? files.filter(function (f) { return sent.indexOf(f) < 0; }) : []; draw(); },
       mount: function (form) {
         form.addEventListener('paste', function (e) {
           var cd = e.clipboardData;
