@@ -19,6 +19,7 @@ import (
 // ProjectView is a project as the owner's API answers it: the row of the data model, with machine names next to
 // machine IDs, its repositories with their checkout paths, and the current coordinator session.
 type ProjectView struct {
+	Summary              *ProjectSummary  `json:"summary,omitempty"`
 	ID                   string           `json:"id"`
 	Slug                 string           `json:"slug"`
 	Name                 string           `json:"name"`
@@ -408,6 +409,15 @@ func (m *Module) listProjects(w http.ResponseWriter, r *http.Request, _ console.
 	views, err := m.projectViews(r.Context(), projects, names)
 	if err != nil {
 		return err
+	}
+	if r.URL.Query().Get("with") == "summary" {
+		summaries, err := m.projectSummaries(r.Context(), projects)
+		if err != nil {
+			return err
+		}
+		for i := range views {
+			views[i].Summary = summaries[views[i].ID]
+		}
 	}
 	protocol.WriteJSON(w, http.StatusOK, map[string]any{"projects": views})
 	return nil
