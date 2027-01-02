@@ -23,9 +23,9 @@ Left to other slices: the Overview's own sections (P2), the project cards (P3), 
 
 ## Tests
 
-- `node --test web/app/*.test.js`: `project-page.test.js` covers the tabs, `?tab=` and the kept tab, the state line, the week's estimate, the events' words, the history, the checkouts matrix and the Setup cards; `leave.test.js` builds the Stats panel when Activity is the kept tab.
+- `node --test web/app/*.test.js`: `project-page.test.js` covers the tabs, `?tab=` and the kept tab, the state line, the week's estimate, the events' words, the history, the checkouts matrix and the Setup cards; `leave.test.js` builds the Stats panel when Activity is the kept tab. A refresh that fails and the next one that succeeds bring the Sessions, Inbox and Files panels back and clear the error.
 - `go test -tags browser ./internal/integration/browser/ -run TestTheProjectPageFrame`: the frame at 1440×900 and 390×844 in both schemes.
-- The browser tests that open the project page follow the frame: `TestConsoleIconActions`, `TestTheFoldersPanelInABrowser`, `TestLaunchQueueInBrowser`, `TestTheWorkViewInABrowser`, `TestTheProjectPageBySlugInABrowser`, `TestTheStatsPanelsInABrowser`, `TestProjectNotificationsBelongToSettings`, `TestProjectGoalAndBriefSettings`, `TestProjectReviewPolicySettings`.
+- The browser tests that open the project page follow the frame: `TestConsoleIconActions`, `TestTheFoldersPanelInABrowser`, `TestLaunchQueueInBrowser`, `TestTheWorkViewInABrowser`, `TestTheProjectPageBySlugInABrowser`, `TestTheStatsPanelsInABrowser`, `TestProjectNotificationsBelongToSettings`, `TestProjectGoalAndBriefSettings`, `TestProjectReviewPolicySettings`. Each waits for the header control it clicks, not only the tab bar, which is drawn before the header reads finish.
 - `go test ./internal/demo/ -run TestSeededCheckoutsAreReady`: a seeded checkout reads `ready`; it read `different_remote` before the fix.
 
 ## Not done
