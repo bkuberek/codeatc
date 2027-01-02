@@ -433,8 +433,16 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	}
 	var projects struct {
 		Projects []struct {
-			Slug   string `json:"slug"`
-			Paused bool   `json:"paused"`
+			Slug    string `json:"slug"`
+			Paused  bool   `json:"paused"`
+			Streams []struct {
+				Slug       string `json:"slug"`
+				MaxWorkers *int   `json:"max_workers"`
+			} `json:"streams"`
+			Economy struct {
+				BudgetGuard bool     `json:"budget_guard"`
+				DailyCap    *float64 `json:"daily_spend_cap_usd"`
+			} `json:"economy"`
 		} `json:"projects"`
 	}
 	if err := owner.call(ctx, http.MethodGet, "/v1/projects", nil, &projects); err != nil {
@@ -443,6 +451,20 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	paused := false
 	for _, project := range projects.Projects {
 		paused = paused || project.Slug == "quill" && project.Paused
+		// Harbor has streams and a daily cap, so a project's Overview shows them (demo.md, "Scenario").
+		if project.Slug != "harbor" {
+			continue
+		}
+		var slugs []string
+		for _, s := range project.Streams {
+			slugs = append(slugs, s.Slug)
+		}
+		if strings.Join(slugs, ",") != "payments,orders,web" || project.Streams[0].MaxWorkers == nil || *project.Streams[0].MaxWorkers != 2 {
+			t.Errorf("Harbor's streams = %v", slugs)
+		}
+		if !project.Economy.BudgetGuard || project.Economy.DailyCap == nil || *project.Economy.DailyCap != 500 {
+			t.Errorf("Harbor's budget guard = %+v", project.Economy)
+		}
 	}
 	if !paused {
 		t.Error("Quill has no ground stop")

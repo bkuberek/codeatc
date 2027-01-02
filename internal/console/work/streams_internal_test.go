@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -124,3 +125,81 @@ func TestASnapshotMakesStreamsWhenTheProjectSaysCreate(t *testing.T) {
 		t.Fatalf("again = %+v", again)
 	}
 }
+
+// A summary counts each stream's items apart, by the first stream whose scope claims them, with its ready items; an
+// item no stream claims counts only in the project's counts, and a project with no stream has no streams.
+func TestASummaryCountsEachStream(t *testing.T) {
+	ss := streamSet{trackerKind: protocol.TrackerBeads, streams: []store.Stream{
+		{Slug: "payments", ScopeKind: protocol.StreamScopeLabel, ScopeRef: ref("payments")},
+		{Slug: "api", ScopeKind: protocol.StreamScopeLabel, ScopeRef: ref("API")},
+		{Slug: "web", ScopeKind: protocol.StreamScopeNone, Paths: []string{"web/"}},
+	}}
+	snap := protocol.NewWorkSnapshot(1, []protocol.WorkItem{
+		{ID: "a", State: protocol.WorkInProgress, Labels: []string{"api", "payments"}},
+		{ID: "b", State: protocol.WorkTodo, Ready: true, Labels: []string{"payments"}},
+		{ID: "c", State: protocol.WorkBlocked, Labels: []string{"api"}},
+		{ID: "d", State: protocol.WorkTodo, Ready: true, Labels: []string{"api"}},
+		{ID: "e", State: protocol.WorkDone},
+	}, 0, nil)
+	s := summarize(snap, ss)
+	if s.Counts[protocol.WorkTodo] != 2 || s.Ready != 2 || s.Total != 5 {
+		t.Fatalf("summary = %+v", s)
+	}
+	pay, api := s.Streams["payments"], s.Streams["api"]
+	if pay.Counts[protocol.WorkInProgress] != 1 || pay.Counts[protocol.WorkTodo] != 1 || pay.Ready != 1 || len(pay.Counts) != 2 {
+		t.Fatalf("payments = %+v", pay)
+	}
+	if api.Counts[protocol.WorkBlocked] != 1 || api.Counts[protocol.WorkTodo] != 1 || api.Ready != 1 || len(api.Counts) != 2 {
+		t.Fatalf("api = %+v", api)
+	}
+	if _, ok := s.Streams["web"]; ok || len(s.Streams) != 2 {
+		t.Fatalf("streams = %+v", s.Streams)
+	}
+	if none := summarize(snap, streamSet{}); none.Streams != nil {
+		t.Fatalf("a project with no stream has streams: %+v", none.Streams)
+	}
+	raw, _ := json.Marshal(summarize(snap, streamSet{}))
+	if string(raw) != canonical(raw) || json.Valid(raw) && bytesContain(raw, `"streams"`) {
+		t.Fatalf("a summary with no stream = %s", raw)
+	}
+}
+
+// The stored summary carries the project's streams: a read through a relay of its own (the list's Refresh) reads
+// them, and a change of the streams' counts alone changes the stored row.
+func TestTheStoredSummaryCountsTheStreams(t *testing.T) {
+	st := storetest.New(t)
+	ctx := t.Context()
+	p, err := st.CreateProject(ctx, store.NewProject{Slug: "shop", Name: "shop", TrackerKind: protocol.TrackerBeads, TrackerRef: ".beads",
+		Repositories: []store.NewRepository{{Slug: "shop", RepoURL: "git@github.com:example/shop.git"}}}, "owner@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateStream(ctx, p.ID, store.NewStream{Slug: "payments", Name: "Payments", ScopeKind: protocol.StreamScopeLabel, ScopeRef: "payments"}, store.OwnerActor("owner@example.com")); err != nil {
+		t.Fatal(err)
+	}
+	ss, err := loadStreamSet(ctx, st, p.ID)
+	if err != nil || len(ss.streams) != 1 {
+		t.Fatalf("streams = %+v, %v", ss, err)
+	}
+	sums := &summaries{st: st}
+	snap := protocol.NewWorkSnapshot(1, []protocol.WorkItem{{ID: "a", State: protocol.WorkTodo, Labels: []string{"payments"}}, {ID: "b", State: protocol.WorkTodo}}, 0, nil)
+	sums.record(ctx, p.ID, "machine-1", &snap, nil, ss)
+	row, err := st.GetProjectWork(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Summary
+	if err := json.Unmarshal(row.Summary, &got); err != nil || got.Streams["payments"].Counts[protocol.WorkTodo] != 1 || got.Counts[protocol.WorkTodo] != 2 {
+		t.Fatalf("stored = %s, %v", row.Summary, err)
+	}
+	// The item moves out of the stream: the project's counts are the same, the stream's are not.
+	moved := protocol.NewWorkSnapshot(2, []protocol.WorkItem{{ID: "a", State: protocol.WorkTodo}, {ID: "b", State: protocol.WorkTodo}}, 0, nil)
+	sums.record(ctx, p.ID, "machine-1", &moved, nil, ss)
+	again, _ := st.GetProjectWork(ctx, p.ID)
+	got = Summary{}
+	if err := json.Unmarshal(again.Summary, &got); err != nil || len(got.Streams) != 0 {
+		t.Fatalf("stored after the move = %s, %v", again.Summary, err)
+	}
+}
+
+func bytesContain(b []byte, s string) bool { return strings.Contains(string(b), s) }

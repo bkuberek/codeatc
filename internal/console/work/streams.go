@@ -138,14 +138,19 @@ func contains(list []string, s string) bool {
 
 // loadStreams reads the project's streams and its stream settings: one read of each, with the sessions.
 func (h *hub) loadStreams(ctx context.Context) (streamSet, error) {
-	p, err := h.m.st.GetProject(ctx, h.projectID)
+	return loadStreamSet(ctx, h.m.st, h.projectID)
+}
+
+// loadStreamSet reads a project's streams and its stream settings: one read of each.
+func loadStreamSet(ctx context.Context, st *store.Store, projectID string) (streamSet, error) {
+	p, err := st.GetProject(ctx, projectID)
 	if errors.Is(err, store.ErrNotFound) {
 		return streamSet{}, nil // a project gone since the view opened has no streams
 	}
 	if err != nil {
 		return streamSet{}, err
 	}
-	streams, err := h.m.st.ListStreams(ctx, h.projectID)
+	streams, err := st.ListStreams(ctx, projectID)
 	if err != nil {
 		return streamSet{}, err
 	}

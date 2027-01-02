@@ -1818,15 +1818,17 @@
     // The project's sessions, with the Sessions page's filters, order and cards; made once, so a refresh keeps its
     // choices, scroll and focus.
     var coordinatorLane = '';
-    var sessionsList = S.sessionList({ key: 'lab-ui-project-sessions', project: id, empty: 'No live session in this project.', coordinator: function () { return coordinatorLane; } });
+    var sessionsList = S.sessionList({ key: 'lab-ui-project-sessions', project: id, views: true, empty: 'No live session in this project.', coordinator: function () { return coordinatorLane; } });
     // The Stats panel is built once, when Activity is first shown; each refresh updates its live tiles in place.
     var stats = null;
     // The Files tab (files.md, "UI") reads the project's files only while it is shown; a link opens it at a place.
     var browse = null;
     var tab = PP.logic.tabOf(query, PP.keptTab(id));
     var data = null, drawn = '';
-    // The header's week of spend is read when the page opens and at most every 5 minutes, as the Stats panel reads.
-    var week = { at: 0, cost: null };
+    // The week's stats (the header's estimate, the Overview's Spend) are read when the page opens and at most every 5
+    // minutes, as the Stats panel reads; the console's time zone, which says what "today" is, once.
+    var week = { at: 0, cost: null, stats: null };
+    var zone = null;
 
     function confirmStop(p) {
       return UI.form({
@@ -1862,6 +1864,13 @@
     }
     var REDRAWN = { overview: true, approvals: true, activity: true, setup: true };
 
+    // setupRoles opens Setup at its Roles panel (Crew's Roles link).
+    function setupRoles() {
+      pick('setup', true);
+      var at = panel.querySelector('.psetup-roles');
+      if (at && at.scrollIntoView) at.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+
     // draw puts the chosen tab's content in the panel.
     function draw() {
       var d = data, p = d.project;
@@ -1880,17 +1889,32 @@
         if (!stats) stats = root.LabStats.projectPanel(p);
         stats.update({ project: p, sessions: d.sessions, approvals: d.approvals, ctx: d.ctx });
         panel.appendChild(h('div', { class: 'pactivity' }, stats.node, PP.activityHistory(d.events)));
-      } else if (tab === 'setup') panel.appendChild(PP.setup(p, d.ctx.machines, openFiles));
+      } else if (tab === 'setup') panel.appendChild(setupTab(d));
       drawn = tab;
       if (restore) restore();
     }
 
     function queuePanel(d) { return root.LabLaunch.queuePanel(d.queue, load); }
     function approvalsPanel(d) { return d.approvals.length ? UI.panel('Waiting for your approval', root.LabControl.approvalList(d.approvals, d.ctx, load)) : null; }
-    // overview is today's top of the page: a held launch, the launch approvals, and the roles with the coordinator.
+    // overview is the project at a glance (project-overview.js): what needs the owner, the work, the crew, and the side
+    // column.
     function overview(d) {
+      var p = d.project;
       var machines = d.ctx.machines.filter(function (m) { return m.status !== 'revoked'; });
-      return [queuePanel(d), approvalsPanel(d), root.LabRoles.panel(d.project, coordinatorPanel(d.project, d.sessions, machines, load), d.sessions, d.ctx.machines, load)].filter(Boolean);
+      return [root.LabProjectOverview.overview(Object.assign({ stats: week.stats, zone: zone, now: Date.now() }, d), {
+        pick: function (key) { pick(key, true); bar.node.scrollIntoView({ block: 'nearest' }); },
+        setupRoles: setupRoles,
+        startCoordinator: function (restart) { confirmStart(p, machines, restart).then(function (res) { if (res) load(); }); },
+        message: function () { S.messageDialog('coordinator:' + p.slug, 'the coordinator of ' + p.slug); },
+        resume: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); },
+      })];
+    }
+    // setupTab is the Roles panel with the coordinator's card (roles.md, "UI"), then the settings read-only.
+    function setupTab(d) {
+      var machines = d.ctx.machines.filter(function (m) { return m.status !== 'revoked'; });
+      var roles = root.LabRoles.panel(d.project, coordinatorPanel(d.project, d.sessions, machines, load), d.sessions, d.ctx.machines, load);
+      roles.classList.add('psetup-roles');
+      return h('div', { class: 'psetup-tab' }, roles, PP.setup(d.project, d.ctx.machines, openFiles));
     }
     function approvalsTab(d) {
       var nodes = [queuePanel(d), approvalsPanel(d)].filter(Boolean);
@@ -1915,7 +1939,11 @@
     function weekRead() {
       if (week.at && Date.now() - week.at < 300000) return Promise.resolve();
       week.at = Date.now();
-      return API.projectStats(id, '7d').then(function (r) { week.cost = PP.logic.weekCost(r); }, function () { /* the line leaves it out */ });
+      return API.projectStats(id, '7d').then(function (r) { week.cost = PP.logic.weekCost(r); week.stats = r; }, function () { /* the line leaves it out */ });
+    }
+    function zoneRead() {
+      if (zone !== null) return Promise.resolve();
+      return API.settings().then(function (r) { zone = (r.settings && r.settings.time_zone) || ''; }, function () { zone = ''; });
     }
 
     // The first read is the one projectView made to resolve the address; later refreshes read the project again.
@@ -1931,13 +1959,18 @@
         API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
         API.workSummaries().then(function (r) { return (r.summaries || []).filter(function (w) { return w.project_id === id; })[0] || null; }, function () { return null; }),
         weekRead(),
+        // What waits for the owner (the Overview's Needs you, the Inbox tab's count): the project's requests at the
+        // owner and the threads of its inbox messages that need the owner's answer.
+        API.requests({ state: 'at_owner', project: id, limit: 100 }).then(function (r) { return r.requests || []; }, function () { return []; }),
+        API.inbox({ project: id, limit: 100 }).then(function (r) { return root.LabProjectOverview.logic.waitingThreads(r.messages); }, function () { return []; }),
+        zoneRead(),
       ]).then(function (r) {
         // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
         if (gone) return;
         var p = r[0].project || r[0];
-        data = { project: p, ctx: r[1], sessions: r[2], approvals: r[3], events: r[4], queue: r[5].entries || [], summary: r[6] };
+        data = { project: p, ctx: r[1], sessions: r[2], approvals: r[3], events: r[4], queue: r[5].entries || [], summary: r[6], requests: r[8], threads: r[9] };
         drawHead(data);
-        bar.counts({ sessions: { n: data.sessions.length }, approvals: { n: data.approvals.length + data.queue.length, hot: true } });
+        bar.counts({ sessions: { n: data.sessions.length }, inbox: { n: data.threads.length, hot: true }, approvals: { n: data.approvals.length + data.queue.length, hot: true } });
         sessionsList.setContext(data.ctx);
         coordinatorLane = p.coordinator_lane_id || '';
         if (!browse) {

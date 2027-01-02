@@ -224,6 +224,9 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 		if p.Tracker != "none" {
 			np.TrackerKind, np.TrackerRef = p.Tracker, p.TrackerRef
 		}
+		if p.Economy != "" {
+			np.Economy = json.RawMessage(p.Economy)
+		}
 		if p.Slug == "quill" {
 			np.TrackerConfig = json.RawMessage(`{"layout":"table"}`)
 		}
@@ -285,6 +288,13 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 			}
 			if _, err := st.CreateRole(ctx, project.ID, nr, ownerLogin); err != nil {
 				return fmt.Errorf("role %s of %s: %w", role.Slug, p.Slug, err)
+			}
+		}
+		for _, s := range p.Streams {
+			ns := store.NewStream{Slug: s.Slug, Name: s.Name, ScopeKind: protocol.StreamScopeLabel, ScopeRef: s.Label, Paths: s.Paths,
+				MaxWorkers: ptr(s.MaxWorkers), Lead: protocol.StreamLeadNone}
+			if _, err := st.CreateStream(ctx, project.ID, ns, store.OwnerActor(ownerLogin)); err != nil {
+				return fmt.Errorf("stream %s of %s: %w", s.Slug, p.Slug, err)
 			}
 		}
 	}

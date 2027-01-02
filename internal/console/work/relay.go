@@ -240,10 +240,15 @@ func (m *Module) once(ctx context.Context, t target, projectID string) (protocol
 	}
 	switch {
 	case snap != nil:
-		m.summaries.record(ctx, projectID, t.machine.ID, snap, nil)
+		// A read of its own reads the project's streams once, so that the summary counts them (work.md, "Database cost").
+		ss, err := loadStreamSet(ctx, m.st, projectID)
+		if err != nil {
+			m.log.Warn("work: the streams could not be read for the summary", "project", projectID, "err", err)
+		}
+		m.summaries.record(ctx, projectID, t.machine.ID, snap, nil, ss)
 		return *snap, nil, nil
 	case failed != nil:
-		m.summaries.record(ctx, projectID, t.machine.ID, nil, failed)
+		m.summaries.record(ctx, projectID, t.machine.ID, nil, failed, streamSet{})
 		return protocol.WorkSnapshot{}, failed, nil
 	}
 	return protocol.WorkSnapshot{}, nil, protocol.NewError(protocol.CodeMachineUnreachable, "%s read nothing in time", t.machine.Name)

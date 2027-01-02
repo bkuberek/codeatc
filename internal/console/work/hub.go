@@ -246,8 +246,9 @@ func (h *hub) run(rel *relay, t target) {
 		case protocol.WorkSnapshot:
 			h.mu.Lock()
 			h.snapshot, h.lastErr, h.reading = &f, nil, false
+			ss := h.streams
 			h.mu.Unlock()
-			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, &f, nil)
+			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, &f, nil, ss)
 			h.broadcast()
 			h.updateBranches(context.Background())
 			h.createStreams(context.Background())
@@ -259,7 +260,7 @@ func (h *hub) run(rel *relay, t target) {
 			h.mu.Lock()
 			h.lastErr, h.reading = &ViewError{Code: f.Code, Message: f.Message, AtMs: h.m.st.Now().UnixMilli()}, false
 			h.mu.Unlock()
-			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, nil, &f)
+			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, nil, &f, streamSet{})
 			h.broadcast()
 		case protocol.ItemResult:
 			h.answer(f.ReqID, f)
