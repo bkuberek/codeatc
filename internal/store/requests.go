@@ -601,6 +601,16 @@ func (q *Queries) escalateForProject(ctx context.Context, projectID, laneID stri
 		"project_id = $3::text AND coordinator_lane_id IS DISTINCT FROM $4::text", projectID, nullString(laneID))
 }
 
+// escalateForProjectCoordinator escalates, when the project's coordinator changes, the requests of the project that wait
+// on a coordinator other than laneID (empty: any), but not those that wait on a stream's coordinator the stream names:
+// a stream's coordinator answers its own (coordinators.md, "Streams").
+func (q *Queries) escalateForProjectCoordinator(ctx context.Context, projectID, laneID string) error {
+	return q.escalateCoordinatorRequests(ctx, protocol.EscalatedCoordinatorGone,
+		"project_id = $3::text AND coordinator_lane_id IS DISTINCT FROM $4::text AND coordinator_lane_id NOT IN "+
+			"(SELECT w.coordinator_lane_id FROM workstreams w WHERE w.project_id = $3::text AND w.coordinator_lane_id IS NOT NULL)",
+		projectID, nullString(laneID))
+}
+
 // escalateUndelivered escalates a request whose message to its coordinator was refused.
 func (q *Queries) escalateUndelivered(ctx context.Context, requestID, laneID string) error {
 	return q.escalateCoordinatorRequests(ctx, protocol.EscalatedUndelivered, "id = $3::text AND coordinator_lane_id = $4::text", requestID, laneID)

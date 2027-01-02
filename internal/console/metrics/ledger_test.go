@@ -385,3 +385,48 @@ VALUES ('COORD', $1, 'initial', $2, $3)`, gen, started.UnixMilli(), ended)
 		t.Errorf("coordinator spend = %v, %d tokens, want 45 and 45000: 140 - 100 from generation 1 and 5 from generation 2", c.CostUSD, c.TotalTokens)
 	}
 }
+
+// The ledger tells an escalation from a same-tier retry (metrics.md, "Spend per task"; coordinators.md,
+// "Escalation"): a later attempt at a tier the item already ran at, without escalates, is a retry; an attempt with
+// escalates is an escalation, never a retry, even at a tier an earlier attempt ran at.
+func TestTheLedgerCountsSameTierRetriesAndEscalations(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	p := r.newProject("example")
+	hour := time.Hour
+	for i, s := range []struct {
+		lane, tier, from string
+	}{
+		{"A1", "standard", ""},   // the first attempt
+		{"A2", "standard", ""},   // a same-tier retry
+		{"A3", "deep", "A2"},     // an escalation of A2
+		{"A4", "deep", ""},       // a retry at deep
+		{"A5", "standard", "A1"}, // linked, so counted an escalation, not a retry
+	} {
+		start := t0.Add(time.Duration(i-6) * hour)
+		r.seedLedgerSession(p.ID, ledgerSession{lane: s.lane, handle: "example-worker-" + s.lane, role: "worker", state: "ended",
+			issue: "bd-9", started: start, ended: start.Add(30 * time.Minute)})
+		from := any(nil)
+		if s.from != "" {
+			from = s.from
+		}
+		r.exec(`UPDATE sessions SET tier = $2, escalated_from_lane_id = $3 WHERE lane_id = $1`, s.lane, s.tier, from)
+	}
+	var got ledgerAnswer
+	r.owner.getJSON(metrics.PathTasks+"?range=1d", &got)
+	if len(got.Tasks) != 1 {
+		t.Fatalf("tasks = %+v", got.Tasks)
+	}
+	task := got.Tasks[0]
+	if task.Attempts != 5 || task.SameTierRetries != 2 || task.Escalations != 2 || len(task.Tiers) != 2 || task.Tiers[0] != "standard" || task.Tiers[1] != "deep" {
+		t.Errorf("bd-9 attempts %d retries %d escalations %d tiers %v, want 5, 2, 2, [standard deep]", task.Attempts, task.SameTierRetries, task.Escalations, task.Tiers)
+	}
+	for _, s := range task.Sessions {
+		if s.LaneID == "A3" && (s.EscalatedFrom == nil || *s.EscalatedFrom != "A2") {
+			t.Errorf("A3 escalated_from_lane_id = %v", s.EscalatedFrom)
+		}
+	}
+	if proj := got.Projects[0]; proj.SameTierRetries != 2 || proj.Escalations != 2 {
+		t.Errorf("project retries %d escalations %d, want 2 and 2", proj.SameTierRetries, proj.Escalations)
+	}
+}

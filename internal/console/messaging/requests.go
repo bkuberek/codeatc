@@ -31,6 +31,18 @@ func (d *Directory) BestAddress(s store.Session) string { return d.b.bestAddress
 // MachineName is the name of a session's machine.
 func (d *Directory) MachineName(s store.Session) string { return d.b.machineName(s) }
 
+// Coordinators lists the live coordinators of the project p (stream "") or of one of its streams (an ID), oldest
+// first, but the session except: a stream's coordinator is never the project's (coordinators.md, "Streams").
+func (d *Directory) Coordinators(p store.Project, stream, except string) []store.Session {
+	return d.b.liveCoordinators(p, stream, except)
+}
+
+// NamedCoordinator is the one of the live coordinators found that named names, else the only one, as
+// coordinator:<project> picks it; false when none is.
+func NamedCoordinator(found []store.Session, named *string) (store.Session, bool) {
+	return namedCoordinator(found, named)
+}
+
 // Project returns a project the directory read, by ID.
 func (d *Directory) Project(id string) (store.Project, bool) {
 	p, ok := d.b.projects[id]

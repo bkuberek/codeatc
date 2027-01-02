@@ -94,6 +94,9 @@ type Project struct {
 	MaxLeads             int      `db:"max_leads"`
 	MaxLeadsPerStream    int      `db:"max_leads_per_stream"`
 	StandingLeadsAllowed bool     `db:"standing_leads_allowed"`
+	// Economy is the economy settings (migration 0057; data-model.md, "Projects"), an object whose absent keys take
+	// their defaults; EconomySettings reads it.
+	Economy json.RawMessage `db:"economy"`
 }
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
@@ -102,7 +105,7 @@ const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_r
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
   updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees,
   done_keep_days, done_max_items,
-  streams_from_tracker, stream_skip, leads_allowed, lead_depth, max_leads, max_leads_per_stream, standing_leads_allowed`
+  streams_from_tracker, stream_skip, leads_allowed, lead_depth, max_leads, max_leads_per_stream, standing_leads_allowed, economy`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -151,6 +154,8 @@ type NewProject struct {
 	ClaudePermissionMode        string
 	CodexPermissionMode         string
 	Color                       string // '#rrggbb' in either case; "" is none
+	// Economy is the economy settings, checked as MergeEconomy checks a patch; nil is {}.
+	Economy json.RawMessage
 }
 
 // CreateProject registers a project and writes project.created, then adds its
@@ -196,7 +201,11 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		if !ok {
 			return invalid("color %q is #rrggbb", p.Color)
 		}
-		idleMinutes := 30
+		economy, err := MergeEconomy(nil, p.Economy)
+		if err != nil {
+			return err
+		}
+		idleMinutes := DefaultStopIdleWorkersAfterMinutes
 		if p.StopIdleWorkersAfterMinutes != nil {
 			idleMinutes = *p.StopIdleWorkersAfterMinutes
 		}
@@ -205,10 +214,10 @@ INSERT INTO projects (id, slug, name, tracker_kind, tracker_ref, autonomy,
   merge_policy, coordinator_provider, coordinator_machine_id, coordinator_brief, max_workers, allowed_machine_ids,
   subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, created_at, updated_at, coordinator_model,
   memory_kind, memory_ref, brief_template, coordinator_prompt, worker_prompt, color, launches_per_hour,
-  tracker_config, tracker_machine_id, coordinator_effort, review_policy, stop_idle_workers_after_minutes)
+  tracker_config, tracker_machine_id, coordinator_effort, review_policy, stop_idle_workers_after_minutes, economy)
 VALUES ($1, $2, $3, coalesce($4, 'none'), $5, coalesce($6, 'manual'), coalesce($7, 'owner'), $8, $9,
   $10, $11, $12, $13, coalesce($14, 'default'), coalesce($15, 'default'), $16, $16, $17,
-  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'), $29)
+  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'), $29, $30)
 RETURNING `+projectCols,
 			id, p.Slug, p.Name, nullString(p.TrackerKind),
 			nullString(p.TrackerRef), nullString(p.Autonomy), nullString(p.MergePolicy),
@@ -216,7 +225,7 @@ RETURNING `+projectCols,
 			allowed, ceilingOrDefault(p.SubscriptionCeilingPct), nullString(p.ClaudePermissionMode),
 			nullString(p.CodexPermissionMode), now, nullString(p.CoordinatorModel),
 			nullString(p.MemoryKind), nullString(p.MemoryRef), p.BriefTemplate, p.CoordinatorPrompt, p.WorkerPrompt,
-			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy), idleMinutes)
+			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy), idleMinutes, []byte(economy))
 		if err != nil {
 			return fmt.Errorf("store: create project: %w", err)
 		}
@@ -247,6 +256,7 @@ RETURNING `+projectCols,
 			"coordinator_provider": out.CoordinatorProvider, "coordinator_model": out.CoordinatorModel, "coordinator_effort": out.CoordinatorEffort,
 			"autonomy": out.Autonomy, "merge_policy": out.MergePolicy, "review_policy": out.ReviewPolicy, "max_workers": out.MaxWorkers,
 			"stop_idle_workers_after_minutes": out.StopIdleWorkersAfterMinutes,
+			"economy":                         out.Economy,
 			"launches_per_hour":               out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
 		}
 		if out.Color != nil {
@@ -346,6 +356,8 @@ type ProjectUpdate struct {
 	MaxLeads             *int
 	MaxLeadsPerStream    *int
 	StandingLeadsAllowed *bool
+	// Economy is a merge patch of the economy settings (MergeEconomy): a key replaces its value, a null removes it.
+	Economy *json.RawMessage
 }
 
 type setClause struct {
@@ -485,6 +497,15 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 			}
 		}
 		set := u.clause(cur)
+		if u.Economy != nil {
+			merged, err := MergeEconomy(cur.Economy, *u.Economy)
+			if err != nil {
+				return err
+			}
+			if !sameJSON(merged, cur.Economy) {
+				set.add("economy", []byte(merged), merged)
+			}
+		}
 		if len(set.cols) == 0 { // nothing differs from the stored row: no write, no event
 			return nil
 		}
@@ -563,8 +584,9 @@ func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID s
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		// A request that waits on another coordinator of the project goes to the owner (owner-requests.md).
-		if err := q.escalateForProject(ctx, projectID, laneID); err != nil {
+		// A request that waits on another coordinator of the project goes to the owner (owner-requests.md), unless it
+		// waits on a stream's coordinator.
+		if err := q.escalateForProjectCoordinator(ctx, projectID, laneID); err != nil {
 			return err
 		}
 		return q.emit(ctx, by, "project.updated", Subject{SubjectProject, projectID},

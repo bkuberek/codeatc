@@ -77,7 +77,7 @@ Each requirement has an ID that the specs reference. IDs are stable: a requireme
 
 ### Coordinators and autonomy
 
-- **R13** Assign a coordinator (Claude Code or Codex) to a project: adopt one of its live sessions, wherever it runs, or start a new one on demand on the machine the owner chooses. The console never starts a coordinator by itself.
+- **R13** Assign a coordinator (Claude Code or Codex) to a project: one per project, and one per stream the owner gives its own. Adopt one of its live sessions, wherever it runs, or start a new one on demand on the machine the owner chooses. The console never starts a coordinator by itself.
 - **R14** Give coordinators tools to list machines with capacity, and to launch, message and stop workers.
 - **R15** Support three autonomy levels per project: `manual`, `supervised` (the owner approves each launch) and `autonomous`.
 - **R16** Enforce per-project limits (concurrent workers, allowed machines, launches per hour, a subscription ceiling) and per-machine worker caps. Mark a machine below the memory floor as unavailable for new workers.

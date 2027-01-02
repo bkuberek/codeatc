@@ -88,7 +88,7 @@ func (r *Reader) readPass(ctx context.Context, auth *remote.Client, jql string, 
 	if r.config.Deployment == "data_center" {
 		endpoint = "/rest/api/2/search"
 	}
-	query := url.Values{"jql": {jql}, "fields": {fields}}
+	query := url.Values{"jql": {jql}, "fields": {r.fields()}}
 	passSeen, seenTokens := map[string]bool{}, map[string]bool{}
 	start, taken := 0, 0
 	dropped, lowerBound := 0, false
@@ -142,7 +142,7 @@ func (r *Reader) readPass(ctx context.Context, auth *remote.Client, jql string, 
 				continue // an issue that changed state between the two queries
 			}
 			seen[issue.Key] = true
-			*items = append(*items, issue.item(r.config.StateMap, false))
+			*items = append(*items, issue.item(r.config.StateMap, false, r.config.EstimateField))
 			taken++
 			if taken == budget {
 				break
@@ -195,14 +195,14 @@ func (r *Reader) Item(ctx context.Context, id string) (protocol.WorkItem, error)
 		endpoint = "/rest/api/2/issue/"
 	}
 	var issue issue
-	err = r.get(ctx, auth, endpoint+id, url.Values{"fields": {fields + ",description"}}, &issue)
+	err = r.get(ctx, auth, endpoint+id, url.Values{"fields": {r.fields() + ",description"}}, &issue)
 	if err != nil {
 		return protocol.WorkItem{}, err
 	}
 	if issue.Key != id {
 		return protocol.WorkItem{}, failure("parse_failed")
 	}
-	return issue.item(r.config.StateMap, true), nil
+	return issue.item(r.config.StateMap, true, r.config.EstimateField), nil
 }
 
 func (r *Reader) validIssue(id string) bool {
@@ -295,4 +295,12 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 	frame := protocol.NewWorkSnapshot(time.Now().UnixMilli(), items, dropped, states)
 	frame.DroppedLowerBound = lowerBound
 	return frame, nil
+}
+
+// fields are the issue fields a read asks for: the estimate field too when the configuration names one.
+func (r *Reader) fields() string {
+	if r.config.EstimateField != "" {
+		return fields + "," + r.config.EstimateField
+	}
+	return fields
 }

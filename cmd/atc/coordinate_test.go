@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -198,13 +199,14 @@ func TestMCPCoordinatorTools(t *testing.T) {
 // atc launch passes -model, -name and the other flags to atcd as the launch.
 func TestLabLaunchFlags(t *testing.T) {
 	f := startCoordLabd(t)
-	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "--permission-mode", "read-only:never", "-name", "alpha-app-reader", "Fix it.")
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "--permission-mode", "read-only:never", "-name", "alpha-app-reader", "--tier", "light", "--tier-reason", "a doc fix", "Fix it.")
 	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
 		t.Fatalf("atc launch = %d %q %q", status, stdout, stderr)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].PermissionMode != "read-only:never" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
+	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].PermissionMode != "read-only:never" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" ||
+		f.launches[0].Tier != "light" || f.launches[0].TierReason != "a doc fix" {
 		t.Errorf("atcd got %+v", f.launches)
 	}
 }
@@ -634,5 +636,114 @@ func TestHostsTextShowsTheWorktrees(t *testing.T) {
 	}
 	if line := strings.Split(text, "\n")[3]; !strings.Contains(line, " - ") {
 		t.Errorf("a machine with no count shows %q", line)
+	}
+}
+
+// atc project shows the tiers, how a launch's tier is chosen and the order of work (coordinators.md, "Tiers").
+func TestProjectTextShowsTheTiers(t *testing.T) {
+	text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Tiers: protocol.ProjectTiers{
+		Tiers:      map[string]map[string]protocol.TierEntry{"deep": {"claude": {Model: "opus", Effort: "high"}}, "coordinator": {"codex": {Effort: "low"}}},
+		TierChoice: "coordinator", DefaultTier: "standard", RiskLabels: map[string]string{"security": "deep", "ui": "standard"},
+		BugsFirst: true, BugLabels: []string{"bug", "regression"},
+	}, Roles: []protocol.ProjectRole{{Slug: "planner", Address: "planner:example", Name: "Planner", Lifecycle: "on_demand", Provider: "claude", Tier: "deep"}}})
+	for _, want := range []string{
+		"tier         deep: claude opus/high, codex default/default\n",
+		"tier         coordinator: claude default/default, codex default/low\n",
+		"tiers        choice coordinator, default standard; risk labels security deep, ui standard\n",
+		"order        bugs (bug, regression) first, then priority, then oldest\n",
+		", tier deep, model",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("atc project does not show %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "reviews ") {
+		t.Errorf("review sizing off shows a reviews line:\n%s", text)
+	}
+	sized := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Tiers: protocol.ProjectTiers{ReviewSizing: true}})
+	if !strings.Contains(sized, "reviews      sized to the work") {
+		t.Errorf("review sizing on is not shown:\n%s", sized)
+	}
+	if status, _, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "huge", "Fix it."); status != exitUsage || !strings.Contains(stderr, "tier is light, standard or deep") {
+		t.Errorf("atc launch --tier huge = %d %q", status, stderr)
+	}
+}
+
+// atc project names a running coordinator's model only when it is known: one that ran the CLI's default is unknown,
+// and one not started yet runs the CLI's default when its tier names no model.
+func TestProjectTextShowsAnUnknownCoordinatorModel(t *testing.T) {
+	for _, tc := range []struct {
+		coordinator protocol.ProjectCoordinator
+		want        string
+	}{
+		{protocol.ProjectCoordinator{Provider: "claude", Model: "sonnet", Effort: "medium", LaneID: "01JF3"}, "coordinator  claude sonnet, effort medium"},
+		{protocol.ProjectCoordinator{Provider: "claude", LaneID: "01JF3"}, "coordinator  claude unknown, effort -"},
+		{protocol.ProjectCoordinator{Provider: "codex", Effort: "low"}, "coordinator  codex (the CLI's default), effort low"},
+	} {
+		if text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Coordinator: tc.coordinator}); !strings.Contains(text, tc.want) {
+			t.Errorf("%+v: atc project does not show %q:\n%s", tc.coordinator, tc.want, text)
+		}
+	}
+}
+
+// atc launch --escalates and --findings-file, and atc_launch's escalates and findings, reach atcd; findings without
+// escalates, or over 3 KB, are refused before the call (coordinators.md, "Escalation").
+func TestLaunchEscalationFlagsAndTool(t *testing.T) {
+	f := startCoordLabd(t)
+	findings := filepath.Join(t.TempDir(), "findings.md")
+	if err := os.WriteFile(findings, []byte("Tried the cache; the race stays.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "deep", "--escalates", "example-worker-1", "--findings-file", findings, "Fix it.")
+	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
+		t.Fatalf("atc launch --escalates = %d %q %q", status, stdout, stderr)
+	}
+	big := filepath.Join(t.TempDir(), "big.md")
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", protocol.MaxFindings+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--findings-file", findings},
+		{"--escalates", "example-worker-1", "--findings-file", big},
+		{"--escalates", "example-worker-1", "--findings-file", filepath.Join(t.TempDir(), "missing.md")},
+	} {
+		if status, _, _ := atc(append([]string{"launch", "-machine", "beta", "-provider", "codex"}, append(args, "Fix it.")...)...); status != exitUsage {
+			t.Errorf("atc launch %v = %d, want usage", args, status)
+		}
+	}
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"beta","provider":"codex","prompt":"x","tier":"deep","escalates":"example-worker-2","findings":"It failed."}}}`)
+	for _, tool := range answers[0]["result"].(map[string]any)["tools"].([]any) {
+		tool := tool.(map[string]any)
+		if tool["name"] != "atc_launch" {
+			continue
+		}
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if _, ok := props["escalates"]; !ok {
+			t.Errorf("atc_launch has no escalates")
+		}
+		if fp, ok := props["findings"].(map[string]any); !ok || fp["maxLength"] != float64(protocol.MaxFindings) {
+			t.Errorf("atc_launch findings = %v", props["findings"])
+		}
+	}
+	if _, isError := toolText(t, answers[1]); isError {
+		t.Errorf("atc_launch with escalates = %v", answers[1])
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.launches) != 2 || f.launches[0].Escalates != "example-worker-1" || f.launches[0].Findings != "Tried the cache; the race stays.\n" ||
+		f.launches[1].Escalates != "example-worker-2" || f.launches[1].Findings != "It failed." {
+		t.Errorf("atcd got %+v", f.launches)
+	}
+}
+
+// atc sessions shows an escalation beside its tier (coordinators.md, "Escalation").
+func TestSessionsShowAnEscalation(t *testing.T) {
+	out := directoryText(protocol.Directory{Sessions: []protocol.DirectorySession{
+		{LaneID: "L1", Handle: "example-worker-2", Provider: "claude", Machine: "alpha", Project: "example", Role: "worker", State: "working", Tier: "deep", EscalatedFrom: "example-worker-1"},
+	}})
+	if !strings.Contains(out, "deep, escalated from example-worker-1") {
+		t.Errorf("atc sessions:\n%s", out)
 	}
 }

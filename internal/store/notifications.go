@@ -316,6 +316,9 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 			if err == nil {
 				text, sender, active = fixed, "console", m.ReadAt == nil && m.State == MsgAdmitted
 			}
+		} else if fixed, ok := guardNotices[j.Transition]; ok {
+			// A budget guard notice has no source row: it stays active until sent.
+			text, sender, active = fixed, "console", true
 		} else {
 			var exists bool
 			err = q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE id=$1)`, j.SourceID).Scan(&exists)

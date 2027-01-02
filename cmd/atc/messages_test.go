@@ -264,7 +264,7 @@ func sampleDirectory() protocol.Directory {
 		Owner: "owner",
 		Sessions: []protocol.DirectorySession{
 			{LaneID: "01JF2", Handle: "ropeshift-coordinator-1", Name: "boss", Provider: "codex", Machine: "alpha", Project: "ropeshift", Role: "coordinator", Kind: "managed", State: "idle", CanReceive: true,
-				Route: "codex_queue", Addresses: []string{"coordinator:ropeshift", "handle:ropeshift-coordinator-1", "name:boss", "lane:01JF2"}, Self: true},
+				Route: "codex_queue", Addresses: []string{"coordinator:ropeshift", "handle:ropeshift-coordinator-1", "name:boss", "lane:01JF2"}, Self: true, Tier: "coordinator"},
 			{LaneID: "01JF3", Provider: "claude", Machine: "gamma", Role: "driven", Kind: "observed", State: "working", Addresses: []string{"lane:01JF3"}},
 		},
 		Projects: []protocol.DirectoryProject{{Slug: "ropeshift", Broadcast: "project:ropeshift", Coordinator: "coordinator:ropeshift", Live: 2, Paused: true}},
@@ -278,7 +278,7 @@ func TestSessionsListsTheAddresses(t *testing.T) {
 	if status != exitOK || stderr != "" {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
-	for _, want := range []string{"HANDLE", "ropeshift-coordinator-1", "ADDRESS", "coordinator:ropeshift (you)", "codex", "ropeshift", "idle", "yes", "lane:01JF3", "no",
+	for _, want := range []string{"HANDLE", "ropeshift-coordinator-1", "ADDRESS", "TIER", "coordinator  ", "coordinator:ropeshift (you)", "codex", "ropeshift", "idle", "yes", "lane:01JF3", "no",
 		"project:ropeshift (2 live), coordinator:ropeshift, paused", "owner reaches the owner"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the table lacks %q:\n%s", want, stdout)

@@ -198,6 +198,8 @@
     // conversation reads a session's messages with the owner, newest first: {limit, cursor}. The answer is {lane_id,
     // handle, can_receive, receive_reason, messages, next}. It marks nothing read.
     conversation: function (lane, params) { return get('/v1/sessions/' + enc(lane) + '/messages', params); },
+    // deliverDigest is Deliver now (messaging.md, "Digest"): a coordinator's held messages go at once. {digest_id, held}.
+    deliverDigest: function (lane) { return post('/v1/sessions/' + enc(lane) + '/digest'); },
     // The owner's broadcasts (console-api.md, "Broadcasts"). select is {role, role_slug, project, machine, states,
     // include_nested} or {lanes}. broadcastPreview answers {recipients, skipped, count, cap, over_cap, hands_off, rate};
     // sendBroadcast takes {id, select, recipients, body, kind, expires_in_ms, attachments}.
@@ -281,6 +283,11 @@
     updateStream: function (id, stream, patch) { return request('PATCH', streamPath(id, stream), patch); },
     removeStream: function (id, stream) { return request('DELETE', streamPath(id, stream)); },  // {"id"}
     skipTrackerProject: function (id, trackerProject) { return post('/v1/projects/' + enc(id) + '/stream-skip', { id: trackerProject }); }, // {"stream_skip"}
+    // A standing stream's coordinator (coordinators.md, "Streams"): start, adopt, release, and its brief for an adoption.
+    startStream: function (id, stream, body) { return post(streamPath(id, stream) + '/start', body || {}); }, // {"lane_id", "handle", ...}
+    adoptStream: function (id, stream, lane, brief) { return request('PUT', streamPath(id, stream) + '/session', { lane_id: lane, brief: brief || '' }); },
+    releaseStream: function (id, stream) { return request('DELETE', streamPath(id, stream) + '/session'); },
+    streamBrief: function (id, stream, lane) { return get(streamPath(id, stream) + '/brief' + (lane ? '?lane=' + enc(lane) : '')); }, // {"brief"}
     pauseProject: function (id) { return post('/v1/projects/' + enc(id) + '/pause'); },
     resumeProject: function (id) { return post('/v1/projects/' + enc(id) + '/resume'); },
     stopProjectWorkers: function (id) { return post('/v1/projects/' + enc(id) + '/stop-workers'); },
@@ -301,6 +308,7 @@
     projectBrief: function (id, lane) { return get('/v1/projects/' + enc(id) + '/brief', lane ? { lane: lane } : {}); },                  // {"project_id", "brief"}
     releaseCoordinator: function (id) { return request('DELETE', '/v1/projects/' + enc(id) + '/coordinator'); },  // {"project"}
     approvals: function (state) { return get('/v1/approvals', { state: state }); },        // {"approvals": [...]}
+    budgetGuard: function () { return get('/v1/budget-guard'); },             // {"alerts": [...]}: the windows the budget guard flags
     decideApproval: function (id, approve, note) {
       return post('/v1/approvals/' + enc(id) + (approve ? '/approve' : '/deny'), { note: note || '' });
     },

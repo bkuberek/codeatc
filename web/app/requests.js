@@ -54,7 +54,7 @@
   // sectionOf names the part of the page a request is in: owner, coordinator or decided.
   function sectionOf(r) { return r.state === 'at_owner' ? 'owner' : r.state === 'at_coordinator' ? 'coordinator' : 'decided'; }
 
-  // badgeCount is the badge of Approvals and of the More tab: the launch approvals pending plus the requests at_owner.
+  // badgeCount is the badge of Approvals: the launch approvals pending plus the requests at_owner.
   function badgeCount(pendingApprovals, atOwner) {
     function n(v) { v = Number(v); return isFinite(v) && v > 0 ? Math.floor(v) : 0; }
     return n(pendingApprovals) + n(atOwner);

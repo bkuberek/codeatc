@@ -135,3 +135,12 @@ test('window points list each window', () => {
   assert.equal(data.windowPointsLabel([{ window: 'weekly', points: 4 }, { window: 'five_hour', points: 12.25 }]), '4 pts weekly, 12.3 pts five_hour');
   assert.equal(data.windowPointsLabel([]), '');
 });
+
+test('a window shows its pace beside its use, ahead or behind', () => {
+  assert.equal(data.paceLine(62, 40), 'Pace 40%, 22 points ahead');
+  assert.equal(data.paceLine(39.4, 40.2), 'Pace 40%, 1 point behind');
+  assert.equal(data.paceLine(40.2, 40), 'Pace 40%, on pace');
+  assert.equal(data.paceLine(10, 85.7), 'Pace 86%, 76 points behind');
+  assert.equal(data.paceLine(50, null), '');
+  assert.equal(data.paceLine(null, 40), '');
+});

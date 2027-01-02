@@ -215,3 +215,40 @@ func TestResumeRacesTheOwnersRelaunch(t *testing.T) {
 		}
 	}
 }
+
+// A worker's resume is bound by its stream's max_workers beside the project's: a resume while the stream is full is
+// skipped with limit_reached naming the stream, though the project has room (coordinators.md, "Limits").
+func TestResumeIsBoundByItsStreamsCap(t *testing.T) {
+	r := newRig(t)
+	beta := r.machine("beta")
+	p := r.project("lyra", map[string]any{"max_workers": 5})
+	if got := r.do(http.MethodPost, "/v1/projects/lyra/streams", map[string]any{"name": "Billing", "paths": []string{"services/billing/"}, "max_workers": 1}); got.status != http.StatusCreated {
+		t.Fatalf("create stream = %d %s", got.status, got.body)
+	}
+	billing, err := r.st.FindStream(t.Context(), p.ID, "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inBilling := func(name string) store.Session {
+		t.Helper()
+		s, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+			LaunchID: r.st.NewID(), MachineID: beta.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleWorker,
+			Spec: json.RawMessage(`{"prompt":"hi","mode":"checkout","name":"` + name + `"}`), RequestedBy: store.OwnerActor(ownerLogin),
+			Handle: store.HandleSource{Name: name}, Title: name, StreamID: billing.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.start(s)
+	}
+	w := r.end(inBilling("w"), "psid-w")
+	s := r.create(map[string]any{"name": "again", "cron": "*/5 * * * *", "action": map[string]any{"kind": "resume", "lane": "lane:" + w.LaneID}})
+	other := inBilling("busy")
+	if run := r.fireNext(s.ID); run.Outcome != "skipped" || reasonOf(run) != "limit_reached" || !strings.Contains(deref(run.Detail), "stream billing") {
+		t.Fatalf("a resume into a full stream: %+v %q", run, deref(run.Detail))
+	}
+	r.end(other, "")
+	if run := r.fireNext(s.ID); run.Outcome != "done" || deref(run.LaneID) != w.LaneID {
+		t.Fatalf("a resume into a stream with room: %+v %q", run, deref(run.Detail))
+	}
+}

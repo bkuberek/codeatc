@@ -105,6 +105,10 @@ Before journaling a rename as completed (`renamed:<name>` or `named`), `atcd` wr
 
 Every session row carries `tmux_socket` (the full socket path, on any socket), `tmux_console` (true only for the console's own socket) and `tmux_target` (`<session>:<window_id>.<pane_id>`, such as `atc-codeatc-worker-3:@1.%1`), read from `list-panes -a`. `atcd` matches a provider process to a pane by walking the process's ancestors until one equals a `pane_pid`. An agent that another session started in its pane (the walk passes that session's process first) is reported in no pane, so nothing types into the parent's pane for it ([session-discovery.md](./session-discovery.md#merge-algorithm)).
 
+## Launch tier
+
+A launch may name a `tier` (`light`, `standard` or `deep`) and a `tier_reason` (one line, at most 300 bytes): `POST /v1/launches` and the owner's launch form, `atc_launch` and `atc launch --tier --tier-reason`, a queued launch, and a role start. A worker launch takes the model and the effort it leaves empty from the project's tier for its provider, and one that names no tier takes the project's `default_tier`; a role's and the coordinator's launches are resolved by the coordinators feature ([coordinators.md](./coordinators.md#tiers), [roles.md](./roles.md#tiers)). The model and effort then go on as if the launch had named them, except that a tier's effort on a machine without the `launch_effort` feature is dropped, so the CLI's default effort runs instead of a refusal. The session stores `tier` and `tier_reason`, and `session.launch_requested` records `tier`, `tier_reason`, `tier_override` (the fields the launch named that differ from its tier's entry, named or `default_tier`) and `tier_effort_dropped` (the tier's effort dropped on such a machine). The launch item atcd reads carries no tier: atcd sees only the model and the effort. A relaunch keeps the lane's tier, model and effort; its `session.launch_requested` records the tier, and as `tier_override` a model or effort it replaces with one that differs from the last generation's.
+
 ## Launch flow
 
 A launch arrives as an item in desired state (see the [worker protocol](./worker-protocol.md#desired-state)). `atcd` handles it in these steps, and stops at the first failure with `session.launch_failed`.
@@ -278,6 +282,25 @@ A dotted key (`a.b`) is refused unless the allowlist names it whole. The model s
 **Storage.** The options are fields of the launch item (`add_dirs`, `codex_config`), which the console stores with the session (`sessions.launch_spec`) and which `atcd` reads from desired state. A relaunch repeats them with the rest of the last launch, and so does a coordinator's restart; `POST /v1/projects/{project}/coordinator` and `POST /v1/sessions/{lane_id}/relaunch` replace them when the request names them (an empty list or object clears them). The session's JSON shows them as `launch_options`.
 
 Every nonempty launch prompt, for Claude Code and Codex including resumes, is written to `~/.local/state/atcd/launch/<launch_id>/prompt.md` (mode `0600`), and the last argument is `Read your assignment in <that path> and follow it.` The brief itself never appears in launch argv, avoiding process-list disclosure and accidental process-pattern matches. An empty prompt creates no file and adds no argument.
+
+### Lean launch profile
+
+No launch option yet makes a Claude Code session lean; spike S-E1 of [proposal 0011](../proposals/0011-economy.md#short-contexts) measured what one would save, and the option (`lean_profile`, per tier) waits for the tiers of slice E1.
+
+**What was measured** (Claude Code 2.1.353, Linux, December 2026). The first request body of `claude -p` was recorded against a local stand-in for the API, under a temporary home and a stand-in API key; tokens are the body's bytes at 3.0 to 4.0 bytes per token.
+
+| Profile | First request | Tokens |
+|---|---|---|
+| The CLI alone: empty home, empty directory | 49.6 KB | 12k to 17k |
+| Lean: `--strict-mcp-config --mcp-config <the atc MCP server> --setting-sources project,local`, in a repository with its `CLAUDE.md` and `AGENTS.md` | 59.3 KB, the same on an empty home and on a home with the owner's skills, plugins, agents, output style and instructions | 15k to 20k |
+| A copy of an owner's `~/.claude` (instructions, skills, agents, commands, output style, two plugins; hooks off, no MCP server but `atc`) | 86.1 KB | 22k to 29k |
+| The first request of real worker sessions on the same machine (17 sessions, token counts from their transcripts, launch prompt of 2,000 to 4,500 tokens included) | | 46k to 65k, mean 51k |
+
+The lean profile comes near Codex's baseline of about 17,000 tokens and saves about 31,000 to 34,000 tokens on every request: about 1M tokens over a median 32-request run, roughly a tenth of its estimated cost, and the same 31,000 on every request of every coordinator wake.
+
+**What does not work.** `--bare` authenticates only with an API key or an `apiKeyHelper`, never a subscription's sign-in. `--safe-mode` drops the project's `CLAUDE.md` as well. `--disable-slash-commands` removes the skills but makes the Workflow tool carry its 18 KB reference, so the request grows.
+
+**What lean removes**, which the option must settle before it is built: the owner's skills, plugins and their hooks (a memory plugin's context at session start included), custom agents, the output style, every MCP server but `atc` (the server of the project's memory, such as Engram, too), the claude.ai connectors, the user settings' permission rules, and the user settings' `env`, where [metrics.md](./metrics.md#native-telemetry-settings) puts the OTLP export to `atcd`: a lean launch must pass that environment itself, or its usage leaves the console.
 
 ## First-run dialogs
 

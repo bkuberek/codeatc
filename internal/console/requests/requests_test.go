@@ -539,3 +539,78 @@ func TestAnAskNamesItsItem(t *testing.T) {
 		t.Fatalf("an item of 200 bytes: %v", err)
 	}
 }
+
+// A worker of a stream asks the stream's live coordinator, else the project's, else the owner; a worker without a
+// stream never asks a stream's coordinator, and a stream's coordinator asks the owner (owner-requests.md, "Who asks,
+// and where it goes").
+func TestAStreamsWorkerAsksItsStreamsCoordinator(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha")
+	p := r.project("shop")
+	stream := func(name string) store.Stream {
+		t.Helper()
+		s, err := r.st.CreateStream(r.ctx(), p.ID, store.NewStream{Name: name, Paths: []string{"services/" + strings.ToLower(name) + "/"}}, store.OwnerActor(ownerLogin))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	billing, web, search := stream("Billing"), stream("Web"), stream("Search")
+	project := r.launched(m, p.ID, store.RoleCoordinator, "")
+	billingCoord := r.launchedIn(m, p.ID, store.RoleCoordinator, project.LaneID, billing.ID)
+	// Search's coordinator has no pane and no socket: nothing can reach it.
+	nextPID++
+	pid, started := nextPID, r.clock.Now().UnixMilli()
+	searchCoord, _, err := r.st.DiscoverSession(r.ctx(), store.Discovered{
+		MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleCoordinator, State: store.StateIdle, StreamID: search.ID,
+		StateSource: store.StateSourceRegistry, PID: &pid, ProcessStartedAt: &started, CWD: "/home/user/repo", ProviderSessionID: "psid-" + r.st.NewID(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name  string
+		asker store.Session
+		to    string
+		lane  string
+	}{
+		{"a worker of a stream with its own coordinator", r.launchedIn(m, p.ID, store.RoleWorker, project.LaneID, billing.ID), "coordinator:shop/billing", billingCoord.LaneID},
+		{"the stream coordinator's own worker", r.launchedIn(m, p.ID, store.RoleWorker, billingCoord.LaneID, billing.ID), "coordinator:shop/billing", billingCoord.LaneID},
+		{"a worker of a stream without a coordinator", r.launchedIn(m, p.ID, store.RoleWorker, project.LaneID, web.ID), "coordinator:shop", project.LaneID},
+		{"a worker of a stream whose coordinator cannot receive", r.launchedIn(m, p.ID, store.RoleWorker, searchCoord.LaneID, search.ID), "coordinator:shop", project.LaneID},
+		{"a worker without a stream", r.launched(m, p.ID, store.RoleWorker, billingCoord.LaneID), "coordinator:shop", project.LaneID},
+		{"a stream's coordinator", billingCoord, "owner", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := m.ask(m.from(c.asker), ask("Which store?"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.To != c.to {
+				t.Fatalf("to = %s, want %s", got.To, c.to)
+			}
+			if req := r.request(got.RequestID); req.CoordinatorLaneID == nil && c.lane != "" || req.CoordinatorLaneID != nil && *req.CoordinatorLaneID != c.lane {
+				t.Fatalf("request's coordinator = %v, want %q", req.CoordinatorLaneID, c.lane)
+			}
+		})
+	}
+
+	// Without the project's coordinator, a stream's worker still asks its stream's coordinator, and a worker without
+	// a stream asks the owner: a stream's coordinator is never the project's.
+	if _, _, err := r.st.EndSession(r.ctx(), project.LaneID, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		asker store.Session
+		to    string
+	}{
+		{r.launchedIn(m, p.ID, store.RoleWorker, billingCoord.LaneID, billing.ID), "coordinator:shop/billing"},
+		{r.launchedIn(m, p.ID, store.RoleWorker, billingCoord.LaneID, web.ID), "owner"},
+		{r.launched(m, p.ID, store.RoleWorker, billingCoord.LaneID), "owner"},
+	} {
+		if got, err := m.ask(m.from(c.asker), ask("Which store?")); err != nil || got.To != c.to {
+			t.Errorf("ask = %+v, %v; want to %s", got, err, c.to)
+		}
+	}
+}

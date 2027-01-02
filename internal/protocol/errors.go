@@ -190,6 +190,11 @@ type ErrorDetail struct {
 type LaunchBlock struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Until is when a budget guard hold ends, in epoch milliseconds: the window's reset, the time its use is back on
+	// pace, or the next midnight; ResetsAt is the reset of the window that holds it (coordinators.md, "Budget
+	// guard"). Both are 0 for every other block, and ResetsAt for the daily spend cap.
+	Until    int64 `json:"until,omitempty"`
+	ResetsAt int64 `json:"resets_at,omitempty"`
 }
 
 // The codes of a LaunchBlock. memory_low, memory_pressure, disk_low and tmux_missing are also the reasons atcd gives
@@ -205,6 +210,9 @@ const (
 	BlockWorkerCap      = "worker_cap"
 	BlockNotAllowed     = "machine_not_allowed"
 	BlockLabdOutdated   = "labd_outdated"
+	// BlockSubscriptionPace and BlockDailySpendCap are the budget guard's holds of a coordinator's launch.
+	BlockSubscriptionPace = "subscription_pace"
+	BlockDailySpendCap    = "daily_spend_cap"
 )
 
 // Blocked is the launch_blocked refusal of an owner's launch: the blocks, and whether override: true launches over

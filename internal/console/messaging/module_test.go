@@ -1194,3 +1194,32 @@ func TestTheSenderIsNamedByHandleOnceEveryLabdKnowsHandles(t *testing.T) {
 		t.Errorf("once every atcd names handles: %+v", got)
 	}
 }
+
+// Each session of the directory carries its newest snapshot's context in percent and in tokens, which a coordinator
+// reads to compact a worker or decide whether to give it its next task; a session with no snapshot carries neither.
+func TestDirectoryCarriesContextUse(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	full, fresh := r.claude(alpha, "full"), r.claude(alpha, "fresh")
+	used, window, pct := int64(120000), int64(200000), 60.0
+	if _, err := r.st.RecordSessionUsage(r.ctx(), store.SessionUsage{
+		LaneID: full.LaneID, Generation: full.Generation, TakenAt: r.clock.Now().UnixMilli(), Provider: full.Provider,
+		MachineID: alpha.id, Source: protocol.UsageSourceTranscript, ContextUsedTokens: &used, ContextWindowTokens: &window, ContextPct: &pct,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := alpha.client.Directory(r.ctx(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]protocol.DirectorySession{}
+	for _, s := range dir.Sessions {
+		by[s.LaneID] = s
+	}
+	if got := by[full.LaneID]; got.ContextUsedTokens == nil || *got.ContextUsedTokens != used || got.ContextPct == nil || *got.ContextPct != pct {
+		t.Errorf("full = %v tokens, %v%%", got.ContextUsedTokens, got.ContextPct)
+	}
+	if got := by[fresh.LaneID]; got.ContextUsedTokens != nil || got.ContextPct != nil {
+		t.Errorf("fresh = %v tokens, %v%%", got.ContextUsedTokens, got.ContextPct)
+	}
+}
