@@ -166,7 +166,7 @@ Paused and hands-off do not refuse an answer or an escalation; the answer's mess
 
 **Cancel** (the asker): the shape; the caller (the owner at a shell `403 forbidden`); the request exists (`404 not_found`) and the caller is its asker (`403 forbidden`); it is open (`409 request_closed`). Then one transaction: the update, the coordinator's notice when it was `at_coordinator`, and `request.canceled`. `200 {"request_id", "state": "canceled"}`.
 
-**The owner's answer** (`POST /v1/requests/{id}/answer`, the browser only): the owner's session and the Origin ([security.md](./security.md#sign-in-and-sessions)); the shape (`400 invalid`); the request exists (`404 not_found`) and is open (`409 request_closed`); the option matches (`400 invalid`). The owner may answer a request in either open state: one `at_owner`, and one still `at_coordinator`, which the owner sees under "Waiting on coordinators" and may settle in the coordinator's place (the coordinator then gets the copy of the answer). No route, `atc` command or MCP tool answers a request as the owner outside the browser.
+**The owner's answer** (`POST /v1/requests/{id}/answer`, the browser only): the owner's session and the Origin ([security.md](./security.md#sign-in-and-sessions)); the shape (`400 invalid`: an `option` or a `choice`, not both; `choice` is `approve` or `deny`; `source` is absent or `notification`); with `source: "notification"`, the `notification_actions` setting is on (`403 forbidden`); the request exists (`404 not_found`) and is open (`409 request_closed`); the option matches (`400 invalid`), or, for a `choice`, the request is of kind `approval` and its two options map to approve and deny (`400 invalid` otherwise), and the choice names the option that maps ([notifications.md](./notifications.md#answering-from-an-alert)). A Web Push alert's Approve and Deny buttons send a `choice` with `source: "notification"`; the Approvals page and the Work page send an `option`. The owner may answer a request in either open state: one `at_owner`, and one still `at_coordinator`, which the owner sees under "Waiting on coordinators" and may settle in the coordinator's place (the coordinator then gets the copy of the answer). No route, `atc` command or MCP tool answers a request as the owner outside the browser.
 
 ## Limits
 
@@ -207,7 +207,7 @@ The owner's routes (`internal/console/requests`, [console-api.md](./console-api.
 |---|---|
 | `GET /v1/requests` | `{"requests": [...], "at_owner": N, "at_coordinator": N, "next": "<cursor>"}`, oldest first. `state`: `open` (the default: `at_owner` and `at_coordinator`), one state, or `all`; `closed_since` (epoch milliseconds) adds the requests closed since then, which "Show decided" asks for the last 7 days; `project`, `lane` (the asker, a lane ID or a handle), `kind`, `limit` (100 by default, at most 1000) and `cursor` filter and page. `at_owner` is what the Approvals badge adds to the pending approvals |
 | `GET /v1/requests/{id}` | `{"request": ...}` |
-| `POST /v1/requests/{id}/answer` | `{"option", "comment"}`: `200 {"request"}`. `400 invalid`, `404 not_found`, `409 request_closed` |
+| `POST /v1/requests/{id}/answer` | `{"option", "comment"}`, or `{"choice", "source"}` from an alert's button: `200 {"request"}`. `400 invalid`, `403 forbidden` (an alert's answer while `notification_actions` is off), `404 not_found`, `409 request_closed` |
 
 A request in JSON is its row, with `item` when it names one, and with `asker` and `coordinator` as parties (a session's handle, best address, provider, machine and `ended` when not live, as a message's parties are, [console-api.md](./console-api.md#messages)), `project` (the slug, or absent), `options` (the labels), `answer` (`{"option", "index", "comment", "by": "owner"|<party>, "at"}`, when answered), `escalation` (`{"by": "system"|<party>, "reason", "reason_text", "note", "at"}`, when escalated; `reason_text` is the console's sentence for its own escalations), `cancel_reason`, and `attachments`, the request's own files, each with `url` and, for HTML, `artifact_url`.
 
@@ -292,7 +292,7 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 |---|---|---|
 | `request.created` | session (the asker) | `kind`, `asker_lane_id`, `project_id`, `to` (`coordinator` or `owner`), `coordinator_lane_id`, `option_count`, `question_bytes`, `detail_bytes`, `item_bytes` (when it names an item; never the item), `attachments` (each `id`, `media_type`, `size_bytes`; never a file name or a path), `expires_at`, `redacted` |
 | `request.escalated` | session (the coordinator), or system | `reason` (`coordinator`, `coordinator_ended`, `coordinator_changed`, `undelivered`), `note_bytes` |
-| `request.answered` | owner, or session (the coordinator) | `option_index`, `comment_bytes`, `from_state` (`at_coordinator` or `at_owner`) |
+| `request.answered` | owner, or session (the coordinator) | `option_index`, `comment_bytes`, `from_state` (`at_coordinator` or `at_owner`), and `source: "notification"` for the owner's answer from an alert's button |
 | `request.expired` | system | `from_state` |
 | `request.canceled` | session (the asker), or system | `reason` (`asker`, `asker_ended`), `from_state` |
 
