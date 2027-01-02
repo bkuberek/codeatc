@@ -616,7 +616,7 @@ func (r *commandRun) geometry(what string) {
 }
 
 // pageSettled waits for the Sessions page to hold what the console holds: a banner for the messages that wait for the owner's answer
-// and one for the launches that wait for approval (not rendered while the radar shows, where Needs attention lists them as the
+// and ones for the launches and requests that wait for approval (not rendered while the radar shows, where Needs attention lists them as the
 // owner's rows), and the count of unread messages in the navigation. What it waits for is what the console holds, so nothing
 // arrives between a press and its release: a press on a control of a frame that moves does not click.
 func (r *commandRun) pageSettled() {
@@ -627,12 +627,19 @@ func (r *commandRun) pageSettled() {
 		Approvals []json.RawMessage `json:"approvals"`
 	}
 	r.w.get("/v1/approvals?state=pending", &approvals)
+	var requests struct {
+		AtOwner int `json:"at_owner"`
+	}
+	r.w.get("/v1/requests?limit=1", &requests)
 	banners := []string{}
 	if n := inbox.Awaiting; n > 0 {
 		banners = append(banners, fmt.Sprintf("%d %s for your answer.", n, map[bool]string{true: "message waits", false: "messages wait"}[n == 1]))
 	}
 	if n := len(approvals.Approvals); n > 0 {
 		banners = append(banners, fmt.Sprintf("%d %s for your approval.", n, map[bool]string{true: "launch waits", false: "launches wait"}[n == 1]))
+	}
+	if n := requests.AtOwner; n > 0 {
+		banners = append(banners, fmt.Sprintf("%d %s for your answer.", n, map[bool]string{true: "request waits", false: "requests wait"}[n == 1]))
 	}
 	want, err := json.Marshal(banners)
 	if err != nil {

@@ -878,8 +878,8 @@
       reload: load,
       // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner,
       // and the windows the budget guard flags.
-      setNotices: function (awaiting, approvals, alerts) {
-        ownerRows = root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts));
+      setNotices: function (awaiting, approvals, requests, alerts) {
+        ownerRows = root.LabRadar.inboxRows(awaiting, approvals, requests).concat(root.LabRadar.guardRows(alerts));
         if (radar) radar.setOwnerItems(ownerRows);
       },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
@@ -893,7 +893,7 @@
   // windows the guard flags change (console-api.md, "The radar").
   function noticeWatches(guardOn) {
     return [
-      { types: ['message.', 'approval.'], every: 30000 },
+      { types: ['message.', 'approval.', 'request.'], every: 30000 },
       { types: ['usage.window'], match: function () { return guardOn(); } },
     ];
   }
@@ -913,19 +913,20 @@
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 
-    function drawNotices(awaiting, approvals, alerts) {
+    function drawNotices(awaiting, approvals, requests, alerts) {
       U.clear(notices);
-      root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
-      sessionsList.setNotices(awaiting, approvals, alerts);
+      root.LabRadar.inboxRows(awaiting, approvals, requests).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
+      sessionsList.setNotices(awaiting, approvals, requests, alerts);
     }
     var guardOn = false;
     function loadNotices() {
       return Promise.all([
         API.inbox(1).then(function (r) { return r.awaiting || 0; }, function () { return 0; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
+        API.requests({ limit: 1 }).then(function (r) { return r.at_owner || 0; }, function () { return 0; }),
         // The windows the budget guard flags (coordinators.md, "Budget guard"): none while every guard is off.
         API.budgetGuard().then(function (r) { guardOn = !!r.pace_guard; return r.alerts || []; }, function () { return []; }),
-      ]).then(function (r) { drawNotices(r[0], r[1], r[2]); });
+      ]).then(function (r) { drawNotices(r[0], r[1], r[2], r[3]); });
     }
     loadNotices();
     var watches = noticeWatches(function () { return guardOn; });
