@@ -71,3 +71,17 @@ Merged the notification actions from main, preserving both runtime settings and 
 - All 606 JavaScript tests passed. Lint passed with zero issues; hygiene passed with the private denylist.
 - The approvals page, Approvals navigation and both notification-action browser tests passed on both database backends in full Chrome. The approvals page and notification-action browser tests each passed 20 consecutive loaded runs with `-race` on both backends.
 - Every new or changed Go regression test passed 20 consecutive loaded runs with `-race` on SQLite and Postgres, including the concurrent decision-handler/supervisor notice test, the pending-push dispatch test, the settings rollback test and the migration backfill test.
+
+### Atomic outcome notice settlement
+
+The decision handler and supervisor can settle the same approval concurrently. Claiming its outcome before writing the notice let a decision return while the winning supervisor still owed its message, and a crash in between lost the notice permanently.
+
+Settlement now claims the approval and inserts the coordinator's outcome notice in one store transaction, using the existing system sender sequence. A missing requester or a requester that is no longer live commits only the claim. A failed notice write rolls back the claim; a competing caller that changes no row inserts nothing. The winner pokes delivery after commit. The existing watch poll reads persisted desired state again, recovering a lost poke.
+
+A deterministic regression holds the decision handler after its snapshot, lets the supervisor win, and holds the supervisor immediately after commit before its delivery poke. It asserts that the claimed approval and exactly one notice are already visible, then releases both callers and verifies another supervisor pass writes no duplicate. The immediate decision tests wait for one notice and check again after supervisor work, with no fixed sleep.
+
+Validation of atomic settlement:
+
+- All seven packages passed with race detection on SQLite and Postgres 16 in tmpfs: store, console, coordinators, requests, notifications, messaging and integration. The coordinator package passed again after the final test edits on both backends.
+- All five outcome tests passed 50 consecutive runs each on each backend with race detection, six busy loops pinned to two cores (500 passing executions total): the three reported failures, the existing concurrent settlement test and the new supervisor-winner regression. No skips or race reports.
+- Lint passed with zero issues, including browser-tag compilation. No web code or browser tests changed; the existing browser fixture correction is retained.

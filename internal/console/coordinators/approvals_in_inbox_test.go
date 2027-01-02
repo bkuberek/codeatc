@@ -13,6 +13,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // X172: a launch approval shows on the Approvals page and has no message in the owner's inbox unless the
@@ -64,8 +65,12 @@ func TestASupervisedLaunchHasNoInboxMessageByDefault(t *testing.T) {
 		}
 		return n
 	}
-	if told() != 1 {
+	if !testwait.Until(5*time.Second, time.Millisecond, func() bool { return told() == 1 }) {
 		t.Fatalf("the coordinator was told %d times", told())
+	}
+	coordinators.SuperviseAll(t.Context(), r.coord)
+	if told() != 1 {
+		t.Fatalf("after another settlement the coordinator was told %d times", told())
 	}
 	if owed, err := r.st.ApprovalsAwaitingNotice(t.Context(), 10); err != nil || len(owed) != 0 {
 		t.Fatalf("a notice is still owed: %+v, %v", owed, err)
@@ -102,16 +107,34 @@ func TestTurningTheSettingOffSettlesAnApprovalsInboxMessage(t *testing.T) {
 	if got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/deny", nil); got.status != http.StatusOK {
 		t.Fatalf("deny = %d %s", got.status, got.body)
 	}
+	if !testwait.Until(5*time.Second, time.Millisecond, func() bool {
+		open, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, om := range open {
+			if strings.Contains(om.Body, "(approval "+reply.ApprovalID+"): denied by the owner") {
+				count++
+			}
+		}
+		return count == 1
+	}) {
+		t.Fatal("the coordinator was not told exactly once")
+	}
+	coordinators.SuperviseAll(t.Context(), r.coord)
 	open, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	count := 0
 	for _, om := range open {
-		found = found || strings.Contains(om.Body, "(approval "+reply.ApprovalID+"): denied by the owner")
+		if strings.Contains(om.Body, "(approval "+reply.ApprovalID+"): denied by the owner") {
+			count++
+		}
 	}
-	if !found {
-		t.Fatal("the coordinator was not told of the decision of an approval whose copy was hidden")
+	if count != 1 {
+		t.Fatalf("outcome notices = %d, want 1", count)
 	}
 }
 
@@ -170,4 +193,82 @@ func TestConcurrentDecisionAndSupervisorSendOneApprovalNotice(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("outcome notices = %d, want 1", count)
 	}
+}
+
+// The handler holds its snapshot while the supervisor commits, then pauses before its delivery poke.
+func TestSupervisorApprovalNoticeIsVisibleWhenClaimCommits(t *testing.T) {
+	var armed atomic.Bool
+	var reads atomic.Int32
+	handlerRead := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	committed := make(chan struct{})
+	releaseWinner := make(chan struct{})
+	var handlerOnce, winnerOnce sync.Once
+	unblockHandler := func() { handlerOnce.Do(func() { close(releaseHandler) }) }
+	unblockWinner := func() { winnerOnce.Do(func() { close(releaseWinner) }) }
+	r := newRig(t, coordinators.WithTick(time.Hour), coordinators.WithNoticesRead(func() {
+		if armed.Load() && reads.Add(1) == 1 {
+			close(handlerRead)
+			<-releaseHandler
+		}
+	}), coordinators.WithNoticeCommitted(func() {
+		if armed.Load() {
+			close(committed)
+			<-releaseWinner
+		}
+	}))
+	coordinators.StopSupervisor(r.coord)
+	t.Cleanup(unblockWinner)
+	t.Cleanup(unblockHandler)
+	alpha, _ := r.machine("alpha"), r.machine("beta")
+	p := r.project(map[string]any{"slug": "example", "name": "Example", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "supervised"})
+	coord := r.coordinator(alpha, p.ID)
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "beta", Provider: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	handler := make(chan answer, 1)
+	go func() { handler <- r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/deny", nil) }()
+	wait := func(ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatal("settlement did not reach the barrier")
+		}
+	}
+	wait(handlerRead)
+	done := make(chan struct{})
+	go func() { defer close(done); coordinators.SuperviseAll(context.Background(), r.coord) }()
+	wait(committed)
+	assertNotice := func() {
+		t.Helper()
+		messages, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, msg := range messages {
+			if strings.Contains(msg.Body, "(approval "+reply.ApprovalID+"): denied by the owner") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("committed outcome notices = %d, want 1", count)
+		}
+		if owed, err := r.st.ApprovalsAwaitingNotice(t.Context(), 10); err != nil || len(owed) != 0 {
+			t.Fatalf("claim not committed: %+v, %v", owed, err)
+		}
+	}
+	assertNotice()
+	unblockHandler()
+	if got := <-handler; got.status != http.StatusOK {
+		t.Fatalf("deny = %d %s", got.status, got.body)
+	}
+	assertNotice()
+	unblockWinner()
+	wait(done)
+	coordinators.SuperviseAll(t.Context(), r.coord)
+	assertNotice()
 }

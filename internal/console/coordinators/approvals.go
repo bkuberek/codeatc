@@ -469,34 +469,46 @@ func (m *Module) settleNotices(ctx context.Context) {
 			}
 			continue
 		}
-		noticed, err := m.st.MarkApprovalNoticed(ctx, a.ID)
-		if err != nil {
-			if ctx.Err() == nil {
-				m.log.Warn("an approval's notice could not be recorded", "approval", a.ID, "error", err)
+		wrote := false
+		err := m.st.InTx(context.WithoutCancel(ctx), func(ctx context.Context, tx *store.Tx) error {
+			wrote = false
+			noticed, err := tx.MarkApprovalNoticed(ctx, a.ID)
+			if err != nil || !noticed || a.RequestedByLaneID == nil {
+				return err
 			}
+			coordinator, err := tx.GetSession(ctx, *a.RequestedByLaneID)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil || !coordinator.Live() {
+				return err
+			}
+			wrote = true
+			what := "launch"
+			if a.Kind == store.ApprovalKindRelaunch {
+				what = "relaunch"
+			}
+			// A grant needs nothing of the coordinator: the console has launched or queued the launch itself. A denial or an
+			// expiry leaves the work to it, so it wakes; a cancellation follows a switch, whose own notice wakes it.
+			class := store.ClassWake
+			switch a.State {
+			case store.ApprovalApproved:
+				class = store.DigestApprovalGranted
+			case store.ApprovalCanceled:
+				class = store.DigestCancellation
+			}
+			return writeNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID, ToGeneration: &coordinator.Generation, Class: class}, fmt.Sprintf("Your %s request %s (approval %s): %s", what, a.LaunchID, a.ID, outcome))
+		})
+		if err != nil {
+			m.log.Warn("an approval's notice could not be recorded", "approval", a.ID, "error", err)
 			continue
 		}
-		if !noticed || a.RequestedByLaneID == nil {
-			continue
+		if wrote {
+			if m.noticeCommitted != nil {
+				m.noticeCommitted()
+			}
+			m.hub.Poke()
 		}
-		coordinator, err := m.st.GetSession(ctx, *a.RequestedByLaneID)
-		if err != nil || !coordinator.Live() {
-			continue
-		}
-		what := "launch"
-		if a.Kind == store.ApprovalKindRelaunch {
-			what = "relaunch"
-		}
-		// A grant needs nothing of the coordinator: the console has launched or queued the launch itself. A denial or an
-		// expiry leaves the work to it, so it wakes; a cancellation follows a switch, whose own notice wakes it.
-		class := store.ClassWake
-		switch a.State {
-		case store.ApprovalApproved:
-			class = store.DigestApprovalGranted
-		case store.ApprovalCanceled:
-			class = store.DigestCancellation
-		}
-		m.notifyLaneAs(ctx, coordinator, class, fmt.Sprintf("Your %s request %s (approval %s): %s", what, a.LaunchID, a.ID, outcome))
 	}
 }
 

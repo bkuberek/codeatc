@@ -144,3 +144,5 @@ func ArmCommandTimer(m *Module) {
 
 // WithNoticesRead holds a settlement pass after it reads its approval snapshot.
 func WithNoticesRead(f func()) Option { return func(m *Module) { m.noticesRead = f } }
+
+func WithNoticeCommitted(f func()) Option { return func(m *Module) { m.noticeCommitted = f } }
