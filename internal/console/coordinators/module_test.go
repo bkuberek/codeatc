@@ -668,6 +668,7 @@ func TestTheProjectViewListsTheCheckouts(t *testing.T) {
 // A supervised project's launch waits for the owner, who approves it from the inbox; the coordinator is told.
 func TestSupervisedLaunchWaitsForApproval(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, _ := r.machine("alpha"), r.machine("beta")
 	p := r.project(map[string]any{"slug": "vega", "name": "Vega", "repositories": []map[string]any{{"repo_url": "https://github.com/example/vega"}}, "autonomy": "supervised"})
 	coord := r.coordinator(alpha, p.ID)
@@ -704,9 +705,23 @@ func TestSupervisedLaunchWaitsForApproval(t *testing.T) {
 	if inbox, _ = r.st.GetMessage(t.Context(), reply.ApprovalID); inbox.State != store.MsgReplied {
 		t.Errorf("the inbox message is %s, want replied", inbox.State)
 	}
-	toCoordinator, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
-	if err != nil || len(toCoordinator) == 0 || !strings.Contains(toCoordinator[len(toCoordinator)-1].Body, "approved") {
-		t.Errorf("the coordinator was not told: %+v, %v", toCoordinator, err)
+	told := func() int {
+		toCoordinator, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, msg := range toCoordinator {
+			if strings.Contains(msg.Body, "(approval "+reply.ApprovalID+"): approved") {
+				count++
+			}
+		}
+		return count
+	}
+	eventually(t, "the coordinator's approval notice", func() bool { return told() == 1 })
+	r.sweeps(2)
+	if count := told(); count != 1 {
+		t.Fatalf("the coordinator was told %d times", count)
 	}
 
 	// A repeat of the request answers the launch the approval made.

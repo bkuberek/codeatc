@@ -67,7 +67,11 @@ func TestARadarPressSurvivesARedraw(t *testing.T) {
 		for _, button := range []string{"full-screen", "filters", "attention"} {
 			t.Run(page.name+"-"+button, func(t *testing.T) {
 				if button == "attention" && page.name == "sessions" {
-					// The Inbox row needs a message that waits for the owner: a request of a session, as an ask through labd would store it.
+					// The Inbox row needs a message that waits for the owner: a request of a session, as an ask through labd would store it,
+					// with the setting that puts a request's message in the Inbox on.
+					if _, err := w.st.ChangeSettings(t.Context(), map[string]any{store.SettingApprovalsInInbox: true}, "owner", nil); err != nil {
+						t.Fatal(err)
+					}
 					sessions, err := w.st.ListSessions(t.Context(), store.SessionFilter{})
 					if err != nil || len(sessions) == 0 {
 						t.Fatalf("the sessions = %v, %v", sessions, err)
