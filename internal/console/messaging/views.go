@@ -28,6 +28,8 @@ type Party struct {
 // MessageView is a message as the owner's browser reads it (console-api.md, "Messages"). Times are epoch
 // milliseconds.
 type MessageView struct {
+	Project     string `json:"project,omitempty"`
+	Item        string `json:"item,omitempty"`
 	ID          string `json:"id"`
 	ThreadID    string `json:"thread_id"`
 	ReplyTo     string `json:"reply_to,omitempty"`
@@ -171,6 +173,22 @@ func (v *viewer) view(m store.Message) (MessageView, error) {
 		ID: m.ID, ThreadID: m.ThreadID, Address: m.Address, From: from, To: to, Kind: m.Kind, Body: m.Body, State: m.State,
 		CreatedAt: m.CreatedAt, StaleAt: m.StaleAt, UpdatedAt: m.UpdatedAt,
 		Stale: m.ToLaneID != nil && v.now >= m.StaleAt && (m.State == store.MsgQueued || m.State == store.MsgAtWorker || m.State == store.MsgHandedOff),
+	}
+	lane := m.FromID
+	if m.FromKind != store.FromSession && m.ToLaneID != nil {
+		lane = *m.ToLaneID
+	}
+	if m.FromKind == store.FromSession || m.ToLaneID != nil {
+		session, err := v.session(lane)
+		if err != nil {
+			return MessageView{}, err
+		}
+		if session != nil {
+			out.Project = v.book.projectSlug(*session)
+		}
+	}
+	if m.Item != nil {
+		out.Item = *m.Item
 	}
 	if m.ToLaneID != nil {
 		out.ExpiresAt = m.ExpiresAt
@@ -462,7 +480,10 @@ func (m *Module) postInboxRead(w http.ResponseWriter, r *http.Request, _ console
 // filterOf reads the filter of the inbox and the threads: project (an ID or a slug), lane, and unread=1.
 func (m *Module) filterOf(r *http.Request) (store.MessageFilter, error) {
 	q := r.URL.Query()
-	f := store.MessageFilter{LaneID: q.Get("lane"), Unread: q.Get("unread") == "1" || q.Get("unread") == "true"}
+	if err := protocol.CheckRequestItem(q.Get("item")); err != nil {
+		return store.MessageFilter{}, err
+	}
+	f := store.MessageFilter{Item: q.Get("item"), LaneID: q.Get("lane"), Unread: q.Get("unread") == "1" || q.Get("unread") == "true"}
 	if f.LaneID != "" && !protocol.ValidULID(f.LaneID) {
 		return f, protocol.Invalid("lane is a lane ID")
 	}

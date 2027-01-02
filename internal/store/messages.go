@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // Message states, kinds, reasons and routes from the messages table.
@@ -85,6 +87,7 @@ var (
 
 // Message is one row of messages: one recipient of one message.
 type Message struct {
+	Item         *string `db:"item"`
 	ID           string  `db:"id"`
 	Envelope     int     `db:"envelope"`
 	Address      string  `db:"address"`
@@ -132,10 +135,11 @@ const (
 
 const messageCols = `id, envelope, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, reason,
-  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind, digest_class, digest_id`
+  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind, digest_class, digest_id, item`
 
 // NewMessage is a message to store for one recipient.
 type NewMessage struct {
+	Item         string
 	ID           string // client-generated ULID; generated when empty
 	Address      string // as the sender wrote it
 	BroadcastID  string // shared by the rows of one project broadcast
@@ -189,6 +193,9 @@ func (q *Queries) CreateMessage(ctx context.Context, m NewMessage) (Message, boo
 }
 
 func validateNewMessage(m NewMessage) error {
+	if err := protocol.CheckRequestItem(m.Item); err != nil {
+		return invalid("%s", err)
+	}
 	switch {
 	case len(m.Body) < 1 || len(m.Body) > MaxBodyBytes:
 		return invalid("message body must be 1 to %d bytes", MaxBodyBytes)
@@ -237,13 +244,13 @@ func (q *Queries) createMessage(ctx context.Context, m NewMessage) (Message, boo
 	rows, err := q.db.Query(ctx, `
 INSERT INTO messages (id, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, updated_at, request_id,
-  schedule_id, about_lane_id, notice_kind, digest_class)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22, $23)
+  schedule_id, about_lane_id, notice_kind, digest_class, item)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22, $23, $24)
 ON CONFLICT DO NOTHING
 RETURNING `+messageCols,
 		id, m.Address, nullString(m.BroadcastID), nullString(m.ToLaneID), m.ToGeneration, thread, m.FromKind,
 		m.FromID, m.SenderSeq, nullString(m.ReplyTo), m.Kind, m.Body, now, stale, expires, m.ReplyBy,
-		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind, nullString(digestClass))
+		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind, nullString(digestClass), nullString(m.Item))
 	if err != nil {
 		return Message{}, false, fmt.Errorf("store: create message: %w", mapErr(err))
 	}
@@ -349,7 +356,7 @@ func messageEventData(m Message) map[string]any {
 		"kind": m.Kind, "created_at": m.CreatedAt, "stale_at": m.StaleAt, "expires_at": m.ExpiresAt,
 		"reply_by": m.ReplyBy, "state": m.State, "reason": m.Reason, "delivered_via": m.DeliveredVia,
 		"updated_at": m.UpdatedAt, "request_id": m.RequestID, "schedule_id": m.ScheduleID, "about_lane_id": m.AboutLaneID, "notice_kind": m.NoticeKind,
-		"digest_class": m.DigestClass, "digest_id": m.DigestID,
+		"item": m.Item, "digest_class": m.DigestClass, "digest_id": m.DigestID,
 	}
 }
 

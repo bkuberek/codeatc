@@ -188,9 +188,13 @@ func outgoing(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBo
 			kind = protocol.MessageAnswer
 		}
 	}
+	item := in.Item
+	if item == "" && from.session != nil && from.session.Role != store.RoleCoordinator && from.session.WorkAt != nil && from.session.IssueRef != nil {
+		item = *from.session.IssueRef
+	}
 	stale, expires := lifetime(tx.Now().UnixMilli(), in.ExpiresInMs)
 	return store.NewMessage{
-		ID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
+		Item: item, ID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
 		Body: body, StaleAt: stale, ExpiresAt: expires, Actor: from.actor(), ScheduleID: from.scheduleID,
 	}, nil
 }
