@@ -45,6 +45,9 @@ const (
 	// SettingProjectWorkerCapMax is the most workers a project may allow: the ceiling of a new max_workers of a project
 	// or a stream (data-model.md, "Projects"). It bounds nothing a launch reads.
 	SettingProjectWorkerCapMax = "project_worker_cap_max"
+	// SettingNotificationActions puts Approve and Deny on the Web Push alert of one pending approval or one
+	// approve-or-deny owner request, and lets the service worker answer it (notifications.md, "Answering from an alert").
+	SettingNotificationActions = "notification_actions"
 	// SettingShowProjectSpend shows each project's API-equivalent spend of the last 7 days on its card of the Projects list
 	// (console-api.md, "The Projects list"); off, the cards show none, for an owner on flat subscriptions.
 	SettingShowProjectSpend = "show_project_spend"
@@ -57,6 +60,7 @@ var RuntimeSettingKeys = []string{
 	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes,
 	SettingProjectWorkerCapMax,
+	SettingNotificationActions,
 	SettingShowProjectSpend,
 }
 
@@ -131,6 +135,9 @@ type Settings struct {
 	// ProjectWorkerCapMax is the most workers a project, or a stream of one, may allow: a new max_workers above it is
 	// refused, and a stored one above it stays.
 	ProjectWorkerCapMax int
+	// NotificationActions puts Approve and Deny on the Web Push alert of one approval or approve-or-deny request, and
+	// lets the owner answer from it.
+	NotificationActions bool
 	// ShowProjectSpend shows the week's API-equivalent spend on the cards of the Projects list.
 	ShowProjectSpend bool
 }
@@ -139,7 +146,7 @@ type Settings struct {
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
 	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
-		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax, ShowProjectSpend: true}
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax, NotificationActions: true, ShowProjectSpend: true}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -663,7 +670,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
 			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
 		}
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingShowProjectSpend:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingNotificationActions, SettingShowProjectSpend:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -723,7 +730,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingShowProjectSpend:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingNotificationActions, SettingShowProjectSpend:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -806,6 +813,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.ProjectWorkerCapMax = def.ProjectWorkerCapMax
 		if v != nil {
 			s.ProjectWorkerCapMax = v.(int)
+		}
+	case SettingNotificationActions:
+		s.NotificationActions = def.NotificationActions
+		if v != nil {
+			s.NotificationActions = v.(bool)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""
