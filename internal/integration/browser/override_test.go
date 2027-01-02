@@ -235,11 +235,11 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Older messages';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
 		t.Fatalf("Older messages: %s", got)
 	}
-	// 62: the 60 questions, the notice, and the seeded request's message.
-	checkPoll(bctx, t, `document.querySelectorAll('article.message').length === 62`)
+	// 61: the 60 questions and the notice; the seeded request stays on the Approvals page (approvals_in_inbox is off by default).
+	checkPoll(bctx, t, `document.querySelectorAll('article.message').length === 61`)
 
-	if got := eval(count); got != "62" {
-		t.Fatalf("after Older messages the inbox holds %s messages, want 62", got)
+	if got := eval(count); got != "61" {
+		t.Fatalf("after Older messages the inbox holds %s messages, want 61", got)
 	}
 	// A refresh of the view (here after "Mark all read"; a live event and the fallback timer call the same load)
 	// reads again as many messages as it has loaded, so the older page stays (it showed the first 50 only before).
@@ -253,8 +253,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	checkPoll(bctx, t, `!/ new\)/.test(document.querySelector('.page-head h1').textContent)`, reads+` > window.inboxReadMark`)
 	refreshed := inboxReadSince(w, mark)
 
-	if got := eval(count); !refreshed || got != "62" {
-		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 62", got, refreshed)
+	if got := eval(count); !refreshed || got != "61" {
+		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 61", got, refreshed)
 	}
 	// Dismiss far down the list keeps the page where it was: the list is rebuilt in place, not from the top. Safari
 	// has no scroll anchoring, which hid this in Chromium: it is turned off here as Safari has it.
@@ -294,8 +294,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if got := eval(`String(!!document.querySelector('article.message[data-kept="yes"]'))`); got != "true" {
 		t.Errorf("after Dismiss the unchanged cards were rebuilt")
 	}
-	if got := eval(count); got != "62" {
-		t.Errorf("after Dismiss the inbox holds %s messages, want 62", got)
+	if got := eval(count); got != "61" {
+		t.Errorf("after Dismiss the inbox holds %s messages, want 61", got)
 	}
 	// Select a card, then Clear: the card is drawn again from the selection, unticked; the same for a card that was
 	// drawn selected and is then unticked before Clear.

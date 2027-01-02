@@ -514,7 +514,7 @@ test('a launch approval shows what the owner approves: machine, provider, model,
   data.requests = [];
   data.approvals = [
     launch({ id: 'L1', request: { provider: 'codex', machine_name: 'beta', model: 'gpt-5.5', effort: 'high', repository: 'example/repo', branch: 'fix/keys', permission_mode: 'acceptEdits', stream: 'billing', issue_ref: 'EX-1' } }),
-    launch({ id: 'L2', expires_at: Date.now() + 3 * H, inherited_stream: 'web', request: { provider: 'claude', machine_name: 'alpha', role: 'reviewer', for_lane: 'worker-1' } }),
+    launch({ id: 'L2', expires_at: Date.now() + 3 * H, request: { provider: 'claude', machine_name: 'alpha', role: 'reviewer', for_lane: 'worker-1', inherited_stream: 'web' } }),
   ];
   const h = load(data);
   const host = open(h, { approval: 'L1' });

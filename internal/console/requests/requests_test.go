@@ -379,6 +379,7 @@ func TestRedactionAndTheSizeAfterIt(t *testing.T) {
 
 func TestInboxRulesOfAnOpenRequestsMessage(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	tm := newTeam(r)
 	asked, err := tm.m.ask(tm.m.from(tm.coordinator), ask("Which store?"))
 	if err != nil {
@@ -476,6 +477,7 @@ func TestTheArtifactRoute(t *testing.T) {
 // request is then answered as before, its asker and coordinator are told, and the outcome settles the message.
 func TestAReplyToAnOpenRequestsMessageLeavesItToTheRequest(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	tm := newTeam(r)
 	asked, err := tm.m.ask(tm.m.from(tm.coordinator), ask("Which store?"))
 	if err != nil {

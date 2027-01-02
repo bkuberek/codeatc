@@ -106,7 +106,7 @@ func TestACoordinatorsLaunchOptionsStayInItsProject(t *testing.T) {
 		t.Errorf("an atcd without launch_options: %v", err)
 	}
 
-	// A supervised project's approval carries the options, and its inbox message names them.
+	// A supervised project's approval carries the options for the Approvals card, with copies off.
 	if got := r.do(http.MethodPatch, "/v1/projects/lyra", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
 		t.Fatalf("supervised = %d %s", got.status, got.body)
 	}
@@ -120,10 +120,7 @@ func TestACoordinatorsLaunchOptionsStayInItsProject(t *testing.T) {
 	if err != nil || json.Unmarshal(a.Request, &asked) != nil || len(asked.AddDirs) != 1 || asked.AddDirs[0] != "/srv/lyra/site" || asked.CodexConfig["project_root_markers"] == nil {
 		t.Fatalf("approval request = %s, %v", a.Request, err)
 	}
-	inbox, _ := r.st.GetMessage(t.Context(), reply.ApprovalID)
-	if !strings.Contains(inbox.Body, "extra directories /srv/lyra/site") || !strings.Contains(inbox.Body, `project_root_markers=[".git","go.mod"]`) {
-		t.Errorf("inbox = %s", inbox.Body)
-	}
+
 	got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", nil)
 	var decided struct {
 		LaneID string `json:"lane_id"`
@@ -254,6 +251,7 @@ func TestLabRelaunch(t *testing.T) {
 // generation; one whose lane was relaunched in between is canceled.
 func TestASupervisedRelaunchWaitsForTheOwner(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, beta := r.machine("alpha"), r.machine("beta")
 	beta.upgrade()
 	p := r.project(map[string]any{"slug": "vega", "name": "Vega", "repositories": []map[string]any{{"repo_url": "https://github.com/example/vega"}},

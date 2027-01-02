@@ -367,21 +367,28 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 		}
 	}
 	if err == nil && active && (j.Kind == "request" || j.Kind == "approval") {
+		// Reading the inbox message of an approval or a request ends its push. With approvals_in_inbox off the request
+		// has no such message (owner_message_id is empty), and the push stays until it is decided. A hidden copy
+		// clears the inbox badge without recording owner attention; its automatic read must not suppress the push.
 		messageID := j.SourceID
 		if j.Kind == "request" {
 			r, e := q.GetRequest(ctx, j.SourceID)
 			if e != nil {
 				return "", "", false, e
 			}
+			messageID = ""
 			if r.OwnerMessageID != nil {
 				messageID = *r.OwnerMessageID
 			}
 		}
-		message, e := q.GetMessage(ctx, messageID)
-		if e == nil && message.ReadAt != nil {
-			active = false
-		} else if e != nil && !errors.Is(e, ErrNotFound) {
-			err = e
+		if messageID != "" {
+			message, e := q.GetMessage(ctx, messageID)
+			hidden := message.State == MsgReplied && message.Reply != nil && *message.Reply == approvalCopyReply
+			if e == nil && message.ReadAt != nil && !hidden {
+				active = false
+			} else if e != nil && !errors.Is(e, ErrNotFound) {
+				err = e
+			}
 		}
 	}
 	if errors.Is(err, ErrNotFound) {

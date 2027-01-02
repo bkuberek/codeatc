@@ -407,8 +407,9 @@
   // launchFacts are a launch approval's facts under its question, as today's card had them.
   function launchFacts(e) {
     var a = e.approval || {}, req = a.request || {}, LL = root.LabLaunch;
-    // The stream a role launch inherits from the lane it serves is on the approval (X172), not in its request.
-    var inherited = a.inherited_stream || req.inherited_stream || '';
+    // The stream a role launch inherits from the lane it serves is the display name the console puts in the approval's
+    // request (X172, console-api.md), which the launch's own arguments do not carry.
+    var inherited = req.inherited_stream || '';
     var rows = a.kind === 'relaunch' ? [
       ['Conversation', req.resume ? 'resumed' : 'started fresh'],
       ['Opening prompt', req.prompt === undefined || req.prompt === null ? (req.resume ? 'none' : 'the last task again') : (req.prompt ? U.bytes(req.prompt.length) : 'none')],

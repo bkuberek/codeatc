@@ -241,6 +241,7 @@ func TestALeadCountsOnTheMachineCapAndInTheLaunchRate(t *testing.T) {
 // lead; a launch past the caps makes no approval (coordinators.md, "Leads").
 func TestASupervisedLeadLaunchAsksForApproval(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha := r.machine("alpha")
 	p := roleProject(r, "shop", "supervised", map[string]any{"max_workers": 3, "launches_per_hour": 0})
 	billing := r.stream("shop", map[string]any{"name": "Billing", "paths": []string{"services/api/billing/"}, "lead": "on_demand"})
