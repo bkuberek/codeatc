@@ -1713,62 +1713,10 @@
     return function () { gone = true; sectionScrollVersion += 1; root.cancelAnimationFrame(positionFrame); stop(); if (observer) observer.disconnect(); if (saveObserver) saveObserver.disconnect(); host.style.removeProperty('--settings-save-height'); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
   }
 
+  // projectsView is the Projects list: a card per project, with filters, a search, Refresh work and New project
+  // (project-list.js; console-api.md, "The Projects list").
   function projectsView(host) {
-    var body = h('div', null, UI.loading());
-    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Projects' }),
-      h('div', { class: 'btn-row' },
-        UI.action('button', { class: 'btn', type: 'button', text: 'Refresh work', title: 'Read every project’s tracker once', onclick: function () {
-          UI.run(API.refreshWorkSummaries()).then(function (res) {
-            if (!res) return;
-            UI.toast(res.projects ? 'Reading ' + res.projects + ' trackers…' : 'No project has a tracker to read.');
-            [3000, 10000].forEach(function (ms) { root.setTimeout(load, ms); });
-          });
-        } }),
-        h('button', { class: 'btn primary', type: 'button', text: 'New project', onclick: function () { createDialog().then(function (r) { if (r) load(); }); } }))));
-    host.appendChild(body);
-
-    function load() {
-      return Promise.all([
-        API.projects(),
-        API.sessions({ live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }, function () { return []; }),
-        API.approvals('pending').then(function (r) { return r.approvals || []; }, function () { return []; }),
-        API.workSummaries().then(function (r) { return r.summaries || []; }, function () { return []; }),
-      ]).then(function (r) {
-        var summaries = {};
-        r[3].forEach(function (w) { summaries[w.project_id] = w; });
-        var restore = UI.captureState(host);
-        U.clear(body);
-        var live = {}, workers = {}, pending = {};
-        r[1].forEach(function (s) {
-          if (!s.project_id) return;
-          live[s.lane_id] = s;
-          if (s.role === 'worker') workers[s.project_id] = (workers[s.project_id] || 0) + 1;
-        });
-        r[2].forEach(function (a) { pending[a.project_id] = (pending[a.project_id] || 0) + 1; });
-        body.appendChild(UI.table([
-          { label: 'Project', cls: 'main', cell: function (p) { return h('div', { class: 'proj-title' }, UI.projectDot(p), h('div', null, UI.link('#/projects/' + p.id, p.name || p.slug), h('div', { class: 'sub', text: p.slug }))); } },
-          { label: 'Autonomy', cell: function (p) { return h('span', null, UI.badge(p.autonomy, AUTONOMY_KIND[p.autonomy]), p.paused ? UI.badge('paused', 'bad') : null); } },
-          { label: 'Coordinator', cell: function (p) {
-            var s = p.coordinator_lane_id ? live[p.coordinator_lane_id] : null;
-            if (s) return h('span', null, UI.providerBadge(s.provider), ' ', UI.link(U.sessionHref(s), 'on ' + s.machine_name), ' ', UI.stateBadge(s.state));
-            return p.coordinator_lane_id ? 'ended' : 'none';
-          } },
-          { label: 'Workers', cell: function (p) { return (workers[p.id] || 0) + ' / ' + p.max_workers; } },
-          { label: 'Approvals', cell: function (p) { return pending[p.id] ? UI.badge(String(pending[p.id]), 'warn') : ''; } },
-          // The Work column links to the project's Work page, with the summary as its text.
-          { label: 'Work', cell: function (p) {
-            var href = '#/projects/' + encodeURIComponent(p.id) + '/work';
-            if (p.tracker_kind === 'none') return UI.link(href, 'Work', 'work-summary-link');
-            var w = summaries[p.id];
-            if (!w) return h('a', { class: 'work-summary-link sub', href: href, text: 'not read yet' });
-            return h('a', { class: 'work-summary work-summary-link', href: href }, w.error_code ? UI.badge(w.error_code.replace(/_/g, ' '), 'warn') : null, root.LabWork.summaryText(w, Date.now()));
-          } },
-        ], (r[0].projects || []).filter(function (p) { return !p.archived_at; }), { empty: 'No project yet. Create one to launch work into it.' }));
-        restore();
-      }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
-    }
-    load();
-    return Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
+    return root.LabProjectList.view(host, createDialog);
   }
 
   // projectView is a project's page. Its address names the project by ID or by slug (the Files tab, a Work item's file
