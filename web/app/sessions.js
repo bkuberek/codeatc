@@ -525,7 +525,9 @@
     var opts = stored(key, { machine: '', project: '', provider: '', state: '', q: '', ended: false, nested: false });
     // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
     var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
-    var sectorMode = ['projects', 'streams'].indexOf(stored(key + '-sectors', { mode: 'machines' }).mode) >= 0 ? stored(key + '-sectors', { mode: 'machines' }).mode : 'machines';
+    // The radar's sector modes: a project's list has no Projects mode, since every session has the same project.
+    var sectorModes = cfg.project ? ['machines', 'streams'] : ['machines', 'projects', 'streams'];
+    var sectorMode = sectorModes.indexOf(stored(key + '-sectors', { mode: 'machines' }).mode) >= 0 ? stored(key + '-sectors', { mode: 'machines' }).mode : 'machines';
     var sectorButtons = {}, sectorControl = null, legend = null;
     var radar = null, radarBox = null, viewButtons = {};
     // ownerRows are the messages and launches that wait for the owner, which the radar's Needs attention lists first.
@@ -680,7 +682,7 @@
       if (!radar) {
         legend = radarLegend(sectorMode !== 'machines');
         sectorControl = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Sectors' }, h('span', { text: 'Sectors' }));
-        ['machines', 'projects', 'streams'].forEach(function (mode) {
+        sectorModes.forEach(function (mode) {
           sectorButtons[mode] = h('button', { type: 'button', class: 'chip', text: { machines: 'Machines', projects: 'Projects', streams: 'Streams' }[mode], 'data-sectors': mode, onclick: function () {
             sectorMode = mode; store(key + '-sectors', { mode: mode });
             var nextLegend = radarLegend(mode !== 'machines');
@@ -708,10 +710,10 @@
       // Streams is offered while a shown session has a stream, and never chosen for the owner.
       var streamed = visible().some(function (s) { return s.stream; });
       sectorButtons.streams.hidden = !streamed;
-      var effective = sectorMode === 'streams' && !streamed ? 'projects' : sectorMode;
+      var effective = sectorMode === 'streams' && !streamed ? (cfg.project ? 'machines' : 'projects') : sectorMode;
       Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === effective)); });
       radar.setControls([controls, summary, sectorControl], [opts.q.trim(), opts.machine, !cfg.project && opts.project, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
-      var data = radarBlips(visible(), ctx, sectorMode, sessions.length);
+      var data = radarBlips(visible(), ctx, effective, sessions.length);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {
         U.clear(list);

@@ -112,13 +112,15 @@ The director runs every session's script. It learns a lane's part from the answe
 
 Everything in the scenario is invented: the machines, the five projects (Harbor, Lumen, Tidewater, Quill and Meridian, each with a colour, repositories at `example/<name>`, and a tracker of Beads-shaped issues, task files (including a table ledger), or none), their folders and roles, the items, the prompts, and every line a pane shows.
 
+Harbor has three [streams](./work.md#streams), each a label scope with its paths and a worker cap: Payments (label `payments`, `services/api/payments/`, 2 workers), Orders (label `api`, `services/api/orders/`, 2) and Web (label `web`, `harbor-web/`, 1); and its [budget guard](./coordinators.md#budget-guard) is on with a daily cap of $500, above a day of the invented history, so the cap holds no launch. The project page's Overview shows both ([console-api.md, "The project page"](./console-api.md#web-ui)).
+
 The demo makes them as the owner would: the projects, repositories, checkouts, folders, roles, worker caps and settings in the store before any session starts, the schedules through `POST /v1/schedules`, the coordinators through `POST /v1/projects/{project}/coordinator`, and the other sessions through `POST /v1/launches` with `override`. Then the sessions' scripts produce the rest through the product itself: messages and threads, `atc_progress` notes, an owner request with an HTML artifact that its coordinator escalates, a supervised coordinator's launch that waits for the owner's approval, a permission prompt that waits for input, and sessions that end.
 
 ### Live story
 
 The Harbor coordinator plays a story in runs of about 150 seconds, with a pause of 20 seconds between runs:
 
-1. It reads the ready work, checks the fleet and launches two workers in worktrees: Claude Code on vega for `hb-118` and Codex on atlas for `hb-119`.
+1. It reads the ready work, checks the fleet and launches two workers in worktrees, both in the Orders stream: Claude Code on vega for `hb-118` and Codex on atlas for `hb-119`.
 2. Each worker reads, edits and tests, reports with `atc_progress` and its steps (0 of 4 when it picks the item up, 2 of 4 with the change written, 3 of 4 with the pull request open), opens a pull request, and messages the coordinator.
 3. The coordinator asks for a reviewer of the other provider (`role: reviewer`, `for_lane`), which reviews and messages its verdict.
 4. The coordinator merges and closes the item.

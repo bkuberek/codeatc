@@ -127,7 +127,7 @@ func TestReviewStartDialogShowsTheSizedTier(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
-			}), chromedp.Navigate(w.base+"/#/projects/"+p.ID)); err != nil {
+			}), chromedp.Navigate(w.base+"/#/projects/"+p.ID+"?tab=setup")); err != nil {
 				t.Fatal(err)
 			}
 			wait := bindPoll(ctx, t)

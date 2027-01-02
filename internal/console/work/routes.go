@@ -230,7 +230,7 @@ func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 	case failed != nil:
 		out.Error = &ViewError{Code: failed.Code, Message: failed.Message}
 	default:
-		s := summarize(snap)
+		s := summarize(snap, streamSet{})
 		out.OK, out.Counts, out.Total, out.Dropped, out.States = true, s.Counts, s.Total, s.Dropped, snap.States
 		out.DroppedLowerBound = snap.DroppedLowerBound
 		out.Samples = snap.Items[:min(3, len(snap.Items))]
@@ -288,7 +288,7 @@ func (m *Module) startSummaryRefresh(ctx context.Context, scheduled bool) (int, 
 		}
 		if t.err != nil {
 			code := t.err.Code()
-			m.summaries.record(ctx, p.ID, t.machine.ID, nil, &protocol.ErrorFrame{Code: code, Message: t.err.Detail.Message})
+			m.summaries.record(ctx, p.ID, t.machine.ID, nil, &protocol.ErrorFrame{Code: code, Message: t.err.Detail.Message}, streamSet{})
 			continue
 		}
 		targets = append(targets, struct {
