@@ -199,7 +199,7 @@
       a.provider ? h('span', null, ' ', UI.providerBadge(a.provider)) : null,
       a.machine ? h('span', { class: 'sub', text: ' on ' + a.machine }) : null,
       a.ended ? UI.badge('ended', 'dim') : null,
-      ' ', S.projectChip({ projectsById: projects }, r.project_id || ''));
+      ' ', S.projectChip({ projectsById: projects }, r.project_id || ''), r.item ? root.LabTaskConversation.chip(r.project_id || r.project, r.item) : null);
 
     var esc = escalationLine(r);
     var coordinator = r.state === 'at_coordinator' && r.coordinator

@@ -130,6 +130,9 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 		return protocol.SendReply{}, nil, err
 	}
 	base.Address = address
+	if from.kind != store.FromSession && t.project != nil {
+		base.ItemProjectID = t.project.ID
+	}
 	var stored []store.Message
 	if t.owner || t.console {
 		msg, _, err := tx.CreateMessage(ctx, base)
@@ -188,9 +191,20 @@ func outgoing(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBo
 			kind = protocol.MessageAnswer
 		}
 	}
+	if from.session != nil {
+		current, err := tx.GetSession(ctx, from.id)
+		if err != nil {
+			return store.NewMessage{}, err
+		}
+		from.session = &current
+	}
+	item := in.Item
+	if item == "" && from.session != nil && from.session.Role != store.RoleCoordinator && from.session.HasCurrentProgress() && from.session.IssueRef != nil {
+		item = *from.session.IssueRef
+	}
 	stale, expires := lifetime(tx.Now().UnixMilli(), in.ExpiresInMs)
 	return store.NewMessage{
-		ID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
+		Item: item, ID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
 		Body: body, StaleAt: stale, ExpiresAt: expires, Actor: from.actor(), ScheduleID: from.scheduleID,
 	}, nil
 }
