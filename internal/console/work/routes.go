@@ -252,10 +252,27 @@ func (m *Module) listSummaries(w http.ResponseWriter, r *http.Request, _ console
 // refreshSummaries is `POST /v1/work/summaries/refresh`: one once read per project with a readable tracker, at most
 // MaxWorkRelays at a time, in the background.
 func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
-	ctx := r.Context()
-	projects, err := m.st.ListProjects(ctx, false)
+	count, err := m.startSummaryRefresh(r.Context())
 	if err != nil {
 		return err
+	}
+	protocol.WriteJSON(w, http.StatusAccepted, map[string]int{"projects": count})
+	return nil
+}
+
+func (m *Module) startSummaryRefresh(ctx context.Context) (int, error) {
+	if !m.refreshing.CompareAndSwap(false, true) {
+		return 0, nil
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			m.refreshing.Store(false)
+		}
+	}()
+	projects, err := m.st.ListProjects(ctx, false)
+	if err != nil {
+		return 0, err
 	}
 	var targets []struct {
 		t  target
@@ -267,7 +284,7 @@ func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ cons
 		}
 		t, err := m.resolve(ctx, p, store.ProjectUpdate{})
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if t.err != nil {
 			code := t.err.Code()
@@ -279,11 +296,18 @@ func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ cons
 			id string
 		}{t, p.ID})
 	}
+	handedOff = true
 	m.routes.Go(func(ctx context.Context) {
+		defer m.refreshing.Store(false)
 		slots := make(chan struct{}, MaxWorkRelays)
 		var wg sync.WaitGroup
 		for _, x := range targets {
-			slots <- struct{}{}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				wg.Wait()
+				return
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -295,6 +319,5 @@ func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ cons
 		}
 		wg.Wait()
 	})
-	protocol.WriteJSON(w, http.StatusAccepted, map[string]int{"projects": len(targets)})
-	return nil
+	return len(targets), nil
 }

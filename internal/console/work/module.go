@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -71,10 +72,11 @@ func WithAfterRequestsRead(f func()) Option {
 
 // Module is the work feature of the console.
 type Module struct {
-	opts   options
-	routes *console.Routes
-	st     *store.Store
-	log    *slog.Logger
+	refreshing atomic.Bool
+	opts       options
+	routes     *console.Routes
+	st         *store.Store
+	log        *slog.Logger
 
 	mu     sync.Mutex
 	hubs   map[string]*hub   // by project ID
@@ -125,6 +127,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+PathSummariesRefresh, m.refreshSummaries)
 	r.Owner("POST "+PathFolderCheck, m.checkFolder)
 	r.Machine(protocol.PatternProgress, m.postProgress)
+	r.Go(m.scheduleSummaries)
 	return nil
 }
 
