@@ -47,6 +47,9 @@ const (
 	// SettingProjectWorkerCapMax is the most workers a project may allow: the ceiling of a new max_workers of a project
 	// or a stream (data-model.md, "Projects"). It bounds nothing a launch reads.
 	SettingProjectWorkerCapMax = "project_worker_cap_max"
+	// SettingApprovalsInInbox also writes a message of the owner's inbox for each approval and owner request that waits
+	// for the owner, as the Approvals page shows them (owner-requests.md, "Where an approval shows").
+	SettingApprovalsInInbox = "approvals_in_inbox"
 	// SettingNotificationActions puts Approve and Deny on the Web Push alert of one pending approval or one
 	// approve-or-deny owner request, and lets the service worker answer it (notifications.md, "Answering from an alert").
 	SettingNotificationActions = "notification_actions"
@@ -62,6 +65,7 @@ var RuntimeSettingKeys = []string{
 	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes,
 	SettingProjectWorkerCapMax,
+	SettingApprovalsInInbox,
 	SettingNotificationActions,
 	SettingShowProjectSpend,
 }
@@ -139,6 +143,9 @@ type Settings struct {
 	// ProjectWorkerCapMax is the most workers a project, or a stream of one, may allow: a new max_workers above it is
 	// refused, and a stored one above it stays.
 	ProjectWorkerCapMax int
+	// ApprovalsInInbox also writes an inbox message for each approval and owner request that waits for the owner; off,
+	// they show on the Approvals page alone.
+	ApprovalsInInbox bool
 	// NotificationActions puts Approve and Deny on the Web Push alert of one approval or approve-or-deny request, and
 	// lets the owner answer from it.
 	NotificationActions bool
@@ -674,7 +681,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
 			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
 		}
-	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingNotificationActions, SettingShowProjectSpend:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -734,7 +741,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingNotificationActions, SettingShowProjectSpend:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -812,6 +819,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.AnswerFirstRunDialogs = def.AnswerFirstRunDialogs
 		if v != nil {
 			s.AnswerFirstRunDialogs = v.(bool)
+		}
+	case SettingApprovalsInInbox:
+		s.ApprovalsInInbox = def.ApprovalsInInbox
+		if v != nil {
+			s.ApprovalsInInbox = v.(bool)
 		}
 	case SettingCommandWaitNoticeMinutes:
 		s.CommandWaitNoticeMinutes = def.CommandWaitNoticeMinutes

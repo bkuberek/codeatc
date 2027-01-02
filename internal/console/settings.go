@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,6 +172,9 @@ type SettingsValues struct {
 	// ProjectWorkerCapMax is the most workers a project may allow, the ceiling of a new max_workers (console-api.md,
 	// "Settings").
 	ProjectWorkerCapMax int `json:"project_worker_cap_max"`
+	// ApprovalsInInbox also writes an inbox message for each approval and owner request that waits for the owner
+	// (owner-requests.md, "Where an approval shows").
+	ApprovalsInInbox bool `json:"approvals_in_inbox"`
 	// NotificationActions puts Approve and Deny on the Web Push alert of one approval or approve-or-deny request
 	// (notifications.md, "Answering from an alert").
 	NotificationActions bool `json:"notification_actions"`
@@ -200,6 +204,7 @@ type SettingDefaults struct {
 	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
+	ApprovalsInInbox          bool          `json:"approvals_in_inbox"`
 	NotificationActions       bool          `json:"notification_actions"`
 	ShowProjectSpend          bool          `json:"show_project_spend"`
 }
@@ -249,6 +254,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
+			ApprovalsInInbox:         s.ApprovalsInInbox,
 			NotificationActions:      s.NotificationActions,
 			ShowProjectSpend:         s.ShowProjectSpend,
 		},
@@ -261,6 +267,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
+			ApprovalsInInbox:         def.ApprovalsInInbox,
 			NotificationActions:      def.NotificationActions,
 			ShowProjectSpend:         def.ShowProjectSpend,
 		},
@@ -321,6 +328,11 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Ow
 
 // runSettingsHooks runs the hooks of the modules inside the change's transaction.
 func (c *Console) runSettingsHooks(ctx context.Context, tx *store.Tx, old, next store.Settings, changed []string) error {
+	if slices.Contains(changed, store.SettingApprovalsInInbox) && !next.ApprovalsInInbox {
+		if _, err := tx.HideApprovalCopies(ctx); err != nil {
+			return err
+		}
+	}
 	change := SettingsChange{Old: old, New: next, Changed: changed}
 	for _, h := range c.settingsHooks {
 		if err := h.SettingsChanged(ctx, tx, change); err != nil {
@@ -389,7 +401,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingWorkSummariesAutoRefresh, store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingNotificationActions, store.SettingShowProjectSpend:
+	case store.SettingWorkSummariesAutoRefresh, store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions, store.SettingShowProjectSpend:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

@@ -37,7 +37,7 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
-			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"?tab=setup")); err != nil {
 				t.Fatal(err)
 			}
 			eval := func(js string) {
@@ -47,8 +47,8 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 				}
 			}
 			wait := bindPoll(ctx, t)
-			wait(`document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
-			eval(`__browserClick(document.querySelector('.notification-summary'))`)
+			wait(`document.querySelector('.psetup-card[data-section="notifications"] .notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
+			eval(`__browserClick(document.querySelector('.psetup-card[data-section="notifications"]'))`)
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent === 'Inherits global defaults.' && document.querySelector('.settings-nav [aria-current]')?.dataset.section === 'notifications'`)
 			wait(`(()=>{let p=document.querySelector('#settings-notifications'),f=p.querySelector('.settings-form');return p.classList.contains('panel') && p.querySelector('h2').textContent==='Notifications' && !!p.querySelector('.help') && !p.querySelector('form') && f.closest('form').classList.contains('project-settings-form') && getComputedStyle(f).gridTemplateColumns.split(' ').length===(innerWidth<=720?1:2) && document.documentElement.scrollWidth<=innerWidth+1 && (innerWidth>720 || (()=>{let a=document.querySelector('.settings-nav [aria-current]').getBoundingClientRect(),n=document.querySelector('.settings-nav').getBoundingClientRect();return a.left>=n.left-1 && a.right<=n.right+1})())})()`)
 			eval(`var n=document.querySelector('.project-settings-form [name="name"]');window.projectName=n.value;n.value='Example draft';n.dispatchEvent(new Event('input',{bubbles:true}));var label=Array.from(document.querySelectorAll('#settings-notifications label')).find(l=>l.textContent.includes('Operational notices'));label.querySelector('input').checked=true;label.querySelector('input').dispatchEvent(new Event('change',{bubbles:true}));__browserClick(Array.from(document.querySelectorAll('#settings-notifications button')).find(b=>b.textContent==='Save notification choices'))`)
@@ -92,9 +92,9 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 					}
 				}
 			}
-			eval(`location.hash='#/projects/` + w.project.ID + `'`)
-			wait(`document.querySelector('.notification-summary')?.textContent==='custom' && !document.querySelector('main .notifications') && !document.querySelector('main .error')`)
-			count, err := chromedp.Run(ctx, evaluate[int](`Array.from(document.querySelectorAll('main dt')).filter(n=>n.textContent==='Notifications').length`))
+			eval(`location.hash='#/projects/` + w.project.ID + `?tab=setup'`)
+			wait(`document.querySelector('.psetup-card[data-section="notifications"] .notification-summary')?.textContent==='custom' && !document.querySelector('main .notifications') && !document.querySelector('main .error')`)
+			count, err := chromedp.Run(ctx, evaluate[int](`document.querySelectorAll('main .notification-summary').length`))
 			if err != nil || count != 1 {
 				t.Fatalf("notification summary lines = %d, %v", count, err)
 			}
@@ -104,15 +104,15 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent==='Inherits global defaults.' && document.querySelector('[name="name"]').value==='Example draft'`)
 			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			eval(`location.hash='#/projects/` + w.project.ID + `'`)
+			eval(`location.hash='#/projects/` + w.project.ID + `?tab=setup'`)
 			wait(`document.querySelector('.notification-summary')?.textContent==='global defaults' && !document.querySelector('main .notifications')`)
 			// A late rules response must not restore Settings after navigation away.
 			eval(`LabAPI.notificationRequest('GET','').then(function(state){window.notificationSnapshot=state})`)
 			wait(`!!window.notificationSnapshot`)
 			eval(`window.originalNotificationRequest=LabAPI.notificationRequest;window.holdNextNotificationRead=true;LabAPI.notificationRequest=function(method,suffix,body){if(method==='GET' && suffix==='' && window.holdNextNotificationRead){window.holdNextNotificationRead=false;return new Promise(function(resolve){window.resumeNotifications=function(){resolve(window.notificationSnapshot)}})}return window.originalNotificationRequest(method,suffix,body)};location.hash='#/projects/` + w.project.ID + `/settings?section=notifications'`)
 			wait(`!!document.querySelector('#settings-notifications') && typeof window.resumeNotifications === 'function'`)
-			eval(`location.hash='#/projects/` + w.project.ID + `';window.resumeNotifications()`)
-			wait(`location.hash==='#/projects/` + w.project.ID + `' && !document.querySelector('.project-settings-form') && document.querySelector('.notification-summary')?.textContent==='global defaults'`)
+			eval(`location.hash='#/projects/` + w.project.ID + `?tab=setup';window.resumeNotifications()`)
+			wait(`location.hash==='#/projects/` + w.project.ID + `?tab=setup' && !document.querySelector('.project-settings-form') && document.querySelector('.notification-summary')?.textContent==='global defaults'`)
 			eval(`LabAPI.notificationRequest=window.originalNotificationRequest`)
 		})
 	}

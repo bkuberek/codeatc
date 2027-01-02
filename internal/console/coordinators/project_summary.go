@@ -38,6 +38,7 @@ type projectSummaryCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	zone string
+	rev  int64
 	rows map[string]*ProjectSummary
 }
 
@@ -49,6 +50,10 @@ func (m *Module) projectSummaries(ctx context.Context, projects []store.Project)
 	if err != nil {
 		return nil, err
 	}
+	rev, err := m.st.LatestEventRev(ctx)
+	if err != nil {
+		return nil, err
+	}
 	now := m.now()
 	complete := c.rows != nil
 	for _, p := range projects {
@@ -56,7 +61,7 @@ func (m *Module) projectSummaries(ctx context.Context, projects []store.Project)
 			complete = false
 		}
 	}
-	if complete && c.zone == settings.TimeZone && now.Sub(c.at) >= 0 && now.Sub(c.at) < time.Minute {
+	if complete && c.rev == rev && c.zone == settings.TimeZone && now.Sub(c.at) >= 0 && now.Sub(c.at) < time.Minute {
 		return c.rows, nil
 	}
 	rows := make(map[string]*ProjectSummary, len(projects))
@@ -105,7 +110,7 @@ func (m *Module) projectSummaries(ctx context.Context, projects []store.Project)
 		}
 		rows[p.ID].Spend = spend
 	}
-	c.rows, c.at, c.zone = rows, now, settings.TimeZone
+	c.rows, c.at, c.zone, c.rev = rows, now, settings.TimeZone, rev
 	return rows, nil
 }
 

@@ -45,6 +45,8 @@ type options struct {
 	openWait, idleClose, sessionsEvery, readWait time.Duration
 	firstAnswerTimer                             func(time.Duration, func()) func()
 	afterRequests                                func()
+	afterSummaryRefresh                          func()
+	summaryReadStarted                           func()
 }
 
 // WithTiming shortens the module's waits for tests.
@@ -68,6 +70,11 @@ func WithFirstAnswerTimer(start func(time.Duration, func()) func()) Option {
 // the rest: a test holds a read there to land a change during it.
 func WithAfterRequestsRead(f func()) Option {
 	return func(o *options) { o.afterRequests = f }
+}
+
+// WithSummaryRefreshObserver observes scheduled relay admission and batch completion (tests).
+func WithSummaryRefreshObserver(started, finished func()) Option {
+	return func(o *options) { o.summaryReadStarted, o.afterSummaryRefresh = started, finished }
 }
 
 // Module is the work feature of the console.

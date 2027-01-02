@@ -134,9 +134,17 @@ func (q *Queries) CreateRequest(ctx context.Context, n NewRequest) (CreatedReque
 		if n.CoordinatorLaneID != "" {
 			state = RequestAtCoordinator
 		}
+		// A request at the owner has a message in the owner's inbox only when approvals_in_inbox is on.
+		inInbox := false
 		var ownerMessage *string
 		if state == RequestAtOwner {
-			ownerMessage = &n.ID
+			var err error
+			if inInbox, err = q.ApprovalsInInboxNow(ctx); err != nil {
+				return err
+			}
+			if inInbox {
+				ownerMessage = &n.ID
+			}
 		}
 		rows, err := q.db.Query(ctx, `
 INSERT INTO owner_requests (id, asker_lane_id, asker_generation, project_id, coordinator_lane_id, kind, question, options,
@@ -176,13 +184,15 @@ ON CONFLICT (id) DO NOTHING RETURNING `+requestCols,
 			generation := n.CoordinatorGeneration
 			msg.Address, msg.ToLaneID, msg.ToGeneration = n.CoordinatorAddress, n.CoordinatorLaneID, &generation
 		}
-		stored, err := q.sendRequestMessage(ctx, msg)
-		if err != nil {
-			return err
-		}
-		if state == RequestAtCoordinator && len(out.Files) > 0 {
-			if out.Copies, err = q.CopyAttachments(ctx, out.Files, stored.ID); err != nil {
+		if state == RequestAtCoordinator || inInbox {
+			stored, err := q.sendRequestMessage(ctx, msg)
+			if err != nil {
 				return err
+			}
+			if state == RequestAtCoordinator && len(out.Files) > 0 {
+				if out.Copies, err = q.CopyAttachments(ctx, out.Files, stored.ID); err != nil {
+					return err
+				}
 			}
 		}
 		refs := make([]protocol.RequestAttachmentRef, 0, len(out.Files))
@@ -326,6 +336,7 @@ func (q *Queries) lockRequest(ctx context.Context, id string) (Request, error) {
 
 // RequestAnswer is an answer to store.
 type RequestAnswer struct {
+	Notes   *RequestNotes
 	Index   int
 	Comment string
 	// CoordinatorLaneID is the coordinator that answers, empty for the owner. A coordinator answers only a request
@@ -335,6 +346,13 @@ type RequestAnswer struct {
 	Owner string
 	// Source is where the owner answered, for the event: empty, or protocol.AnswerSourceNotification.
 	Source string
+}
+
+// RequestNotes are owner content delivered to the asker alone.
+type RequestNotes struct {
+	Body        string
+	Attachments []string
+	Annotations []Annotation
 }
 
 // AnswerRequest answers an open request (owner-requests.md, "Checks"): the update, the answer to the asker, the
@@ -357,6 +375,9 @@ func (q *Queries) AnswerRequest(ctx context.Context, id string, a RequestAnswer)
 		case a.Index < 0 || a.Index >= len(r.Options):
 			return invalid("the answer's index is out of the options")
 		}
+		if a.Notes != nil && a.CoordinatorLaneID != "" {
+			return invalid("only the owner sends annotation drafts")
+		}
 		by := RequestAnsweredByOwner
 		actor := OwnerActor(a.Owner)
 		if a.CoordinatorLaneID != "" {
@@ -375,7 +396,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 		if a.CoordinatorLaneID != "" {
 			answerer, from = q.coordinatorAddress(ctx, r), NewMessage{FromKind: FromSession, FromID: a.CoordinatorLaneID}
 		}
-		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment)); err != nil {
+		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment), a.Notes); err != nil {
 			return err
 		}
 		if a.CoordinatorLaneID == "" && r.CoordinatorLaneID != nil {
@@ -394,7 +415,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 }
 
 // answerAsker sends the answer to the asker's lane, as it is now, when it is live.
-func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string) error {
+func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string, extras ...*RequestNotes) error {
 	s, err := q.GetSession(ctx, r.AskerLaneID)
 	if errors.Is(err, ErrNotFound) || err == nil && s.State == StateEnded {
 		return nil
@@ -404,9 +425,31 @@ func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, b
 	}
 	generation := s.Generation
 	from.Address, from.ToLaneID, from.ToGeneration = protocol.AddressLane+s.LaneID, s.LaneID, &generation
+	var notes *RequestNotes
+	if len(extras) > 0 {
+		notes = extras[0]
+	}
+	if notes != nil {
+		body = notes.Body
+	}
 	from.Kind, from.Body, from.RequestID = MsgAnswer, body, r.ID
-	_, err = q.sendRequestMessage(ctx, from)
-	return err
+	msg, err := q.sendRequestMessage(ctx, from)
+	if err != nil || notes == nil {
+		return err
+	}
+	for _, n := range notes.Annotations {
+		a, e := q.GetAttachment(ctx, n.AttachmentID)
+		if e != nil {
+			return e
+		}
+		if a.RequestID == nil || *a.RequestID != r.ID {
+			return invalid("annotation is outside the request")
+		}
+	}
+	if _, err := q.AttachToMessage(ctx, notes.Attachments, FromOwner, from.FromID, msg.ID); err != nil {
+		return err
+	}
+	return q.SendAnnotations(ctx, notes.Annotations, msg.ID, from.FromID)
 }
 
 // coordinatorAddress is how a request names its coordinator: coordinator:<slug> of its project, else its lane.
@@ -466,19 +509,32 @@ func (q *Queries) EscalateRequest(ctx context.Context, id, coordinatorLaneID, no
 // protocol.EscalatedBySystem with the console's reason.
 func (q *Queries) escalateLocked(ctx context.Context, r Request, by, reason, note string) (Request, error) {
 	now := q.nowMs()
-	ownerMessage := q.newID()
+	ownerMessage, err := q.newOwnerMessageID(ctx)
+	if err != nil {
+		return r, err
+	}
 	out, err := queryOne[Request](ctx, q.db, `
 UPDATE owner_requests SET state = 'at_owner', escalated_by = $2, escalation_reason = $3, escalation_note = $4,
   escalated_at = $5, owner_message_id = $6, updated_at = $5
-WHERE id = $1 AND state = 'at_coordinator' RETURNING `+requestCols, r.ID, by, reason, nullString(note), now, ownerMessage)
+WHERE id = $1 AND state = 'at_coordinator' RETURNING `+requestCols, r.ID, by, reason, nullString(note), now, nullString(ownerMessage))
 	if err != nil {
 		return r, fmt.Errorf("store: escalate request: %w", err)
 	}
 	return out, q.escalated(ctx, out, ownerMessage)
 }
 
-// escalated writes what follows an escalation that the update made: the owner's copy, the asker's notice, the
-// coordinator's message settled, and request.escalated.
+// newOwnerMessageID is the ID of the inbox message of a request that an escalation passes to the owner, empty when the
+// approvals_in_inbox setting is off and the request has none.
+func (q *Queries) newOwnerMessageID(ctx context.Context) (string, error) {
+	on, err := q.ApprovalsInInboxNow(ctx)
+	if err != nil || !on {
+		return "", err
+	}
+	return q.newID(), nil
+}
+
+// escalated writes what follows an escalation that the update made: the owner's copy when ownerMessage is not empty
+// (the approvals_in_inbox setting is on), the asker's notice, the coordinator's message settled, and request.escalated.
 func (q *Queries) escalated(ctx context.Context, r Request, ownerMessage string) error {
 	bySystem := r.EscalatedBy != nil && *r.EscalatedBy == protocol.EscalatedBySystem
 	reason, note := "", ""
@@ -494,11 +550,13 @@ func (q *Queries) escalated(ctx context.Context, r Request, ownerMessage string)
 		line = protocol.EscalatedLine(q.coordinatorAddress(ctx, r), note)
 		actor = SessionActor(*r.EscalatedBy)
 	}
-	if _, err := q.sendRequestMessage(ctx, NewMessage{
-		ID: ownerMessage, Address: protocol.AddressOwner, FromKind: FromSession, FromID: r.AskerLaneID, Kind: MsgInstruction,
-		RequestID: r.ID, Body: protocol.RequestBody(requestText(r, line, false)),
-	}); err != nil {
-		return err
+	if ownerMessage != "" {
+		if _, err := q.sendRequestMessage(ctx, NewMessage{
+			ID: ownerMessage, Address: protocol.AddressOwner, FromKind: FromSession, FromID: r.AskerLaneID, Kind: MsgInstruction,
+			RequestID: r.ID, Body: protocol.RequestBody(requestText(r, line, false)),
+		}); err != nil {
+			return err
+		}
 	}
 	if err := q.noticeToLane(ctx, r.AskerLaneID, r.ID, protocol.EscalatedBody(r.ID, bySystem)); err != nil {
 		return err
@@ -549,11 +607,16 @@ WHERE state = 'at_coordinator' AND `+which+` RETURNING `+requestCols, params...)
 		return fmt.Errorf("store: escalate requests: %w", err)
 	}
 	for _, r := range rows {
-		ownerMessage := q.newID()
-		if _, err := q.exec(ctx, "UPDATE owner_requests SET owner_message_id = $2 WHERE id = $1", r.ID, ownerMessage); err != nil {
-			return fmt.Errorf("store: escalate requests: %w", err)
+		ownerMessage, err := q.newOwnerMessageID(ctx)
+		if err != nil {
+			return err
 		}
-		r.OwnerMessageID = &ownerMessage
+		if ownerMessage != "" {
+			if _, err := q.exec(ctx, "UPDATE owner_requests SET owner_message_id = $2 WHERE id = $1", r.ID, ownerMessage); err != nil {
+				return fmt.Errorf("store: escalate requests: %w", err)
+			}
+			r.OwnerMessageID = &ownerMessage
+		}
 		if err := q.escalated(ctx, r, ownerMessage); err != nil {
 			return err
 		}
@@ -765,6 +828,7 @@ FROM owner_requests WHERE asker_lane_id = $1`, laneID, since)
 
 // RequestFilter selects requests for the owner's list.
 type RequestFilter struct {
+	Item string
 	// States are the states to list; empty lists the open ones.
 	States []string
 	// ClosedSince adds the requests closed since this time, when it is set.
@@ -792,8 +856,9 @@ func (q *Queries) ListRequests(ctx context.Context, f RequestFilter) ([]Request,
 SELECT `+requestCols+` FROM owner_requests
 WHERE (state = ANY($1::text[]) OR ($2::bigint > 0 AND closed_at >= $2::bigint))
   AND ($3 = '' OR project_id = $3) AND ($4 = '' OR asker_lane_id = $4) AND ($5 = '' OR kind = $5)
+  AND ($9 = '' OR item = $9)
   AND ($6::bigint = 0 OR (created_at, id) > ($6::bigint, $7))
-ORDER BY created_at, id LIMIT $8`, states, f.ClosedSince, f.ProjectID, f.AskerLaneID, f.Kind, f.AfterCreated, f.AfterID, limit)
+ORDER BY created_at, id LIMIT $8`, states, f.ClosedSince, f.ProjectID, f.AskerLaneID, f.Kind, f.AfterCreated, f.AfterID, limit, f.Item)
 }
 
 // ListItemRequests lists a project's open requests that name a tracker item, oldest first, for its Work view

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
@@ -102,11 +103,47 @@ func TestProjectSummaryCountsAndSpendExpireTogether(t *testing.T) {
 	if _, _, err := r.st.SetSessionState(t.Context(), s.LaneID, store.StateChange{To: store.StateIdle}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); got.Sessions.ByState[store.StateWorking] != 1 {
-		t.Fatalf("cache changed before expiry: %+v", got)
+	if got := read(); got.Sessions.ByState[store.StateIdle] != 1 {
+		t.Fatalf("cache did not invalidate: %+v", got)
 	}
 	r.clock.Advance(time.Minute)
 	if got := read(); got.Sessions.ByState[store.StateIdle] != 1 {
 		t.Fatalf("cache did not expire: %+v", got)
+	}
+}
+
+func TestOwnerAnswerInvalidatesProjectSummaryImmediately(t *testing.T) {
+	r := newRig(t)
+	coordinators.StopSupervisor(r.coord)
+	m := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "alpha", "name": "Alpha", "autonomy": "manual"})
+	s := r.coordinator(m, p.ID)
+	r.inPane(s.LaneID, 101)
+	req, err := r.st.CreateRequest(t.Context(), store.NewRequest{ID: r.st.NewID(), AskerLaneID: s.LaneID, AskerGeneration: s.Generation, ProjectID: p.ID, Kind: protocol.RequestDecision, Question: "Which option?", Options: []string{"First", "Second"}, ExpiresAt: r.clock.Now().Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() int {
+		t.Helper()
+		got := r.do(http.MethodGet, "/v1/projects?with=summary", nil)
+		if got.status != http.StatusOK {
+			t.Fatalf("summary = %d %s", got.status, got.body)
+		}
+		var out struct {
+			Projects []struct {
+				Summary coordinators.ProjectSummary `json:"summary"`
+			} `json:"projects"`
+		}
+		got.json(t, &out)
+		return out.Projects[0].Summary.Waiting.Requests
+	}
+	if got := read(); got != 1 {
+		t.Fatalf("before answer = %d", got)
+	}
+	if _, err := r.st.AnswerRequest(t.Context(), req.Request.ID, store.RequestAnswer{Index: 0, Owner: ownerLogin}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != 0 {
+		t.Fatalf("immediately after answer = %d", got)
 	}
 }

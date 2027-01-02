@@ -302,10 +302,6 @@
   function newCoordinatorRest(p, machines) {
     return (p.coordinator_model ? ' (' + p.coordinator_model + ')' : '') + ' on ' + (p.coordinator_machine_id ? machineName(machines, p.coordinator_machine_id) : 'the default machine');
   }
-  // newCoordinatorLabel is newCoordinatorText with the provider as its label.
-  function newCoordinatorLabel(p, machines) {
-    return h('span', null, UI.providerBadge(p.coordinator_provider, PROVIDER_NAME[p.coordinator_provider]), newCoordinatorRest(p, machines));
-  }
 
   // sessionChoice names a session the owner may make the coordinator: machine · title or name · provider · state, with
   // the provider as its label. href makes the machine and the title a link.
@@ -646,22 +642,6 @@
         h('div', { class: 'checkout-group-head' }, h('h3', { text: 'Checkouts of ' + r.slug }), browse),
         root.LabCheckouts.repositoryMachines(p, r, reload));
     }));
-  }
-
-  // Read-only roots on the project page; all changes belong to Settings.
-  function resourceSummary(p, kind, resources, openFiles) {
-    return UI.panel(kind === 'repositories' ? 'Repositories' : 'Folders',
-      resources.length ? h('ul', { class: 'resource-summary' }, resources.map(function (resource) {
-        var paths = resource.checkouts || resource.paths || [];
-        return h('li', null, h('strong', { text: resource.name || resource.slug }),
-          resource.home ? UI.badge('home', 'accent') : null,
-          paths.map(function (path) {
-            return h('div', { class: 'sub' }, (path.machine || U.shortId(path.machine_id)) + ': ',
-              h('span', { class: 'mono', text: path.path }), ' ',
-              UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: path.machine_id, root: resource.slug, path: '' }); } }));
-          }));
-      })) : h('p', { class: 'note', text: 'No ' + kind + ' yet.' }),
-      UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings?section=' + kind, text: 'Edit', 'aria-label': 'Edit ' + kind }));
   }
 
   // A custom opening prompt replaces the rendered brief in full.
@@ -1768,53 +1748,33 @@
     return function () { gone = true; if (stopWatch) stopWatch(); if (page) page(); };
   }
 
-  // projectPage draws the page of the project whose ID is params.id.
+  // projectPage draws the page of the project whose ID is params.id (console-api.md, "Projects in the UI"): the
+  // header, the sticky tab bar, and the chosen tab. Sessions, Inbox, Files and Activity's stats are built once and kept
+  // between visits and refreshes; Overview, Approvals, Activity's history and Setup are drawn again on each refresh.
   function projectPage(host, params) {
     var id = params.id;
-    var head = h('div', { class: 'page-head' });
-    var body = h('div', null, UI.loading());
+    var PP = root.LabProjectPage;
+    var query = params.query || {};
+    var head = h('div', { class: 'phead-host' }, UI.loading());
+    var panel = h('div', { class: 'project-tab-panel', id: 'project-tab-panel', role: 'tabpanel' });
+    var bar = PP.tabBar({ id: id }, function (key) { pick(key, true); });
     host.appendChild(head);
-    host.appendChild(body);
-    // The threads of the project's sessions and of its project: and coordinator: addresses; the panel reads them
-    // itself and is put back after each draw.
+    host.appendChild(bar.node);
+    host.appendChild(panel);
+    // The threads of the project's sessions and of its project: and coordinator: addresses: the Inbox tab.
     var messages = root.LabMessages.threadsPanel({ project: id }, { empty: 'No message in this project yet.' });
-    // The project's sessions, with the Sessions page's filters, order and cards; made once, so a reload of the page
-    // keeps its choices, scroll and focus.
+    // The project's sessions, with the Sessions page's filters, order and cards; made once, so a refresh keeps its
+    // choices, scroll and focus.
     var coordinatorLane = '';
     var sessionsList = S.sessionList({ key: 'lab-ui-project-sessions', project: id, empty: 'No live session in this project.', coordinator: function () { return coordinatorLane; } });
-    // The Stats panel is built once, from the first read; each refresh puts the same node back and updates its live
-    // tiles, so its charts are not drawn again and it reads its range on its own schedule.
+    // The Stats panel is built once, when Activity is first shown; each refresh updates its live tiles in place.
     var stats = null;
     // The Files tab (files.md, "UI") reads the project's files only while it is shown; a link opens it at a place.
     var browse = null;
-    var query = params.query || {};
-    var TAB_KEY = 'lab-ui-project-tab';
-    var tab = 'sessions';
-    try { var kept = root.localStorage.getItem(TAB_KEY); if (kept === 'files') tab = kept; } catch (e) { /* the default */ }
-    if (query.tab === 'files') tab = 'files';
-    var tabsHost = h('div', { class: 'ptab-body' });
-    function tabButton(key, text) {
-      return h('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': String(tab === key), 'data-tab': key, text: text, onclick: function () { pick(key); } });
-    }
-    // Work is a page of its own (work.md, "The Work view"), which a ledger of a thousand items needs: its tab is a link.
-    var tabRow = h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Sessions and files' }, tabButton('sessions', 'Sessions'), tabButton('files', 'Files'),
-      h('a', { class: 'tab ptab-link', href: '#/projects/' + encodeURIComponent(id) + '/work', 'data-tab': 'work', text: 'Work →' }));
-    function pick(key) {
-      tab = key;
-      try { root.localStorage.setItem(TAB_KEY, key); } catch (e) { /* private mode */ }
-      tabRow.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-tab') === key)); });
-      U.clear(tabsHost);
-      if (key !== 'files' && browse) browse.hide();
-      if (key === 'files' && browse) { tabsHost.appendChild(browse.node); browse.show(); }
-      else tabsHost.appendChild(sessionsList.node);
-    }
-    // openFiles shows the Files tab at a place (a folder's or a checkout's Browse).
-    function openFiles(place) {
-      if (!browse) return;
-      browse.open(place);
-      pick('files');
-      tabRow.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    }
+    var tab = PP.logic.tabOf(query, PP.keptTab(id));
+    var data = null, drawn = '';
+    // The header's week of spend is read when the page opens and at most every 5 minutes, as the Stats panel reads.
+    var week = { at: 0, cost: null };
 
     function confirmStop(p) {
       return UI.form({
@@ -1824,6 +1784,86 @@
         intro: 'Every worker of the project is stopped now. Worktrees stay for inspection. The coordinator keeps running.',
         onSubmit: function () { return API.stopProjectWorkers(p.id); },
       }).then(function (res) { if (res) UI.toast('Workers are being stopped.'); return res; });
+    }
+
+    // openFiles shows the Files tab at a place (a checkout's or a folder's Browse on Setup).
+    function openFiles(place) {
+      if (!browse) return;
+      pick('files', true);
+      browse.open(place);
+      bar.node.scrollIntoView({ block: 'nearest' });
+    }
+
+    // pick shows a tab. byOwner is a click or a key: the tab is kept for this project and put in the address.
+    function pick(key, byOwner) {
+      if (!PP.logic.isTab(key)) key = PP.logic.DEFAULT_TAB;
+      var changed = key !== drawn;
+      tab = key;
+      bar.select(key, byOwner);
+      if (byOwner) {
+        PP.keepTab(id, key);
+        var to = PP.logic.tabHash(id, key);
+        if (root.location.hash !== to && root.history && root.history.replaceState) root.history.replaceState(root.history.state, '', to);
+      }
+      if (!data) return;
+      if (changed || REDRAWN[key]) draw();
+    }
+    var REDRAWN = { overview: true, approvals: true, activity: true, setup: true };
+
+    // draw puts the chosen tab's content in the panel.
+    function draw() {
+      var d = data, p = d.project;
+      var restore = drawn === tab ? UI.captureState(panel) : null;
+      if (drawn === 'files' && tab !== 'files' && browse) browse.hide();
+      U.clear(panel);
+      panel.setAttribute('aria-labelledby', 'project-tab-' + tab);
+      if (tab === 'overview') overview(d).forEach(function (n) { panel.appendChild(n); });
+      else if (tab === 'sessions') panel.appendChild(h('section', { class: 'panel ptab-panel' }, sessionsList.node));
+      else if (tab === 'inbox') panel.appendChild(messages.node);
+      else if (tab === 'approvals') approvalsTab(d).forEach(function (n) { panel.appendChild(n); });
+      else if (tab === 'files') {
+        panel.appendChild(h('section', { class: 'panel ptab-panel' }, browse.node));
+        if (drawn !== 'files') browse.show();
+      } else if (tab === 'activity') {
+        if (!stats) stats = root.LabStats.projectPanel(p);
+        stats.update({ project: p, sessions: d.sessions, approvals: d.approvals, ctx: d.ctx });
+        panel.appendChild(h('div', { class: 'pactivity' }, stats.node, PP.activityHistory(d.events)));
+      } else if (tab === 'setup') panel.appendChild(PP.setup(p, d.ctx.machines, openFiles));
+      drawn = tab;
+      if (restore) restore();
+    }
+
+    function queuePanel(d) { return root.LabLaunch.queuePanel(d.queue, load); }
+    function approvalsPanel(d) { return d.approvals.length ? UI.panel('Waiting for your approval', root.LabControl.approvalList(d.approvals, d.ctx, load)) : null; }
+    // overview is today's top of the page: a held launch, the launch approvals, and the roles with the coordinator.
+    function overview(d) {
+      var machines = d.ctx.machines.filter(function (m) { return m.status !== 'revoked'; });
+      return [queuePanel(d), approvalsPanel(d), root.LabRoles.panel(d.project, coordinatorPanel(d.project, d.sessions, machines, load), d.sessions, d.ctx.machines, load)].filter(Boolean);
+    }
+    function approvalsTab(d) {
+      var nodes = [queuePanel(d), approvalsPanel(d)].filter(Boolean);
+      return nodes.length ? nodes : [h('p', { class: 'note empty', text: 'Nothing in this project waits for your approval.' })];
+    }
+
+    function drawHead(d) {
+      var p = d.project;
+      var work = p.tracker_kind && p.tracker_kind !== 'none' && d.summary ? root.LabWork.summaryText(d.summary, Date.now()) : '';
+      var restore = UI.captureState(head);
+      U.clear(head);
+      head.appendChild(PP.header(p, {
+        line: PP.logic.stateLine(p, d.sessions, work, week.cost),
+        onLaunch: function () { S.launchDialog(d.ctx, { project: p.slug }); },
+        onPause: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); },
+        onResume: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); },
+        onStop: function () { confirmStop(p).then(load); },
+      }));
+      restore();
+    }
+
+    function weekRead() {
+      if (week.at && Date.now() - week.at < 300000) return Promise.resolve();
+      week.at = Date.now();
+      return API.projectStats(id, '7d').then(function (r) { week.cost = PP.logic.weekCost(r); }, function () { /* the line leaves it out */ });
     }
 
     // The first read is the one projectView made to resolve the address; later refreshes read the project again.
@@ -1837,73 +1877,37 @@
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
         API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
+        API.workSummaries().then(function (r) { return (r.summaries || []).filter(function (w) { return w.project_id === id; })[0] || null; }, function () { return null; }),
+        weekRead(),
       ]).then(function (r) {
         // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
         if (gone) return;
-        var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
-        // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
-        var restore = UI.captureState(host);
-        U.clear(head);
-        head.appendChild(h('div', null, h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', p.slug),
-          h('h1', null, UI.projectDot(p), p.name || p.slug, ' ', UI.badge(p.autonomy, AUTONOMY_KIND[p.autonomy]), p.paused ? UI.badge('paused', 'bad') : null)));
-        var machines = ctx.machines.filter(function (m) { return m.status !== 'revoked'; });
-        var actions = h('div', { class: 'btn-row wrap' },
-          h('button', { class: 'btn primary', type: 'button', text: 'Launch a worker', onclick: function () { S.launchDialog(ctx, { project: p.slug }); } }),
-          p.paused
-            ? UI.action('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
-            : UI.action('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
-          UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
-          UI.action('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
-        head.appendChild(actions);
-
-        U.clear(body);
-        var queued = root.LabLaunch.queuePanel(r[5].entries, load);
-        if (queued) body.appendChild(queued);
-        if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
-        body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
-        sessionsList.setContext(ctx);
+        var p = r[0].project || r[0];
+        data = { project: p, ctx: r[1], sessions: r[2], approvals: r[3], events: r[4], queue: r[5].entries || [], summary: r[6] };
+        drawHead(data);
+        bar.counts({ sessions: { n: data.sessions.length }, approvals: { n: data.approvals.length + data.queue.length, hot: true } });
+        sessionsList.setContext(data.ctx);
         coordinatorLane = p.coordinator_lane_id || '';
         if (!browse) {
           browse = root.LabBrowse.panel(p);
           if (query.tab === 'files') browse.open(query);
         }
         browse.update(p);
-        body.appendChild(h('section', { class: 'panel ptab-panel' }, tabRow, tabsHost));
-        if (!tabsHost.firstChild) pick(tab);
-        if (!stats) stats = root.LabStats.projectPanel(p);
-        stats.update({ project: p, sessions: sessions, approvals: approvals, ctx: ctx });
-        body.appendChild(stats.node);
-        body.appendChild(messages.node);
-        body.appendChild(resourceSummary(p, 'repositories', p.repositories || [], openFiles));
-        body.appendChild(resourceSummary(p, 'folders', p.folders || [], openFiles));
-        body.appendChild(UI.panel('Settings', UI.facts([
-          ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
-          ['Home repository', p.home_repository],
-          ['Goal', h('div', { class: 'project-goal-summary', text: p.coordinator_brief || 'Not set' })],
-          ['Notifications', root.LabNotifications ? root.LabNotifications.summary(p.id) : ''],
-          ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after approval from ' + reviewPolicyText(p.review_policy)],
-          ['New coordinator', p.coordinator_provider ? newCoordinatorLabel(p, ctx.machines) : 'not set'],
-          ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
-          ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
-          ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + ((p.tracker_config || {}).scope === 'mine' ? 'My projects' : p.tracker_ref || 'Selected projects') : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : p.tracker_kind === 'gitlab' ? 'GitLab · ' + p.tracker_ref : 'None'],
-          ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
-        ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
-        body.appendChild(UI.panel('History', UI.table([
-          { label: 'When', cell: function (e) { return U.clock(e.occurred_at || e.recorded_at); } },
-          { label: 'Event', cell: function (e) { return e.type; } },
-          { label: 'By', cell: function (e) { return e.actor.kind; } },
-          { label: 'Detail', cls: 'main', cell: function (e) { return e.data && e.data.from ? e.data.from + ' → ' + e.data.to : ''; } },
-        ], events.slice(-20).reverse(), { empty: 'No events.' })));
-        restore();
+        if (stats) stats.update({ project: p, sessions: data.sessions, approvals: data.approvals, ctx: data.ctx });
+        if (drawn !== tab || REDRAWN[tab]) draw();
       }, function (e) {
         if (gone) return;
-        U.clear(body); U.clear(head);
+        // The panel is cleared, so no tab is drawn: the next read that succeeds draws the chosen tab again, with its kept panel.
+        if (drawn === 'files' && browse) browse.hide();
+        drawn = '';
+        data = null;
+        U.clear(panel); U.clear(head);
         head.appendChild(h('h1', { text: 'Project' }));
-        body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
+        panel.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
       });
     }
     var gone = false;
+    bar.select(tab, false);
     load();
     var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
     return function () { gone = true; stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
@@ -1926,7 +1930,7 @@
         h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', UI.link('#/projects/' + encodeURIComponent(p.id), p.slug), ' / Work'),
         h('h1', null, UI.projectDot(p), 'Work · ' + (p.name || p.slug))));
       U.clear(body);
-      work = root.LabWork.panel(p);
+      work = root.LabWork.panel(p, params.query);
       head.appendChild(work.headerControls);
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));

@@ -82,7 +82,7 @@ func TestConsoleIconActions(t *testing.T) {
 			project := "#/projects/" + w.project.ID
 			for _, page := range []struct{ name, route, ready string }{
 				{"sessions", "#/", `.icon-btn[aria-label="Rename"]`},
-				{"project", project, `.icon-btn[aria-label="Settings"]`},
+				{"project", project, `.icon-btn[aria-label="More actions"]`},
 				{"repositories", project + "/settings?section=repositories", `#settings-repositories .icon-btn[aria-label="Edit"]`},
 				{"folders", project + "/settings?section=folders", `#settings-folders .icon-btn[aria-label="Add folder"]`},
 				{"work", project + "/work", `.icon-btn[aria-label="Refresh"]`},
@@ -101,8 +101,9 @@ func TestConsoleIconActions(t *testing.T) {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}
 				if page.name == "project" {
-					wait(`!!document.querySelector('.icon-btn[aria-label="Pause"] svg.icon-pause path[d="M9 5v14M15 5v14"]')`)
-					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
+					wait(`!!document.querySelector('.phead-pause[aria-label="Pause"] svg.icon-pause path[d="M9 5v14M15 5v14"]')`)
+					eval(`__browserClick(document.querySelector('.project-tab[data-tab="setup"]'))`)
+					wait(`!!document.querySelector('a[aria-label="Edit repositories"]') && !!document.querySelector('a[aria-label="Edit folders"]') && document.querySelector('.psetup-card .notification-summary')?.textContent === 'global defaults' && !document.querySelector('.psetup-card a') && !document.querySelector('main .notifications')`)
 					clean, err := chromedp.Run(ctx, evaluate[bool](`!document.querySelector('main .error')`))
 					if err != nil || !clean {
 						var missing []string
@@ -113,16 +114,22 @@ func TestConsoleIconActions(t *testing.T) {
 						}
 						t.Fatalf("project has an error: %v; missing routes: %s", err, strings.Join(missing, ", "))
 					}
-					if err := chromedp.Do(ctx, chromedp.Focus(`.icon-btn[aria-label="Settings"]`), chromedp.KeyEvent(kb.Enter)); err != nil {
+					eval(`__browserClick(document.querySelector('.icon-btn[aria-label="More actions"]'))`)
+					wait(`!!document.querySelector('dialog.menu-sheet[open] a.sheet-item[href$="/settings"]')`)
+					if err := chromedp.Do(ctx, chromedp.Focus(`dialog.menu-sheet[open] a.sheet-item[href$="/settings"]`), chromedp.KeyEvent(kb.Enter)); err != nil {
 						t.Fatal(err)
 					}
 					wait(`!!document.querySelector('#settings-general')`)
 					eval(`location.hash = '` + project + `'`)
-					wait(`!!document.querySelector('.icon-btn[aria-label="Stop workers"]')`)
-					eval(`__browserClick(document.querySelector('.icon-btn[aria-label="Stop workers"]'))`)
+					wait(`!!document.querySelector('.icon-btn[aria-label="More actions"]')`)
+					eval(`__browserClick(document.querySelector('.icon-btn[aria-label="More actions"]'))`)
+					wait(`!!document.querySelector('dialog.menu-sheet[open] button.sheet-item.danger-text')`)
+					eval(`__browserClick(document.querySelector('dialog.menu-sheet[open] button.sheet-item.danger-text'))`)
 					wait(`!!document.querySelector('dialog.modal[open] button[type="submit"].danger')`)
-					eval(`document.querySelector('dialog.modal').close(); document.querySelector('.stats-panel').scrollIntoView({block:'start'})`)
-					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications') && !document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
+					eval(`document.querySelector('dialog.modal[open]').close(); __browserClick(document.querySelector('.project-tab[data-tab="activity"]'))`)
+					wait(`!!document.querySelector('.stats-panel')`)
+					eval(`document.querySelector('.stats-panel').scrollIntoView({block:'start'})`)
+					wait(`!document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
 					eval(`window.scrollTo(0,0)`)
 				}
 				if page.name == "repositories" {

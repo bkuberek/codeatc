@@ -252,7 +252,7 @@ func (m *Module) listSummaries(w http.ResponseWriter, r *http.Request, _ console
 // refreshSummaries is `POST /v1/work/summaries/refresh`: one once read per project with a readable tracker, at most
 // MaxWorkRelays at a time, in the background.
 func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
-	count, err := m.startSummaryRefresh(r.Context())
+	count, err := m.startSummaryRefresh(r.Context(), false)
 	if err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func (m *Module) refreshSummaries(w http.ResponseWriter, r *http.Request, _ cons
 	return nil
 }
 
-func (m *Module) startSummaryRefresh(ctx context.Context) (int, error) {
+func (m *Module) startSummaryRefresh(ctx context.Context, scheduled bool) (int, error) {
 	if !m.refreshing.CompareAndSwap(false, true) {
 		return 0, nil
 	}
@@ -298,7 +298,12 @@ func (m *Module) startSummaryRefresh(ctx context.Context) (int, error) {
 	}
 	handedOff = true
 	m.routes.Go(func(ctx context.Context) {
-		defer m.refreshing.Store(false)
+		defer func() {
+			m.refreshing.Store(false)
+			if m.opts.afterSummaryRefresh != nil {
+				m.opts.afterSummaryRefresh()
+			}
+		}()
 		slots := make(chan struct{}, MaxWorkRelays)
 		var wg sync.WaitGroup
 		for _, x := range targets {
@@ -308,11 +313,15 @@ func (m *Module) startSummaryRefresh(ctx context.Context) (int, error) {
 				wg.Wait()
 				return
 			}
+			if scheduled && !m.summaryReadsAllowed(ctx) {
+				<-slots
+				break
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				if _, _, err := m.once(ctx, x.t, x.id); err != nil {
+				if _, _, err := m.summaryOnce(ctx, x.t, x.id, scheduled); err != nil {
 					m.log.Debug("a work summary could not be read", "project", x.id, "error", err)
 				}
 			}()
