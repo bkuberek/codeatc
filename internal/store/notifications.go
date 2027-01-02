@@ -278,6 +278,42 @@ func (q *Queries) AcknowledgeNotification(ctx context.Context, kind, id string, 
 	})
 }
 
+// approvalNotificationText names only launch metadata, never the prompt or other request content.
+func (q *Queries) approvalNotificationText(ctx context.Context, a Approval) (string, error) {
+	var launch struct {
+		Name        string `json:"name"`
+		Role        string `json:"role"`
+		Handle      string `json:"handle"`
+		MachineName string `json:"machine_name"`
+	}
+	if err := json.Unmarshal(a.Request, &launch); err != nil {
+		return "", err
+	}
+	project, err := q.GetProject(ctx, a.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	worker := launch.Name
+	if a.Kind == ApprovalKindRelaunch {
+		worker = launch.Handle
+	}
+	if worker == "" {
+		worker = launch.Role
+	}
+	if worker == "" {
+		worker = "worker"
+	}
+	machine := launch.MachineName
+	if machine == "" {
+		machine = "the selected machine"
+	}
+	verb := "Launch"
+	if a.Kind == ApprovalKindRelaunch {
+		verb = "Relaunch"
+	}
+	return fmt.Sprintf("%s %s for %s on %s is waiting for approval", verb, worker, project.Slug, machine), nil
+}
+
 // NotificationSource reads current attention and actionability immediately before every attempt.
 func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (text, sender string, active bool, err error) {
 	var seen bool
@@ -307,7 +343,8 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 		var a Approval
 		a, err = q.GetApproval(ctx, j.SourceID)
 		if err == nil {
-			text, sender, active = "A launch is waiting for approval", "coordinator", a.State == ApprovalPending && a.ExpiresAt > q.nowMs()
+			text, err = q.approvalNotificationText(ctx, a)
+			sender, active = "coordinator", a.State == ApprovalPending && a.ExpiresAt > q.nowMs()
 		}
 	case "notice":
 		if fixed, ok := messageNotices[j.Transition]; ok {
