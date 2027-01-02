@@ -219,7 +219,7 @@ function load(data, opts) {
   const document = fakeDOM();
   const timers = [];
   const ctx = vm.createContext({ document, console, URL, Date, JSON, Object, Array, Promise, String, Number, Math, Infinity, setTimeout, clearTimeout,
-    setInterval: (fn, ms) => { timers.push({ fn, ms, on: true }); return timers.length - 1; }, clearInterval: (i) => { if (timers[i]) timers[i].on = false; } });
+    setInterval: (fn, millis) => { timers.push({ fn, millis, on: true }); return timers.length - 1; }, clearInterval: (i) => { if (timers[i]) timers[i].on = false; } });
   ctx.window = ctx;
   const wide = opts.wide !== false;
   ctx.matchMedia = (q) => ({ matches: /min-width: 1024px/.test(q) ? wide : /max-width: 720px/.test(q) ? !wide : false, addEventListener() {}, removeEventListener() {} });
@@ -646,7 +646,7 @@ test('the expiry labels move every minute on a phone and on a desk, though the d
   await tick();
   const label = () => page.byClass('apv-expiry')[0].textContent;
   assert.strictEqual(label(), 'in 2h 30m');
-  const timer = h.timers.find((t) => t.on && t.ms === 60000);
+  const timer = h.timers.find((t) => t.on && t.millis === 60000);
   assert.ok(timer, 'a timer of one minute');
   clock += 90 * M;
   timer.fn();
@@ -661,7 +661,7 @@ test('the expiry labels move every minute on a phone and on a desk, though the d
   assert.strictEqual(rowLabel(), 'in 2h 30m');
   assert.strictEqual(pane(host).byClass('apv-expiry')[0].textContent, 'in 2h 30m');
   d.ctx.Date = class extends Date { static now() { return clock; } };
-  d.timers.find((t) => t.on && t.ms === 60000).fn();
+  d.timers.find((t) => t.on && t.millis === 60000).fn();
   assert.strictEqual(rowLabel(), 'in 1h 0m');
   assert.strictEqual(pane(host).byClass('apv-expiry')[0].textContent, 'in 1h 0m');
   d.stop();

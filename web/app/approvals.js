@@ -131,8 +131,8 @@
     var text = left <= 0 ? 'now' : 'in ' + untilText(left);
     return { text: text, tone: left < HOUR ? 'urgent' : left < SOON ? 'soon' : 'calm' };
   }
-  function untilText(ms) {
-    var s = Math.round(ms / 1000);
+  function untilText(millis) {
+    var s = Math.round(millis / 1000);
     if (s < 60) return s + 's';
     if (s < 3600) return Math.floor(s / 60) + 'm';
     if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
@@ -664,10 +664,10 @@
     });
   }
 
-  // every runs fn each ms and answers the function that stops it (none where the page has no timers).
-  function every(ms, fn) {
+  // every runs fn every millis milliseconds and answers the function that stops it (none where the page has no timers).
+  function every(millis, fn) {
     if (typeof root.setInterval !== 'function') return null;
-    var timer = root.setInterval(fn, ms);
+    var timer = root.setInterval(fn, millis);
     return function () { root.clearInterval(timer); };
   }
 
