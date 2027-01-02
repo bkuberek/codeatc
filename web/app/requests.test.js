@@ -19,46 +19,12 @@ function req(over) {
 
 // --- the pure logic ---
 
-test('the filters keep a kind, and the launch approvals show under All and Approvals only', () => {
-  const list = [req({ id: 'a', kind: 'decision' }), req({ id: 'b', kind: 'approval' }), req({ id: 'c', kind: 'check' })];
-  assert.deepStrictEqual(R.filterRequests(list, 'all').map((r) => r.id), ['a', 'b', 'c']);
-  assert.deepStrictEqual(R.filterRequests(list, 'decision').map((r) => r.id), ['a']);
-  assert.deepStrictEqual(R.filterRequests(list, 'approval').map((r) => r.id), ['b']);
-  assert.deepStrictEqual(R.filterRequests(list, 'check').map((r) => r.id), ['c']);
-  const launches = [{ id: 'x' }];
-  assert.strictEqual(R.filterLaunchApprovals(launches, 'all').length, 1);
-  assert.strictEqual(R.filterLaunchApprovals(launches, 'approval').length, 1);
-  assert.strictEqual(R.filterLaunchApprovals(launches, 'decision').length, 0);
-  assert.strictEqual(R.filterLaunchApprovals(launches, 'check').length, 0);
-  assert.deepStrictEqual(R.FILTERS.map((f) => f[1]), ['All', 'Decisions', 'Approvals', 'Checks']);
-});
-
-test('the groups: owner and coordinator oldest first, decided with the latest first', () => {
-  const list = [
-    req({ id: 'o2', created_at: 200 }), req({ id: 'o1', created_at: 100 }),
-    req({ id: 'c2', state: 'at_coordinator', created_at: 20 }), req({ id: 'c1', state: 'at_coordinator', created_at: 10 }),
-    req({ id: 'd1', state: 'answered', closed_at: 50 }), req({ id: 'd2', state: 'expired', closed_at: 70 }), req({ id: 'd3', state: 'canceled', closed_at: 60 }),
-  ];
-  const g = R.groups(list, 'all');
-  assert.deepStrictEqual(g.atOwner.map((r) => r.id), ['o1', 'o2']);
-  assert.deepStrictEqual(g.atCoordinator.map((r) => r.id), ['c1', 'c2']);
-  assert.deepStrictEqual(g.decided.map((r) => r.id), ['d2', 'd3', 'd1']);
-  assert.deepStrictEqual(R.groups(list.concat([req({ id: 'k', kind: 'check', created_at: 1 })]), 'check').atOwner.map((r) => r.id), ['k']);
-  assert.strictEqual(R.sectionOf(list[0]), 'owner');
-  assert.strictEqual(R.sectionOf(list[2]), 'coordinator');
-  assert.strictEqual(R.sectionOf(list[4]), 'decided');
-});
-
 test('the badge is the pending approvals plus the requests at the owner', () => {
   assert.strictEqual(R.badgeCount(2, 3), 5);
   assert.strictEqual(R.badgeCount(0, 0), 0);
   assert.strictEqual(R.badgeCount(undefined, 4), 4);
   assert.strictEqual(R.badgeCount(3, null), 3);
   assert.strictEqual(R.badgeCount('x', -1), 0);
-});
-
-test('"Show decided" asks for the last 7 days', () => {
-  assert.strictEqual(R.closedSince(NOW), NOW - 7 * 86400000);
 });
 
 test('the detail is cut after 12 lines', () => {
@@ -200,7 +166,6 @@ function load(answerRequest, extra) {
   ctx.LabUI.toast = () => {}; // a toast removes itself after a while, which the tiny DOM does not need to see
   ctx.LabAPI = Object.assign({ attachmentURL: (id) => '/v1/attachments/' + id, answerRequest: (...a) => { calls.push(a); return answerRequest(...a); } }, extra && extra.api);
   ctx.LabSessions = Object.assign({ projectChip: (c, id) => { const p = id && c.projectsById[id]; return document.createTextNode(p ? 'chip:' + p.slug : 'No project'); } }, extra && extra.sessions);
-  if (extra && extra.page) { ctx.LabLive = { watch: (opts) => { ctx.watched = opts; return () => {}; } }; run('control.js'); }
   return { document, ctx, calls, R: ctx.LabRequests };
 }
 
@@ -354,116 +319,4 @@ test('hostile text in a request stays text', () => {
   assert.ok(card.byTag('a').every((a) => !/javascript/i.test(a.getAttribute('href') || '')));
   assert.ok(card.textContent.includes('<img src=x onerror=alert(1)>'));
   assert.strictEqual(card.byClass('req-option')[0].textContent, '<b>Yes</b>');
-});
-
-// --- the Approvals page ---
-
-function pageHarness(requests, approvals) {
-  const asked = [];
-  const api = {
-    requests: (p) => { asked.push(p); return Promise.resolve({ requests: requests.filter((r) => R.isOpen(r) || p.closed_since), at_owner: 0, at_coordinator: 0 }); },
-    request: (id) => { const r = requests.find((x) => x.id === id); return r ? Promise.resolve({ request: r }) : Promise.reject({ status: 404 }); },
-    approvals: (state) => { asked.push({ approvals: state }); return Promise.resolve({ approvals: approvals || [] }); },
-  };
-  const sessions = { context: () => Promise.resolve({ machines: [], projects: [], projectsById: { P1: { id: 'P1', slug: 'ropeshift' } } }) };
-  const h = load(() => Promise.resolve({}), { api, sessions, page: true });
-  h.asked = asked;
-  h.open = (query) => {
-    const host = h.document.createElement('div');
-    h.document.body.appendChild(host);
-    h.ctx.LabControl.approvalsPage(host, query || {});
-    return host;
-  };
-  return h;
-}
-
-const titles = (host) => host.byClass('request-card').map((c) => c.byClass('req-title')[0].textContent);
-
-test('the page lists requests at the owner oldest first, above the launch approvals, then the coordinators\' in a closed section', async () => {
-  const requests = [
-    req({ id: 'B', question: 'second', created_at: 200 }), req({ id: 'A', question: 'first', created_at: 100 }),
-    req({ id: 'C', question: 'waiting', state: 'at_coordinator', created_at: 50, coordinator: { handle: 'coord' } }),
-  ];
-  const launch = { id: 'LA', state: 'pending', project_id: 'P1', created_at: NOW, expires_at: NOW + H, request: {} };
-  const h = pageHarness(requests, [launch]);
-  const host = h.open();
-  await tick(); await tick();
-  assert.deepStrictEqual(titles(host).slice(0, 2), ['first', 'second']);
-  const kids = host.byClass('req-coordinators')[0];
-  assert.match(kids.byTag('summary')[0].textContent, /^Waiting on coordinators \(1\)$/);
-  assert.strictEqual(kids.byClass('request-card').length, 1);
-  assert.ok(!kids.attrs.open && !kids.open, 'closed by default');
-  assert.ok(host.byClass('request-card')[1].parentNode !== kids);
-  const order = host.all((e) => e.classList.contains('request-card') || e.classList.contains('req-coordinators') || (e.classList.contains('message') && !e.classList.contains('request-card')));
-  assert.strictEqual(order.findIndex((e) => !e.classList.contains('request-card') && !e.classList.contains('req-coordinators')) > 1, true, 'the launch approval comes after the owner requests');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.asked.find((a) => a.state))), { state: 'open', limit: 100, cursor: '' });
-  assert.deepStrictEqual(Array.from(h.ctx.watched.types), ['request.', 'approval.', 'project.', 'launch.']);
-});
-
-test('the filters narrow the page, and Approvals keeps the launch approvals', async () => {
-  const requests = [req({ id: 'D', kind: 'decision', question: 'dec' }), req({ id: 'P', kind: 'approval', question: 'app' }), req({ id: 'K', kind: 'check', question: 'chk' })];
-  const launch = { id: 'LA', state: 'pending', project_id: 'P1', created_at: NOW, expires_at: NOW + H, request: {} };
-  const h = pageHarness(requests, [launch]);
-  const host = h.open();
-  await tick(); await tick();
-  const press = (label) => host.byClass('chip').find((c) => c.textContent === label).click();
-  const launches = () => host.all((e) => e.classList.contains('message') && !e.classList.contains('request-card')).length;
-  assert.strictEqual(titles(host).length, 3);
-  assert.strictEqual(launches(), 1);
-  press('Decisions');
-  assert.deepStrictEqual(titles(host), ['dec']);
-  assert.strictEqual(launches(), 0);
-  press('Approvals');
-  assert.deepStrictEqual(titles(host), ['app']);
-  assert.strictEqual(launches(), 1);
-  press('Checks');
-  assert.deepStrictEqual(titles(host), ['chk']);
-  press('All');
-  assert.strictEqual(titles(host).length, 3);
-});
-
-test('"Show decided" adds the requests closed in the last 7 days', async () => {
-  const requests = [req({ id: 'O', question: 'open' }), req({ id: 'X', question: 'done', state: 'answered', closed_at: NOW - H, answer: { option: 'Yes', index: 0, by: 'owner', at: NOW - H } })];
-  const h = pageHarness(requests, []);
-  const host = h.open();
-  await tick(); await tick();
-  assert.deepStrictEqual(titles(host), ['open']);
-  const box = host.byTag('input')[0];
-  box.checked = true;
-  box.fire('change');
-  await tick(); await tick();
-  assert.deepStrictEqual(titles(host), ['open', 'done']);
-  const asked = h.asked.filter((a) => a.state);
-  assert.strictEqual(asked[0].closed_since, undefined);
-  assert.ok(asked[asked.length - 1].closed_since > Date.now() - 7 * 86400000 - 5000 && asked[asked.length - 1].closed_since < Date.now() - 7 * 86400000 + 5000);
-});
-
-test('?request=<id> scrolls to the card and opens it, and opens the coordinators section when it is there', async () => {
-  const requests = [req({ id: 'A', question: 'one' }), req({ id: 'W', question: 'waiting', state: 'at_coordinator', detail: Array.from({ length: 20 }, (_, i) => 'row ' + i).join('\n\n') })];
-  const h = pageHarness(requests, []);
-  const host = h.open({ request: 'W' });
-  await tick(); await tick();
-  const card = h.document.getElementById('request-W');
-  assert.ok(card.scrolled && card.focused);
-  assert.ok(card.classList.contains('focus'));
-  assert.ok(card.textContent.includes('row 19'), 'its detail is open');
-  assert.strictEqual(host.byClass('req-coordinators')[0].open, true);
-  assert.ok(!h.document.getElementById('request-A').scrolled);
-});
-
-test('?request=<id> of a decided request fetches it when "Show decided" is off', async () => {
-  const requests = [req({ id: 'X', question: 'old one', state: 'expired', closed_at: NOW - 30 * 86400000 })];
-  const h = pageHarness(requests, []);
-  h.ctx.LabAPI.requests = () => Promise.resolve({ requests: [] });
-  const host = h.open({ request: 'X' });
-  await tick(); await tick();
-  assert.deepStrictEqual(titles(host), ['old one']);
-  assert.ok(h.document.getElementById('request-X').scrolled);
-});
-
-test('?request=<id> of an unknown request says so', async () => {
-  const h = pageHarness([], []);
-  const host = h.open({ request: 'NOPE' });
-  await tick(); await tick();
-  assert.match(host.textContent, /not known to the console/);
 });

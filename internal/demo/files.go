@@ -238,3 +238,20 @@ th{font-weight:600;background:#f9fafb}.n{text-align:right;font-variant-numeric:t
 <p>Recommendation: 90 days. Rollups older than that are already verified by the nightly check.</p>
 </body></html>
 `
+
+// datepickerNotes is the markdown a lumen worker attaches to its check (owner-requests.md, "Checks").
+const datepickerNotes = `# Date picker keys (LUM-024)
+
+Open the Stations page on a phone with a keyboard, focus the date field and press:
+
+| Key | Expected |
+|---|---|
+| Left, Right | One day back or ahead |
+| Up, Down | One week back or ahead |
+| Page Up, Page Down | One month back or ahead |
+| Home, End | The first or last day of the week |
+| Enter | Chooses the day and closes the picker |
+
+- [x] Desktop Chrome and Safari
+- [ ] A phone with a keyboard
+`

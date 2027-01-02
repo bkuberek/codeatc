@@ -169,6 +169,9 @@ func workerBusy(p *play) {
 		if s.Key == "harbor-112" {
 			p.send("planner:harbor", "hb-112: payment idempotency tests pass; checking retries next.", "notice")
 		}
+		if s.Key == "lumen-024" && round%8 == 0 {
+			askCheck(p)
+		}
 		switch round % 3 {
 		case 0:
 			p.say("The change holds for the happy path. Next: the error cases and a test for each.")
@@ -179,6 +182,31 @@ func workerBusy(p *play) {
 			p.say("Rebased on main; nothing conflicts.")
 		}
 	}
+}
+
+// askCheck has a worker ask its coordinator to check something on a phone, with the notes attached and an expiry
+// within the hour: the coordinator leaves it, so it waits on the coordinator on the Approvals page, where the owner
+// can answer in its place.
+func askCheck(p *play) {
+	s := p.part()
+	var files []string
+	if cwd := p.cwd(); cwd != "" {
+		path := filepath.Join(cwd, "docs", "datepicker-keys.md")
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if os.WriteFile(path, []byte(datepickerNotes), 0o644) == nil {
+			files = append(files, path)
+		}
+	}
+	p.tool("atc_ask", "Asking the coordinator to check the date picker on a phone")
+	body := map[string]any{"id": protocol.NewULID(), "question": "Do the date picker's keys work on a phone with a keyboard?", "kind": "check",
+		"options": []string{"Yes, they work", "No, something is off"}, "item": s.Issue, "files": files, "expires_in_ms": int64(45 * time.Minute / time.Millisecond),
+		"detail": "Arrow keys move a day, Page Up and Page Down a month, Home and End the week. The notes list what to press and what to expect."}
+	var asked protocol.AskReply
+	if err := p.call(actor.CallAsk, body, &asked); err != nil {
+		p.d.log.Info("demo: the check was refused", "error", err)
+		return
+	}
+	p.say("Asked the coordinator to check the keys on a phone; carrying on meanwhile.")
 }
 
 func workerFinished(p *play) {
@@ -257,7 +285,12 @@ func workerAsksOwner(p *play) {
 		}
 		p.tool("atc_ask", "Asking the coordinator: "+q.q)
 		var asked protocol.AskReply
-		body := map[string]any{"id": protocol.NewULID(), "question": q.q, "options": options, "detail": q.detail, "kind": "decision", "files": files}
+		// The first question is a decision with the table attached, the second an approval; both name the worker's item.
+		kind := "decision"
+		if round%2 == 1 {
+			kind = "approval"
+		}
+		body := map[string]any{"id": protocol.NewULID(), "question": q.q, "options": options, "detail": q.detail, "kind": kind, "files": files, "item": s.Issue}
 		if err := p.call(actor.CallAsk, body, &asked); err != nil {
 			p.d.log.Info("demo: the question was refused", "error", err)
 			p.idle()

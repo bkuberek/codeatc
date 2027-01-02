@@ -1,18 +1,17 @@
-// Owner requests on the Approvals page (owner-requests.md, "The Approvals page"): the logic that node tests (the filters,
-// the groups, the badge's sum, the cut of the detail, the expiry text, the buttons a request gets, the comment's size,
-// the lines about an escalation and an outcome) and the request card. A card shows the kind and the question, the
-// detail as safe markdown (cut after 12 lines), the files, who asked and its project, an escalation, the times, and one
-// button per option, all of one weight so no option looks like the default, with an optional comment. Pressing an option
-// answers at once, with no confirmation: each option is the asker's own and the answer is a message, not an action of
-// the console. Text from a request goes into the page as text, or through markdown.js, never as markup.
+// Owner requests (owner-requests.md): the request card that the Work page draws inline for an item's request
+// (work.md, "The Work page"), and the logic that node tests (the badge's sum, the cut of the detail, the expiry text, the
+// buttons a request gets, the comment's size, the lines about an escalation and an outcome), which the Approvals page
+// (approvals.js) shares. A card shows the kind and the question, the detail as safe markdown (cut after 12 lines), the
+// files, who asked and its project, an escalation, the times, and one button per option, all of one weight so no option
+// looks like the default, with an optional comment. Pressing an option answers at once, with no confirmation: each
+// option is the asker's own and the answer is a message, not an action of the console. Text from a request goes into the
+// page as text, or through markdown.js, never as markup.
 (function (root) {
   'use strict';
 
   var MAX_COMMENT_BYTES = 2000;
   var DETAIL_LINES = 12;
-  var DECIDED_DAYS = 7;
   var KIND_LABEL = { decision: 'Decision', approval: 'Approval', check: 'Check' };
-  var FILTERS = [['all', 'All'], ['decision', 'Decisions'], ['approval', 'Approvals'], ['check', 'Checks']];
   // Every option button has this class and no other: there is no primary one.
   var OPTION_CLASS = 'btn req-option';
   var COORDINATOR_LINE = 'Answer in the coordinator\'s place';
@@ -21,47 +20,11 @@
 
   function isOpen(r) { return !!r && (r.state === 'at_owner' || r.state === 'at_coordinator'); }
 
-  // matchesFilter says whether something of this kind shows under a filter. The kind of a launch approval is 'launch',
-  // which only All and Approvals show.
-  function matchesFilter(filter, kind) {
-    if (!filter || filter === 'all') return true;
-    if (filter === 'approval') return kind === 'approval' || kind === 'launch';
-    return kind === filter;
-  }
-
-  function filterRequests(list, filter) {
-    return (list || []).filter(function (r) { return matchesFilter(filter, r.kind); });
-  }
-
-  function filterLaunchApprovals(list, filter) {
-    return matchesFilter(filter, 'launch') ? (list || []) : [];
-  }
-
-  function oldestFirst(a, b) { return (a.created_at - b.created_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
-  function newestClosedFirst(a, b) { return ((b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0)) || (a.id < b.id ? 1 : -1); }
-
-  // groups sorts the requests of a filter into what waits on the owner (oldest first), what waits on a coordinator
-  // (oldest first) and what is decided (the latest first).
-  function groups(list, filter) {
-    var kept = filterRequests(list, filter);
-    return {
-      atOwner: kept.filter(function (r) { return r.state === 'at_owner'; }).sort(oldestFirst),
-      atCoordinator: kept.filter(function (r) { return r.state === 'at_coordinator'; }).sort(oldestFirst),
-      decided: kept.filter(function (r) { return !isOpen(r); }).sort(newestClosedFirst),
-    };
-  }
-
-  // sectionOf names the part of the page a request is in: owner, coordinator or decided.
-  function sectionOf(r) { return r.state === 'at_owner' ? 'owner' : r.state === 'at_coordinator' ? 'coordinator' : 'decided'; }
-
   // badgeCount is the badge of Approvals: the launch approvals pending plus the requests at_owner.
   function badgeCount(pendingApprovals, atOwner) {
     function n(v) { v = Number(v); return isFinite(v) && v > 0 ? Math.floor(v) : 0; }
     return n(pendingApprovals) + n(atOwner);
   }
-
-  // closedSince is the `closed_since` of "Show decided": the last 7 days.
-  function closedSince(now) { return now - DECIDED_DAYS * 86400000; }
 
   // truncateDetail cuts a detail after n lines: {text, cut, total}.
   function truncateDetail(text, n) {
@@ -292,9 +255,8 @@
   function newState() { return { drafts: {}, expanded: {}, answered: {}, refused: {}, sending: {} }; }
 
   var R = {
-    MAX_COMMENT_BYTES: MAX_COMMENT_BYTES, DETAIL_LINES: DETAIL_LINES, KIND_LABEL: KIND_LABEL, FILTERS: FILTERS, OPTION_CLASS: OPTION_CLASS,
-    COORDINATOR_LINE: COORDINATOR_LINE, kindLabel: kindLabel, isOpen: isOpen, matchesFilter: matchesFilter, filterRequests: filterRequests,
-    filterLaunchApprovals: filterLaunchApprovals, groups: groups, sectionOf: sectionOf, badgeCount: badgeCount, closedSince: closedSince,
+    MAX_COMMENT_BYTES: MAX_COMMENT_BYTES, DETAIL_LINES: DETAIL_LINES, KIND_LABEL: KIND_LABEL, OPTION_CLASS: OPTION_CLASS,
+    COORDINATOR_LINE: COORDINATOR_LINE, kindLabel: kindLabel, isOpen: isOpen, badgeCount: badgeCount,
     truncateDetail: truncateDetail, expiryText: expiryText, answerModel: answerModel, utf8Length: utf8Length, checkComment: checkComment,
     escalationLine: escalationLine, outcomeOf: outcomeOf, refusalOf: refusalOf, card: card, newState: newState,
   };

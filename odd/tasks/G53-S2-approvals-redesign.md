@@ -1,0 +1,45 @@
+# G53-S2 Approvals redesign
+
+Branch `feat/0016-s2-approvals`. Proposal [0016](../../docs/proposals/0016-messaging-and-approvals.md), slice S2. Specs: owner-requests.md ("The Approvals page"), console-api.md ("Web UI"), work.md ("The Work page", one sentence), demo.md ("The story").
+
+## Scope
+
+The Approvals page is rebuilt as a queue beside the decision, as the proposal and its prototype design it, on the console's real data and with no design flag:
+
+- `web/app/approvals.js` (`LabApprovals`) and `web/app/approvals.css`, a stylesheet of its own so the parallel slices that touch `app.css` do not collide with it. The page reads the open requests and those closed in the last 7 days, the launch approvals, the sessions of the coordinators that asked for a launch, and the projects; no route changes.
+- On a desk (1024 px and wider) one frame holds the queue (420 px) and the open decision; choosing a row opens it in the pane and changes the address (`?request=<id>`, `?approval=<id>`) without drawing the page again. The tabs Waiting on you, On coordinators and Decided carry their counts; the kind chips are All, Decisions, Approvals (with the launch approvals) and Checks; a search reads the question, the asker, the project and the item. The queue is sorted by expiry, soonest first.
+- A row shows the kind tag, the project chip, the item chip, the expiry (red under an hour, amber under six), the question, the asker's mark (its role's shape in the project's colour) and handle, "via" an escalation, and thumbnails of its files.
+- The decision shows the tags and expiry, the question, who asked (role, provider, machine), an escalation as a quote, the whole detail as markdown, and the files. Its answer sits in a footer that stays at the bottom of the pane: the comment, one button per option with its number, all of one weight, and a line that says what goes to whom. Once decided, the pane shows the outcome and, for an answered request, the answer message as the asker received it.
+- A launch approval is a decision: the launch is its question, the coordinator its asker, what the owner approves under the asker (machine, provider, model and effort, role and the lane it serves, repository or directory, branch, permission mode, stream, including the one a role launch inherits, which X172 puts on the approval as `inherited_stream`), the prompt its detail, Approve and Deny its options, the comment its note.
+- On a phone or tablet the queue is the page and a row opens the decision as its own page (`#/approvals/<id>`, titled Decision, with the back button), the answer at its end.
+- The files show in today's inline view (`files.js`) until slice S3's viewer lands: the page calls `LabViewer.card` when `window.LabViewer` exists, and `LabApprovals.hooks.openFile` is where S3 opens a file beside the question. The item chip uses S5's `LabTaskConversation.chip` when it exists.
+- `control.js` loses the old page (the project page keeps `approvalList` until S4); `requests.js` keeps the request card, which the Work page draws inline, and loses the page's filters and groups.
+- The demo: the Tidewater worker's questions name its item and alternate a decision (with its HTML table) and an approval; a Lumen worker asks its coordinator a check with a markdown file, expiring within the hour, which stays with the coordinator.
+
+X170 (Approvals before Machines), X171 (Approve and Deny on a push) and the badge are unchanged. X172 (`approvals_in_inbox`) changes the inbox, not this page.
+
+## Decisions
+
+- **Keys 1 to 6 (open question 7).** They move focus to an option while focus is anywhere in the decision but not in a field, and Enter presses the focused option. The decision is focusable (`tabindex="-1"`), so a click in it puts focus there. No single key answers.
+- **Launch approvals decide with the comment as the note, both buttons of one weight.** Today's card had a primary Approve and a Deny that asked for a note in a dialog; the design puts every option at one weight and the comment in the footer, so Deny no longer opens a dialog.
+- **The outcome stays in the pane's flow**, after the files, as the prototype's answered screen shows it; the decision the owner just answered stays open though its tab no longer lists it.
+- **The coordinator of a launch approval** is named by its session's handle, read from `GET /v1/sessions` only when a launch approval waits; without it, by `coordinator:<slug>`.
+- **The page's title on a phone** is the page's own heading with its line, as the design draws it, so the top bar does not repeat it.
+
+## Tests
+
+- `node --test web/app/*.test.js`: all pass. `web/app/approvals.test.js` is new (27 tests: the entries, tabs, order, kind chips, search, expiry, head, footer lines, outcome, answer body, keys, marks and address; and the page in a tiny DOM: the queue beside the decision, choosing a row, answering a request and a launch approval, a launch approval's facts, refusals, the comment's limit, keys, the coordinators' tab, Decided, an unknown request, the phone, hostile text). Each fails on the base, which has no `approvals.js`. The old page's tests in `requests.test.js` went with the old page.
+- Browser: `TestApprovalsQueueBesideTheDecision` (new) at 1440x900 and 390x844, light and dark: the queue's order and counts, the footer not moving while a long detail scrolls, one weight of options, a digit in the comment staying a digit, 2 then Enter answering through the route, the launch approval, and on a phone the decision's page. It fails on the base (no queue). The existing browser tests of the area pass: `TestApprovalsComeBeforeMachines`, `TestTheThemeFollowsTheSystemScheme` (now waits for the decision), `TestAnHTMLArtifactCannotActAsTheOwner` (now in a desk's window, where `?request=` stays the address), `TestTheFilesTabInABrowser`, `TestABrowsedHTMLFileCannotActAsTheOwner`, `TestTheHeaderIsOneRowOnADesk`, `TestStreamForms` and `TestStreamSettingsShowLeads` (now open the launch approval to read its facts), `TestOwnerBlockersOnTheWorkPage`, `TestTheProjectPageBySlugInABrowser`.
+- Stress: `scripts/stress.sh -tags browser -run '^TestApprovalsQueueBesideTheDecision
+
+## Not done
+
+- The artifact viewer, files as cards, and the document beside the question: slice S3.
+- A project's Approvals tab: slice S4. Notes and answering with notes: slice S6.
+ ./internal/integration/browser` passed 20 runs with `-race` beside two busy loops (macOS, no `taskset`).
+- `go test -race ./internal/demo/` passes except `TestTheDemoStartsAndStopsCleanly`, which times out waiting for the demo to be ready on the macOS machine this ran on, on the base too; CI runs it on Linux. `golangci-lint run --build-tags browser` on the changed packages: no issues. `make hygiene`: passes.
+
+## Not done
+
+- The artifact viewer, files as cards, and the document beside the question: slice S3.
+- A project's Approvals tab: slice S4. Notes and answering with notes: slice S6.

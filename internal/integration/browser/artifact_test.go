@@ -331,7 +331,9 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t, notifications.New())
 
-	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox)
+	// A desk's window: there #/approvals?request=<id> opens the request in the page's pane and stays the address (a
+	// narrower window opens the request's own page, #/approvals/<id>).
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(1440, 900))
 	alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(alloc)
