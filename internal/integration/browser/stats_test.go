@@ -366,7 +366,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 			}
 			pages := []struct{ name, hash, wait string }{
 				{"machine", "#/machines/" + w.machine.ID, ".stats-panel .stats-block table"},
-				{"project", "#/projects/" + w.project.ID, ".stats-panel .stats-block table"},
+				{"project", "#/projects/" + w.project.ID + "?tab=activity", ".stats-panel .stats-block table"},
 			}
 			for _, pg := range pages {
 				mark := w.rec.count()
@@ -378,8 +378,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The machine page draws its panel where it stays; the project page's panel can start in view and be
-				// pushed down by the session list that loads above it.
+				// The machine page draws its panel where it stays; the project page's Activity tab draws it at its top.
 				if pg.name == "machine" && !inView && w.statsRequests(mark) != 0 {
 					t.Errorf("%s: the panel read %d times before it came into view", pg.name, w.statsRequests(mark))
 				}
@@ -387,8 +386,13 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					chromedp.WaitVisible(chromedp.CSS(pg.wait)), poll(`Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
 					t.Fatalf("%s panel: %v", pg.name, err)
 				}
-				if got := w.statsRequests(mark); got != 1 {
-					t.Errorf("%s: %d stats requests after it came into view, want 1", pg.name, got)
+				// The project page's header reads the week once for its state line, before the tab draws the panel.
+				want := 1
+				if pg.name == "project" {
+					want = 2
+				}
+				if got := w.statsRequests(mark); got != want {
+					t.Errorf("%s: %d stats requests after it came into view, want %d", pg.name, got, want)
 				}
 				type checked struct {
 					Sideways bool     `json:"sideways"`
@@ -463,7 +467,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 			if _, err := w.st.UpdateProject(t.Context(), w.project.ID, store.ProjectUpdate{Name: new("Usage refresh " + size.name)}, "owner"); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Do(ctx, poll(`document.querySelector('.page-head h1').textContent.includes('Usage refresh `+size.name+`') && Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.phead h1').textContent.includes('Usage refresh `+size.name+`') && Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
 				t.Fatal(err)
 			}
 			if got := w.statsRequests(mark); got != 0 {

@@ -118,7 +118,7 @@ A markdown file link opens `UI.sheet` over the message: a side drawer on a desk 
 
 ## UI
 
-A **Files** tab on the project page, beside Sessions and Work, kept with them in `lab-ui-project-tab`. `web/app/browse.js` (`LabBrowse.panel(project)`, with `show()`, `hide()` and `stop()`) asks nothing while hidden.
+The project page's **Files** tab ([console-api.md, "The project page"](./console-api.md#web-ui)), kept as the project's last tab as the others are. `web/app/browse.js` (`LabBrowse.panel(project)`, with `show()`, `hide()` and `stop()`) asks nothing while hidden.
 
 - **Header:** the machine picker (each machine with its state), the root picker (repositories with their worktrees beneath them, then folders; a worktree shows its branch; a missing root is greyed), the breadcrumb, **Refresh** and **Copy path** (the absolute path on the machine).
 - **Listing:** directories first, then files, by name, each with size and modification time; a refused entry greyed with its rule; a link with a mark; a name filter, which asks `atcd` with `prefix` when the listing had `more`. The panel keeps the whole listing and `more` apart from the answer to a prefix: it filters the whole listing as the owner types, shows the answer for the filter as it arrives (dropping one that is no longer the filter), and shows the whole listing again, with its note of `more`, when the filter is cleared. A file's read has a counter of its own, so a listing by prefix (the name filter) asked while it reads does not drop it; a directory listing does. A prefix read has a counter of its own too: it never drops a directory listing in flight, and a directory listing drops the prefix reads before it.

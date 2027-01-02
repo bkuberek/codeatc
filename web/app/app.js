@@ -33,7 +33,7 @@
       view: function (el, m, q) { return root.LabProjects.workView(el, { id: m[1], query: q }); } },
     { re: /^projects\/([^/]+)\/settings$/, nav: 'projects', title: 'Settings', up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
       view: function (el, m, q) { return root.LabProjects.settingsView(el, { id: m[1], query: q }); } },
-    { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
+    { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', wide: true, up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
     { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
     { re: /^threads\/([^/]+)$/, nav: 'inbox', title: 'Thread', up: '#/threads', view: function (el, m) { return root.LabMessages.threadView(el, { id: m[1] }); } },

@@ -86,9 +86,9 @@ func TestProjectReviewPolicySettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			eval(`location.hash='#/projects/` + w.project.ID + `'`)
-			wait(`!!document.querySelector('.icon-btn[aria-label="Edit project settings"]')`)
-			wait(`document.querySelector('.icon-btn[aria-label="Edit project settings"]').closest('.panel').textContent.includes('approval from the other provider')`)
+			eval(`location.hash='#/projects/` + w.project.ID + `?tab=setup'`)
+			wait(`!!document.querySelector('.psetup-card[data-section="autonomy"]')`)
+			wait(`document.querySelector('.psetup-card[data-section="autonomy"]').textContent.includes('ReviewThe other provider')`)
 		})
 	}
 }

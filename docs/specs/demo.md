@@ -48,7 +48,7 @@ Before it starts anything, the demo points its own process at its directory, so 
 
 Each machine's managed tmux server is `<dir>/tmux/tmux-<uid>/atc-demo-<machine>`: `atcd`'s terminal handler takes a `TMUX_TMPDIR` of its own (`terminal.Config.TmuxTmpDir`), which only the demo sets ([terminal.md](./terminal.md#tmux-sockets)). Nothing in the demo talks to the person's tmux servers, `atcd`, console or ports.
 
-Git never leaves the directory. Each repository's `origin` is a bare repository under `<dir>/remotes`, and every machine's `~/.config/atcd/env` sets `GIT_ALLOW_PROTOCOL=file`, `GIT_SSH_COMMAND=false` and no global or system Git configuration, so a fetch, a worktree or a clone that a launch makes reads only local files.
+Git never leaves the directory. Each repository's `origin` is a bare repository under `<dir>/remotes`, and a second remote, `upstream`, names the repository's URL and is never fetched, so every checkout reads `ready` on the project page's checkouts matrix; and every machine's `~/.config/atcd/env` sets `GIT_ALLOW_PROTOCOL=file`, `GIT_SSH_COMMAND=false` and no global or system Git configuration, so a fetch, a worktree or a clone that a launch makes reads only local files.
 
 The fake agents are never named `claude` or `codex`, which session discovery recognizes ([session-discovery.md](./session-discovery.md#process-identification)): a real `atcd` on the same host does not take them for agents.
 
