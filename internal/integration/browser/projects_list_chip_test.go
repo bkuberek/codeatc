@@ -34,10 +34,16 @@ func TestTheProjectsListChipReachesAnAnswer(t *testing.T) {
 			const chip = `document.querySelector('.pl-card[data-project="codeatc"] .pl-chip-waits')`
 			p.waitFor(`!!` + chip + ` && ` + chip + `.textContent === '1 waits for you'`)
 			p.read(`String(__browserClick(` + chip + `))`)
-			card := `document.querySelector('#request-` + asked + `')`
-			p.waitFor(`location.hash === '#/approvals' && !!` + card + ` && !!` + card + `.querySelector('.req-option') && ` + card + `.querySelector('.req-option').offsetParent !== null`)
-			p.read(`String(__browserClick(` + card + `.querySelector('.req-option[data-option="0"]')))`)
-			p.waitFor(`!!` + card + `.querySelector('.req-result') && ` + card + `.querySelector('.req-result').textContent.indexOf('Answered: Yes') === 0`)
+			if size == "phone" {
+				// On a phone the Approvals page opens on its queue; the decision is a page of its own.
+				row := `document.querySelector('.apv-row[data-request="` + asked + `"]')`
+				p.waitFor(`location.hash.indexOf('#/approvals') === 0 && !!` + row)
+				p.read(`String(__browserClick(` + row + `))`)
+			}
+			card := `document.querySelector('.apv-decision[data-entry="` + asked + `"]')`
+			p.waitFor(`location.hash.indexOf('#/approvals') === 0 && !!` + card + ` && !!` + card + `.querySelector('.apv-option') && ` + card + `.querySelector('.apv-option').offsetParent !== null`)
+			p.read(`String(__browserClick(` + card + `.querySelector('.apv-option[data-option="0"]')))`)
+			p.waitFor(`!!` + card + ` && !!` + card + `.querySelector('.apv-outcome') && ` + card + `.querySelector('.apv-outcome').textContent.indexOf('Answered: Yes') >= 0`)
 			var state string
 			if err := storetest.Scan(t, w.url, `SELECT state FROM owner_requests WHERE id = $1`, []any{asked}, &state); err != nil || state != "answered" {
 				t.Errorf("the request answered from the chip is %q (%v), want answered", state, err)

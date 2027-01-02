@@ -307,7 +307,10 @@
     briefTemplate: function (id) { return get('/v1/projects/' + enc(id) + '/brief', { template: 1 }); },
     projectBrief: function (id, lane) { return get('/v1/projects/' + enc(id) + '/brief', lane ? { lane: lane } : {}); },                  // {"project_id", "brief"}
     releaseCoordinator: function (id) { return request('DELETE', '/v1/projects/' + enc(id) + '/coordinator'); },  // {"project"}
-    approvals: function (state) { return get('/v1/approvals', { state: state }); },        // {"approvals": [...]}
+    // approvals takes a state (pending, approved, denied, expired, canceled), or {state, project, closed_since, order, limit};
+    // order is asc (the default, oldest first) or desc (newest first), and closed_since keeps the approvals settled since then.
+    approvals: function (q) { return get('/v1/approvals', q && typeof q === 'object' ? q : { state: q }); },        // {"approvals": [...]}
+    approval: function (id) { return get('/v1/approvals/' + enc(id)); },                   // {"approval": ...}
     budgetGuard: function () { return get('/v1/budget-guard'); },             // {"alerts": [...]}: the windows the budget guard flags
     decideApproval: function (id, approve, note) {
       return post('/v1/approvals/' + enc(id) + (approve ? '/approve' : '/deny'), { note: note || '' });

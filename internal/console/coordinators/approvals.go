@@ -242,12 +242,27 @@ func (m *Module) approvalView(ctx context.Context, a store.Approval, slugs map[s
 	return v
 }
 
-// listApprovals is `GET /v1/approvals`: oldest first, filtered by state (every state when absent or all) and
-// project (an ID or a slug), at most limit (1000, 100 by default).
+// listApprovals is `GET /v1/approvals`: oldest first, or newest first with order=desc, filtered by state (every state
+// when absent or all), project (an ID or a slug) and closed_since (the ones settled since then), at most limit (1000,
+// 100 by default).
 func (m *Module) listApprovals(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
 	ctx := r.Context()
 	q := r.URL.Query()
 	f := store.ApprovalFilter{State: q.Get("state"), Limit: 100}
+	switch q.Get("order") {
+	case "", "asc":
+	case "desc":
+		f.Newest = true
+	default:
+		return protocol.Invalid("order is asc or desc")
+	}
+	if text := q.Get("closed_since"); text != "" {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || n < 1 {
+			return protocol.Invalid("closed_since is a time in epoch milliseconds")
+		}
+		f.SettledSince = n
+	}
 	switch f.State {
 	case "", "all":
 		f.State = ""

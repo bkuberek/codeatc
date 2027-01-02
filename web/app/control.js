@@ -73,121 +73,8 @@
     return list;
   }
 
-  // --- the Approvals page with owner requests (owner-requests.md, "The Approvals page") ---
-
-  // loadRequests reads the open requests, and with `decided` those closed in the last 7 days, following the cursor.
-  // A refusal is answered as {error}, so that the launch approvals still show.
-  function loadRequests(decided) {
-    var R = root.LabRequests;
-    var all = [];
-    function page(cursor, left) {
-      var params = { state: 'open', limit: 100, cursor: cursor || '' };
-      if (decided) params.closed_since = R.closedSince(Date.now());
-      return API.requests(params).then(function (r) {
-        all = all.concat(r.requests || []);
-        return r.next && left > 1 ? page(r.next, left - 1) : { requests: all };
-      });
-    }
-    return page('', 5).catch(function (e) { return { requests: all, error: e }; });
-  }
-
-  // approvalsPage is the Approvals page: the requests that wait on the owner (oldest first), the launch approvals, the
-  // requests of "Waiting on coordinators" in a closed section, and with "Show decided" the requests closed in the last
-  // 7 days. #/approvals?request=<id> scrolls to a request's card and opens it, in its section too.
-  function approvalsPage(host, query) {
-    var R = root.LabRequests;
-    var filter = 'all', decided = false;
-    var focusId = (query && query.request) || '';
-    var fetched = '';          // the request asked for by the address, when the list did not hold it
-    var pageState = R.newState();
-    var data = null;
-    var chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' });
-    var list = h('div', null, UI.loading());
-    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Approvals' }),
-      h('label', { class: 'toggle' }, h('input', { type: 'checkbox', onchange: function (e) { decided = e.target.checked; load(); } }), ' Show decided')));
-    host.appendChild(chips);
-    host.appendChild(list);
-
-    function drawChips() {
-      U.clear(chips);
-      R.FILTERS.forEach(function (f) {
-        chips.appendChild(h('button', { type: 'button', class: 'chip' + (filter === f[0] ? ' active' : ''), 'aria-pressed': filter === f[0] ? 'true' : 'false', text: f[1],
-          onclick: function () { filter = f[0]; drawChips(); draw(); } }));
-      });
-    }
-
-    function draw() {
-      if (!data) return;
-      var restore = UI.captureState(list);
-      U.clear(list);
-      var now = Date.now();
-      var ctx = data.ctx;
-      var g = R.groups(data.requests, filter);
-      var launches = R.filterLaunchApprovals(data.approvals, filter);
-      var target = focusId;
-      function cardOf(r) { return R.card(r, ctx, pageState, { now: now, expand: r.id === target }); }
-      if (data.error) list.appendChild(UI.errorBox(data.error));
-      g.atOwner.forEach(function (r) { list.appendChild(cardOf(r)); });
-      if (launches.length) list.appendChild(approvalList(launches, ctx, load));
-      if (!g.atOwner.length && !launches.length && !g.decided.length) {
-        list.appendChild(h('p', { class: 'note empty', text: decided ? 'Nothing decided yet.' : 'Nothing waits for your decision.' }));
-      }
-      if (g.decided.length) {
-        list.appendChild(h('h2', { class: 'req-section', text: 'Decided requests' }));
-        g.decided.forEach(function (r) { list.appendChild(cardOf(r)); });
-      }
-      if (g.atCoordinator.length) {
-        var section = h('details', { class: 'req-coordinators', 'data-key': 'req-coordinators' },
-          h('summary', { text: 'Waiting on coordinators (' + g.atCoordinator.length + ')' }));
-        g.atCoordinator.forEach(function (r) { section.appendChild(cardOf(r)); });
-        if (g.atCoordinator.some(function (r) { return r.id === target; })) section.open = true;
-        list.appendChild(section);
-      }
-      restore();
-      if (target) {
-        var el = document.getElementById('request-' + target);
-        if (el) {
-          focusId = ''; // once: a refresh does not scroll the page again
-          el.setAttribute('tabindex', '-1');
-          el.scrollIntoView({ block: 'start' }); // below the sticky bars: the card's scroll-margin-top
-          el.focus({ preventScroll: true });
-        } else if (fetched === target) {
-          focusId = '';
-          list.insertBefore(h('p', { class: 'note empty', text: 'That request is not known to the console.' }), list.firstChild);
-        }
-      }
-    }
-
-    // withTarget adds the request the address names when the list does not hold it (a decided one, with "Show decided" off),
-    // and drops a filter that would hide it.
-    function withTarget(requests) {
-      if (!focusId) return Promise.resolve(requests);
-      var found = requests.filter(function (r) { return r.id === focusId; })[0];
-      if (found) {
-        if (!R.matchesFilter(filter, found.kind)) { filter = 'all'; drawChips(); }
-        return Promise.resolve(requests);
-      }
-      if (fetched === focusId) return Promise.resolve(requests);
-      fetched = focusId;
-      return API.request(focusId).then(function (r) {
-        if (r && r.request) { filter = 'all'; drawChips(); return requests.concat([r.request]); }
-        return requests;
-      }, function () { return requests; });
-    }
-
-    function load() {
-      return Promise.all([loadRequests(decided), API.approvals(decided ? '' : 'pending').catch(function (e) { return { approvals: [], error: e }; }), S.context()]).then(function (r) {
-        return withTarget(r[0].requests).then(function (requests) {
-          var approvals = (r[1].approvals || []).slice().sort(function (a, b) { return b.created_at - a.created_at; });
-          data = { requests: requests, approvals: approvals, ctx: r[2], error: r[0].error || r[1].error };
-          draw();
-        });
-      }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e)); });
-    }
-    drawChips();
-    load();
-    return Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, load);
-  }
+  // The Approvals page is approvals.js (owner-requests.md, "The Approvals page"); the project page still lists its
+  // pending launch approvals with approvalList.
 
   // --- kill switches ---
 
@@ -260,5 +147,5 @@
     return function () { alive = false; };
   }
 
-  root.LabControl = { approvalsPage: approvalsPage, approvalList: approvalList, switchesView: switchesView, usageView: usageView };
+  root.LabControl = { approvalList: approvalList, switchesView: switchesView, usageView: usageView };
 })(window);

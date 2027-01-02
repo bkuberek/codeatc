@@ -106,7 +106,7 @@ func TestTheThemeFollowsTheSystemScheme(t *testing.T) {
 			if got := read(`[...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family).join(',')`); !strings.Contains(got, "Inter Variable") {
 				t.Errorf("the fonts loaded = %q, want Inter", got)
 			}
-			waitFor(`document.querySelector('.request-card')`)
+			waitFor(`document.querySelector('.apv-decision .apv-option')`)
 			shoot("approvals")
 
 			// The terminal page: its bars follow the scheme, its screen is Night in both.
