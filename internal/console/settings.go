@@ -195,7 +195,7 @@ type SettingDefaults struct {
 	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
-	NotificationActions bool `json:"notification_actions"`
+	NotificationActions       bool          `json:"notification_actions"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.

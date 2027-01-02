@@ -156,7 +156,7 @@ function answerCall(answer, action) {
 // res is {ok, status, body} of the console's answer, or null when the console could not be reached.
 function answerOutcome(action, res) {
   if (!res) return 'Could not reach CodeATC. Tap to check.';
-  if (res.ok) return action === 'approve' ? 'Approved' : 'Denied';
+  if (res.ok) return action === 'approve' ? (res.status === 202 ? 'Approved, queued' : 'Approved') : 'Denied';
   var err = (res.body && res.body.error) || {};
   if (err.code === 'approval_closed' || err.code === 'request_closed' || err.code === 'not_found') return 'Already answered or expired. Nothing changed.';
   if (err.code === 'session_required') return 'Sign in to CodeATC to answer. Nothing changed.';
@@ -167,7 +167,10 @@ function answerOutcome(action, res) {
 // answerFromAlert posts a button's answer with the owner's session and replaces the alert with the outcome.
 function answerFromAlert(tag, d, action) {
   var call = answerCall(d.answer, action);
+  var controller = new AbortController();
+  var timeout = setTimeout(function () { controller.abort(); }, 10000);
   return fetch(call.path, {
+    signal: controller.signal,
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(call.body),
   }).then(function (r) {
@@ -177,11 +180,12 @@ function answerFromAlert(tag, d, action) {
       return { ok: r.ok, status: r.status, body: body };
     });
   }).then(null, function () { return null; }).then(function (res) {
+    clearTimeout(timeout);
     var line = answerOutcome(action, res);
     var text = typeof d.body === 'string' && d.body ? line + ' · ' + d.body : line;
     return self.registration.showNotification('CodeATC', {
       body: Array.from(text).slice(0, 240).join(''), tag: tag, icon: '/ui/brand/icon-192.png', badge: '/ui/brand/badge-96.png',
-      data: { url: safeNotificationURL(d.url), inbox: false, shown: Date.now(), answer: null, body: d.body },
+      data: { url: safeNotificationURL('/#/approvals'), inbox: false, shown: Date.now(), answer: null, body: d.body },
     });
   });
 }
@@ -223,12 +227,12 @@ function safeNotificationURL(raw) {
 // opens its page.
 self.addEventListener('notificationclick', function (event) {
   var n = event.notification;
-  n.close();
   var d = n.data || {};
   if ((event.action === 'approve' || event.action === 'deny') && alertAnswer(d.answer)) {
     event.waitUntil(answerFromAlert(n.tag, d, event.action));
     return;
   }
+  n.close();
   var url = safeNotificationURL(d.url);
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
     var client = clients.find(function (c) { return new URL(c.url).origin === self.location.origin; });

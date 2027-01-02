@@ -75,7 +75,7 @@ func TestDispatchPutsTheAnswerOnAWebPushAlert(t *testing.T) {
 	p, err := st.CreateProject(ctx, store.NewProject{Slug: "example", Name: "Example", Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "https://github.com/example/repo.git"}}}, "owner")
 	must(t, err)
 	pending := func(launch string, seq int64) store.Approval {
-		a, created, err := st.CreateApproval(ctx, store.NewApproval{ProjectID: p.ID, LaunchID: launch, Request: json.RawMessage(`{}`)})
+		a, created, err := st.CreateApproval(ctx, store.NewApproval{ProjectID: p.ID, LaunchID: launch, Request: json.RawMessage(`{"name":"prototype","machine_name":"alpha","prompt":"private instructions"}`)})
 		if err != nil || !created {
 			t.Fatal("create approval", err)
 		}
@@ -89,6 +89,9 @@ func TestDispatchPutsTheAnswerOnAWebPushAlert(t *testing.T) {
 	if len(sent) != 1 || sent[0].Answer == nil || *sent[0].Answer != (pushAnswer{Kind: "approval", ID: first.ID}) {
 		t.Fatalf("sent = %+v; want the approval's answer", sent)
 	}
+	if sent[0].Body != "example · coordinator · approval · Launch prototype for example on alpha is waiting for approval" {
+		t.Fatalf("launch alert = %q", sent[0].Body)
+	}
 	body, _ := json.Marshal(sent[0])
 	if !strings.Contains(string(body), `"answer":{"kind":"approval","id":"`+first.ID+`"}`) {
 		t.Fatalf("payload %s; want answer with the kind and the ID only", body)
@@ -101,5 +104,20 @@ func TestDispatchPutsTheAnswerOnAWebPushAlert(t *testing.T) {
 	must(t, m.dispatch(ctx))
 	if len(sent) != 2 || sent[1].Answer != nil {
 		t.Fatalf("sent with the setting off = %+v; want no answer", sent)
+	}
+	// The same detailed launch stays completely private when the destination requests Private alert.
+	d, err := st.NotificationDestination(ctx, id)
+	must(t, err)
+	d.Private = true
+	must(t, st.SaveNotificationDestination(ctx, d, true, store.SystemActor))
+	pending("example-launch-3", 3)
+	clock.Advance(2 * time.Minute)
+	must(t, m.dispatch(ctx))
+	if len(sent) != 3 {
+		t.Fatalf("sent %d alerts; want 3", len(sent))
+	}
+	private := sent[2]
+	if private.Body != "A message is waiting in CodeATC" || private.Kind != "" || private.Project != "" || private.Sender != "" || private.Answer != nil {
+		t.Fatalf("private alert exposed launch metadata: %+v", private)
 	}
 }

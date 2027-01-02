@@ -36,7 +36,12 @@ import (
 func TestAnAlertsButtonsAnswerThroughTheWorker(t *testing.T) {
 	path := chromium(t)
 	if filepath.Base(path) == "chrome-headless-shell" {
-		t.Skip("the headless shell has no notification service, so the worker can show no alert: run with Chrome or Chromium")
+		const reason = "chrome-headless-shell has no notification service; use full Chrome or Chromium through ATC_BROWSER_PATH"
+		if os.Getenv("ATC_BROWSER_TESTS") == "1" {
+			t.Fatal(reason)
+		}
+		t.Log(reason)
+		t.Skip(reason)
 	}
 	w := newWorld(t)
 	ctx0 := t.Context()
@@ -46,7 +51,7 @@ func TestAnAlertsButtonsAnswerThroughTheWorker(t *testing.T) {
 	}
 	approval := func(launch string) store.Approval {
 		t.Helper()
-		a, created, err := w.st.CreateApproval(ctx0, store.NewApproval{ProjectID: p.ID, LaunchID: launch, Request: json.RawMessage(`{}`)})
+		a, created, err := w.st.CreateApproval(ctx0, store.NewApproval{ProjectID: p.ID, LaunchID: launch, Request: json.RawMessage(`{"name":"prototype","machine_name":"alpha","prompt":"private launch instructions"}`)})
 		if err != nil || !created {
 			t.Fatalf("CreateApproval: created=%v err=%v", created, err)
 		}
@@ -232,10 +237,17 @@ func TestAnAlertsButtonsAnswerThroughTheWorker(t *testing.T) {
 		return nil
 	}
 
-	// A launch approval: Deny.
-	deliver(map[string]any{"id": "approval-alert", "body": "example · coordinator · approval · A launch is waiting for approval", "answer": map[string]string{"kind": "approval", "id": denied.ID}})
+	// A launch approval: render the current source metadata through the real worker, then Deny.
+	text, sender, active, err := w.st.NotificationSource(ctx0, store.NotificationJob{Kind: "approval", SourceID: denied.ID})
+	if err != nil || !active {
+		t.Fatalf("launch notification source: active=%v err=%v", active, err)
+	}
+	deliver(map[string]any{"id": "approval-alert", "body": p.Slug + " · " + sender + " · approval · " + text, "answer": map[string]string{"kind": "approval", "id": denied.ID}})
 	if got := alert("approval-alert", "example"); !slices.Equal(got.Actions, wantActions) {
 		t.Fatalf("the approval's alert has %v; want %v", got.Actions, wantActions)
+	}
+	if got := alert("approval-alert", "example"); got.Body != "example · coordinator · approval · Launch prototype for example on alpha is waiting for approval" {
+		t.Fatalf("launch alert = %q; want worker, project and machine without the prompt", got.Body)
 	}
 	press("approval-alert", "deny")
 	alert("approval-alert", "Denied · example")

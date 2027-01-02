@@ -121,7 +121,7 @@ test('a card in view of a visible page is acknowledged once and its watch releas
 
 // answering is a worker with Notification.maxActions and a fake console: reply answers each fetch, or throws for a
 // network failure. The shade holds what showNotification showed, by tag.
-function answering(maxActions, reply) {
+function answering(maxActions, reply, timers = { setTimeout, clearTimeout }) {
   const listeners = {}, shade = new Map(), calls = [], opened = [];
   const self = { location: { origin: 'https://console.example.ts.net' }, addEventListener: (name, fn) => { listeners[name] = fn; },
     registration: { showNotification: (title, options) => { shade.set(options.tag, { title, options }); return Promise.resolve(); } },
@@ -129,11 +129,12 @@ function answering(maxActions, reply) {
   if (maxActions !== undefined) self.Notification = { maxActions };
   const fetch = (path, init) => {
     calls.push({ path, init, body: JSON.parse(init.body) });
-    const r = reply(path);
+    const r = reply(path, init);
+    if (r instanceof Promise) return r;
     if (r instanceof Error) return Promise.reject(r);
     return Promise.resolve({ ok: r.status >= 200 && r.status < 300, status: r.status, text: () => Promise.resolve(r.body ? JSON.stringify(r.body) : '') });
   };
-  vm.runInContext(fs.readFileSync(__dirname + '/sw.js', 'utf8'), vm.createContext({ self, URL, Response, console, fetch }));
+  vm.runInContext(fs.readFileSync(__dirname + '/sw.js', 'utf8'), vm.createContext({ self, URL, Response, console, fetch, AbortController, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }));
   async function push(data) {
     let promise;
     listeners.push({ data: { json: () => data }, waitUntil: p => { promise = p; } });
@@ -144,8 +145,9 @@ function answering(maxActions, reply) {
     let promise, closed = false;
     const shown = shade.get(tag);
     listeners.notificationclick({ action, notification: { tag, data: shown.options.data, close: () => { closed = true; } }, waitUntil: p => { promise = p; } });
+    if (action) assert.equal(closed, false, "keep the alert while answering");
     await promise;
-    assert.equal(closed, true);
+    assert.equal(closed, !action);
     return shade.get(tag);
   }
   return { push, press, calls, opened, shade };
@@ -226,5 +228,32 @@ test('a tap on an answerable alert opens it and answers nothing', async () => {
   await w.push({ id: 'alpha', body: 'Merge it?', answer: approval });
   await w.press('alpha', '');
   assert.equal(w.calls.length, 0);
+  assert.deepEqual(w.opened, ['https://console.example.ts.net/#/approvals']);
+});
+
+test('an accepted queued approval says Approved, queued', async () => {
+  const w = answering(2, () => ({ status: 202 }));
+  await w.push({ id: 'alpha', body: 'worker on alpha', answer: approval });
+  assert.equal((await w.press('alpha', 'approve')).options.body, 'Approved, queued · worker on alpha');
+});
+
+test('an answer keeps the original alert until a response and bounds a hung call', async () => {
+  let expire, signal, cleared = false;
+  const timers = { setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; return 1; }, clearTimeout(id) { assert.equal(id, 1); cleared = true; } };
+  const w = answering(2, (path, init) => new Promise((resolve, reject) => {
+    signal = init.signal;
+    signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  }), timers);
+  const original = await w.push({ id: 'alpha', body: 'worker on alpha', answer: approval });
+  const pending = w.press('alpha', 'approve');
+  assert.equal(w.shade.get('alpha'), original);
+  assert.ok(signal, 'the request is abortable');
+  assert.equal(signal.aborted, false);
+  expire();
+  const after = await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(cleared, true);
+  assert.equal(after.options.body, 'Could not reach CodeATC. Tap to check. · worker on alpha');
+  await w.press('alpha', '');
   assert.deepEqual(w.opened, ['https://console.example.ts.net/#/approvals']);
 });
