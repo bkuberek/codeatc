@@ -251,8 +251,9 @@ func (m *Module) renderPins(ctx context.Context, a store.Attachment, pins []numb
 	}
 	done := make(chan result, 1)
 	go func() {
-		defer func() { <-m.renders }()
 		raw, err := m.renderImage(ctx, a, pins)
+		// Publish completion only after the next render can reuse this slot.
+		<-m.renders
 		done <- result{raw, err}
 	}()
 	select {

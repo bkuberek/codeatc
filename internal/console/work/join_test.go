@@ -91,7 +91,7 @@ func TestProgressIsLimitedPerLaneAndHour(t *testing.T) {
 func TestASummaryCountsTheSnapshot(t *testing.T) {
 	s := summarize(protocol.NewWorkSnapshot(1, []protocol.WorkItem{
 		{ID: "a", State: protocol.WorkTodo, Ready: true}, {ID: "b", State: protocol.WorkUnknown}, {ID: "c", State: protocol.WorkTodo},
-	}, 4, nil))
+	}, 4, nil), streamSet{})
 	if s.Counts[protocol.WorkTodo] != 2 || s.Ready != 1 || s.Unknown != 1 || s.Dropped != 4 || s.Total != 7 {
 		t.Fatalf("summary = %+v", s)
 	}

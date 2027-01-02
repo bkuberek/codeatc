@@ -343,5 +343,11 @@ answer and comment and receives no notes or generated files. Sent notes become
 immutable in the same transaction as the answer. A failed answer leaves drafts
 untouched. PDF page notes use a page number selected in the viewer menu.
 
+The five attachment slots reserve one for `notes.md`, then include the first four
+supported pinned images in first-note order. All notes remain in `notes.md`,
+whose last line names any images omitted as annotated copies and their reasons;
+the answer text also names those omissions. Completed image renders release
+capacity before returning their results, as specified in messaging.md.
+
 Without the explicit flag, answering leaves drafts untouched. The browser UI
 shows “N notes go with your answer” with a toggle enabled by default.

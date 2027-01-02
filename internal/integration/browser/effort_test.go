@@ -114,7 +114,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			change("coordinator_model", "gpt-6.3-astra")
 			click("Save")
 			wait(`document.querySelector('.settings-save')?.classList.contains('hidden')`)
-			eval(`location.hash='#/projects/` + w.project.ID + `?tab=roles'`)
+			eval(`location.hash='#/projects/` + w.project.ID + `?tab=setup'`)
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)

@@ -521,9 +521,10 @@ listed as omitted, preserving its notes and the owner's answer.
 
 Rendering happens before the write transaction, with a five-second deadline per
 image, a fifteen-second preparation budget to leave time for the write, and at
-most two active renders per console (timed-out work retains its
-slot until it ends). JPEGs with more than 64 SOS markers are refused before
-decoding. Failures, panics, deadlines and capacity refusal omit the image with
+most two active renders per console. Completed work releases its slot before
+publishing its result, so a following image can immediately reuse that capacity;
+timed-out work retains its slot until it ends. JPEGs with more than 64 SOS markers
+are refused before decoding. Failures, panics, deadlines and capacity refusal omit the image with
 a reason in both text and notes.md. Annotated copies are JPEG at quality 85,
 with a long side of at most 2048 pixels and pins at scaled coordinates; offset
 GIF frames retain their logical screen position. The transaction writes only

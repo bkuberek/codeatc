@@ -523,9 +523,11 @@
     opts = opts || {};
     var list = threadList(function () { return filter; }, { empty: opts.empty, limit: 20 });
     var node = UI.panel('Messages', list.node, opts.actions || null);
-    list.load();
-    var stop = Live.watch({ types: ['message.'], every: 60000 }, list.load);
-    return { node: node, stop: stop };
+    var gone = false;
+    function load() { if (!gone && (!opts.active || opts.active())) return list.load(); }
+    load();
+    var stop = Live.watch({ types: ['message.'], every: 60000 }, load);
+    return { node: node, reload: load, stop: function () { gone = true; stop(); } };
   }
 
   function threadsView(host, query) {
