@@ -862,6 +862,36 @@ Permission modes use the values and aliases in [terminal.md](./terminal.md#launc
 
 Settings GET/PATCH include `default_worktree_root`; null resets the default. Machine views include nullable `worktree_root` and expanded `effective_worktree_root`, which is `""` while the machine has no usable root (a home-relative root before the machine reported its home, or a root refused there). Owner-only `PUT /v1/machines/{id}/worktree-root` accepts `{ "worktree_root": "~/worktrees" }` or null for inheritance. A root that resolves to a place [terminal.md](./terminal.md#worktrees) refuses (the home or above it, a checkout or folder of the machine, or a path that holds or lies inside one) is refused with `400 invalid` naming the root, the machine and the rule: by `PUT` for the machine's own root or for the default it would inherit, and by `PATCH /v1/settings` for a default on any machine that inherits it. Agent CLI and MCP launch responses retain the actual computed or persisted worktree path.
 
+### Attachment notes
+
+These routes require the owner's browser session and the usual origin checks;
+there are no machine equivalents. Only an unexpired attachment of a request or
+an owner conversation accepts notes; staged uploads, deliveries, and private
+session-to-session files return 404.
+
+| Route | Result |
+|---|---|
+| `GET /v1/attachments/{id}/notes` | `200 {"notes": [...]}`, oldest first |
+| `POST /v1/attachments/{id}/notes` | `201 {"note": ...}` |
+| `PUT /v1/attachments/{id}/notes/{note_id}` | Replace a draft; `200 {"note": ...}` |
+| `DELETE /v1/attachments/{id}/notes/{note_id}` | Delete a draft; `204` |
+
+Create or replace with `{"anchor":"file","text":"Change the heading"}`.
+For `point`, supply `x` and `y` in 0–1 (image or HTML), and `page` for PDF;
+`page` anchors supply a positive PDF page chosen from the viewer's menu;
+`quote` supplies `quote` (markdown or plain text); `line` supplies positive `line`
+(plain text). Fields from another anchor are invalid. Text and quote are UTF-8,
+with no controls except newline and tab, at most 2,000 bytes each. Text is
+redacted before storage. Responses add `id`, `attachment_id`, `state`,
+`created_at`, `updated_at`, and optional `sent_message_id`. Updating or deleting
+a sent note returns 400. Unknown notes and notes under another attachment return
+404. Empty lists are arrays.
+
+Owner answer and reply bodies accept `include_notes` (boolean, default false).
+Only `true` selects drafts for delivery; omission or false leaves drafts intact.
+This flag has no effect on machine or scheduled sends. Overflow counts, delivery
+and rendering limits follow messaging.md, “Owner attachment notes”.
+
 ## Task conversation filters
 
 `POST /v1/messages` and daemon sends accept optional `item`, returned on message views, with the sender or recipient session’s `project` slug when known. `GET /v1/inbox?item=` and `GET /v1/threads?item=` select conversations by their first message’s item; combine with `project` to disambiguate task IDs across projects. `GET /v1/requests?item=` filters requests by exact item, combined with its other filters and pagination; `state=all` includes decisions. All item parameters follow request item validation.

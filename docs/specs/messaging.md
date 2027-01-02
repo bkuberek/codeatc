@@ -487,6 +487,48 @@ New owner messages create notification outbox references in their source transac
 - Where Claude Code keeps `crossSessionInbound`, and what a session that holds or refuses does with the line.
 - Whether a Claude Code session that has been handed a message by its socket and does not admit it within a few seconds should get the message again through its pane. The delivery does not do this, because a message that was only slow would arrive twice.
 
+## Owner attachment notes
+
+Owner-browser replies with `include_notes: true` include draft notes on that
+thread's attachments belonging
+to the one recipient of the reply. A direct send, broadcast, machine send, or
+reply to a different lane never consumes these drafts. Notes attached to a
+request go through its option answer instead, including requests without an inbox
+copy. Owner replies with notes follow the same explicit-item rules as other
+owner replies; selecting notes never infers an item. The message appends
+a count such as `6 notes; 3 shown here, all in notes.md` and complete numbered
+notes while they fit within
+8 KiB; all notes appear in `notes.md`. Generated files use ordinary owner
+attachments, visible through delivery, inbox and MCP reads without another
+format. Sending the message, claiming files and moving drafts to sent commit
+together. Generated files obey the normal 10 MiB and five-file message limits.
+
+When more pinned images exist than the message has room for, send the first four
+(or the remaining slots after owner uploads), in order of each file's first note.
+Every note remains in notes.md; its last line names images omitted as annotated
+copies. An owner answer is never refused for having more than four pinned images.
+PDF notes name their page; no PDF page rendering is required.
+
+The five slots prioritize owner uploads, then notes.md, then annotated images.
+With five owner uploads, no generated files are attached; the text says that
+notes.md and annotated copies were not attached for lack of room, and the notes
+only become sent if delivered in the text; other notes stay drafts. Without
+`include_notes: true`, every draft stays a draft. Text includes complete notes
+that fit within 8 KiB and states how many are shown. HEIC is
+text-only, stated explicitly in notes.md. PNG, JPEG, GIF and WebP pins are rendered
+server-side. An image that cannot decode or exceeds 16 million pixels is also
+listed as omitted, preserving its notes and the owner's answer.
+
+Rendering happens before the write transaction, with a five-second deadline per
+image, a fifteen-second preparation budget to leave time for the write, and at
+most two active renders per console (timed-out work retains its
+slot until it ends). JPEGs with more than 64 SOS markers are refused before
+decoding. Failures, panics, deadlines and capacity refusal omit the image with
+a reason in both text and notes.md. Annotated copies are JPEG at quality 85,
+with a long side of at most 2048 pixels and pins at scaled coordinates; offset
+GIF frames retain their logical screen position. The transaction writes only
+rows and already-rendered bytes, checking that delivered drafts have not changed.
+
 ## Linking messages to work items
 
 A send may name `item` (`atc send --item`, MCP `atc_send.item`): at most 200 bytes of UTF-8 on one line, using the request item rules. An explicit item wins. Otherwise a session uses its latest `atc_progress` item only while its project, item and generation still match that report. Changing project or task invalidates eligibility, even if the lane later returns to the old context; a new generation needs fresh progress. Coordinators only link when they explicitly name one. Owners have no implicit item. The message stores its item project at send time: the sender’s project for session sends, the addressed project or recipient’s project for owner sends. Later lane reassignment cannot change this binding. A thread belongs to its first message’s stored (project, item) pair; combined project/item filters select that thread even when later replies name another item. Files inherit their message or request’s item.
