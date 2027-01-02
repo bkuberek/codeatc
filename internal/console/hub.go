@@ -10,8 +10,9 @@ import "sync"
 // process, so the changes it makes itself poke at once, and a dedicated listening connection would add a failure
 // mode (a dropped connection loses notifications silently) for a gain of at most one poll interval.
 type Hub struct {
-	mu   sync.Mutex
-	wake chan struct{}
+	mu       sync.Mutex
+	wake     chan struct{}
+	browsers int
 }
 
 func newHub() *Hub { return &Hub{wake: make(chan struct{})} }
@@ -30,4 +31,26 @@ func (h *Hub) Wait() <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.wake
+}
+
+// BrowserOpened counts authenticated event streams, independent of machine watches.
+// The returned function releases this browser exactly once.
+func (h *Hub) BrowserOpened() func() {
+	h.mu.Lock()
+	h.browsers++
+	h.mu.Unlock()
+	h.Poke()
+	return sync.OnceFunc(func() {
+		h.mu.Lock()
+		h.browsers--
+		h.mu.Unlock()
+		h.Poke()
+	})
+}
+
+// HasBrowsers reports whether any owner browser event stream is connected.
+func (h *Hub) HasBrowsers() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.browsers > 0
 }

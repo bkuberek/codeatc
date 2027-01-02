@@ -146,11 +146,11 @@ The answer of `GET` and `PATCH`:
   "settings": {
     "time_zone": "Europe/Berlin", "default_worker_cap": 2, "memory_floor_bytes": 4294967296,
     "new_machines_run_workers": false, "default_coordinator_machine": {"id": "01JF4...", "name": "alpha"},
-    "unread_badge": true, "auto_placement": true, "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10,
+    "unread_badge": true, "work_summaries_auto_refresh": true, "auto_placement": true, "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10,
     "new_project_economy": {"digest_hold_minutes": 30, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 10, "project_worker_cap_max": 50, "approvals_in_inbox": false, "notification_actions": true
   },
   "set": ["time_zone", "default_coordinator_machine", "project_worker_cap_max"],
-  "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false, "unread_badge": true, "auto_placement": true,
+  "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false, "unread_badge": true, "work_summaries_auto_refresh": true, "auto_placement": true,
     "answer_first_run_dialogs": true, "dialog_owner_grace_minutes": 5, "command_wait_notice_minutes": 10,
     "new_project_economy": {"digest_hold_minutes": 0, "...": "..."}, "new_project_stop_idle_workers_after_minutes": 30, "project_worker_cap_max": 20, "approvals_in_inbox": false, "notification_actions": true},
   "console": {"mode": "fleet", "access": "tailscale", "base_url": "https://console.example.ts.net", "version": "0.2.30", "commit": "a830cb4", "built": "2026-01-02T10:00:00Z"}
@@ -472,7 +472,7 @@ Role create, patch and views include `machine_choice`: `configured` (default, us
 
 | Route | Does |
 |---|---|
-| `GET /v1/projects` | `{"projects": [...]}` by slug; `include_archived=1` lists the removed ones too |
+| `GET /v1/projects` | `{"projects": [...]}` by slug; `include_archived=1` lists the removed ones too; `with=summary` adds the cached [project summary](#project-summary-read) |
 | `POST /v1/projects` | Creates a project: `slug` and `name` are required, any other column is optional, and `allowed_machines` defaults to the live machines the owner marked for workers (`allow_workers`). A new project takes the console's defaults for new projects ([Settings](#settings)): its economy settings are `new_project_economy` with the request's `economy`, a merge patch checked as PATCH checks it, on top, and its `stop_idle_workers_after_minutes`, when the request names none, is `new_project_stop_idle_workers_after_minutes`. `tracker_kind` and `memory_kind` default to `none`. References, `brief_template` and the retired project fields follow the same rules as PATCH below. A template can use the repositories added in this request. `repositories` (`[{"repo_url", "slug", "name", "default_branch"}]`, each `repo_url` required) adds its repositories in the same transaction, the first of which is the home; without it the project has none until one is added. A top-level `repo_url` or `default_branch` is `400 invalid`, because both belong to a repository. `201 {"project": ...}` |
 | `GET /v1/projects/{project}` | `{"project": ...}` |
 | `PATCH /v1/projects/{project}` | Changes the fields it names: any column but `slug`, `paused`, `coordinator_lane_id` and `coordinator_adopted`; `home_repository` (or `home_repository_id`), a slug or an ID, moves the home. `tracker_kind` (`none`, `beads`, `files`, or `github`; later phase E tasks enable the other API kinds) with `tracker_ref`, `tracker_config` and `tracker_machine_id` (an ID or a name; empty or `null` is the default) as [work.md](./work.md#trackers) validates them, and `memory_kind` (`none` or `engram`) with `memory_ref`, change together: a kind other than `none` needs its reference (except Linear with `scope: mine` or explicit `projects`, see work.md) (for `engram` an empty one is the project's slug; for `beads` it is `.beads`, the checkout's own database; for `files` it is `400 invalid`), `none` clears it, and a reference alone changes the reference of the kind the project has (`400 invalid` under `none`). `beads_database` and `engram_project` are `400 invalid`, with a message that names the fields that replace them. `coordinator_brief` is the goal, at most 64 KiB, with no NUL characters; an empty string clears it and `null` leaves it unchanged. The same size and NUL checks apply at creation. `brief_template` (at most 64 KiB, stored trimmed, empty for the console's own) must parse and render against the project's brief data, else it is `400 invalid` with the template's error and line ([coordinators.md](./coordinators.md#the-brief)); the event records its size, not its text. An empty string or `null` clears `coordinator_provider` (no provider for a new coordinator), `coordinator_model`, `coordinator_machine_id`, `launches_per_hour` (0 to 1000; 0 is no limit), `coordinator_prompt` and `worker_prompt` (each prompt at most 64 KiB, stored trimmed; the event records its size, not its text), and `color`. `max_workers` (here and at creation) is a whole number from 0 to the `project_worker_cap_max` setting ([Settings](#settings)): a negative one is `400 invalid`, and so is one above the setting, with a message that names `project_worker_cap_max`, unless it equals the stored value. A value equal to the stored one is no change and is never refused, so a project whose cap is above a lowered setting keeps it and saves its other fields; only a different value must fit. A new project that names none takes 3, or the setting when that is lower. `color` (here and at creation) is `#` and six hex digits in either case, stored in lowercase; anything else is `400 invalid`. A `color` the project already has is left out of the change, so a body that names only that writes nothing, and a change of the colour alone moves no machine's desired state. The three `coordinator_` settings are only what a coordinator started from the console uses: a change starts, stops and restarts nothing. A machine is `coordinator_machine` or `coordinator_machine_id`, and the allowed ones `allowed_machines` or `allowed_machine_ids`, by name or ID. `autonomy` writes `project.autonomy_changed`; the rest one `project.updated`, which names only the fields whose value differs from the stored one. A field equal to its stored value is no change, so a save that changes nothing writes nothing, no event included, and answers `200` with the project. `200 {"project": ...}` |
@@ -500,6 +500,14 @@ Role create, patch and views include `machine_choice`: `configured` (default, us
 | `PUT /v1/machines/{id}/worker-cap` | The machine's own cap of workers ([Settings](#settings)) |
 | `GET /v1/hosts` | What `atc_hosts` answers ([worker-protocol.md](./worker-protocol.md#coordination)) |
 | `POST /v1/sessions/{lane_id}/relaunch` | Starts generation `n + 1` of an ended managed lane, with the same machine, project, repository, provider, role, directory, branch and launch options: `{"resume": bool, "prompt": "...", "expires_in_ms": n, "add_dirs": [...], "codex_config": {...}, "override": bool}`, each optional; the options, when named, replace the last ones, and `override` relaunches over the machine's safeties ([Launch, stop and worktrees](#launch-stop-and-worktrees)). `resume` passes the provider's resume flag with the last generation's session ID (start reason `resume`, else `relaunch`; [terminal.md](./terminal.md#resuming-a-conversation)); `prompt` is the opening prompt, and when absent a resume sends none while a relaunch without `resume` repeats the last one. `201` as the coordinator route above. A live or observed lane, and `resume` with no provider session ID, are `400 invalid`; a live holder of the conversation is `409 conversation_in_use`. The owner's relaunch is bound by no limit, switch or autonomy level; a coordinator's is `atc_relaunch` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
+
+### Project summary read
+
+`GET /v1/projects?with=summary` uses the same owner authentication and archive filter as the ordinary list. Each project additionally has `summary`: `work` (its stored `project_work` row, as `/v1/work/summaries` returns it, or null before the first read), `sessions` (live `total`, `by_role`, `by_state`, and `by_role_state`), `waiting` (`requests` at the owner, distinct `threads` awaiting the owner, pending `launch_approvals`, and queued `held_launches`), and `spend` (`today_usd`, `week_usd`, `days` with seven `{day, by_provider}` entries, where `by_provider` maps provider IDs (`claude`, `codex`) to USD numbers or null for usage without a known price). Spend is an API-equivalent estimate, null where no price is known; days use the console time zone, including today and the preceding six days, from the same retained usage sources as stats. Summaries are cached for at most 60 seconds and invalidated by committed events (including request, approval, message, launch-queue and session changes), so an owner answer is reflected on the next read; project membership and archive filtering are read anew, so deletion is never hidden by the cache. The ordinary list has no summary field.
+
+Waiting counts group owner threads before joining projects; retained session messages must not be rescanned once per project. Query-plan regression coverage uses a fresh bulk-loaded fixture with enough projects and retained messages to exercise this property on both backends, without a large performance benchmark in the stress selection. Scheduled-reader lifecycle tests start occupied readers together before waiting for their completion, so pending relay deadlines do not depend on serial fixture work.
+
+The runtime boolean `work_summaries_auto_refresh` defaults to true and can be changed or reset in Settings. It controls scheduled tracker reads, not explicit Refresh work.
 
 ## Work
 
@@ -861,6 +869,36 @@ Permission modes use the values and aliases in [terminal.md](./terminal.md#launc
 ## Configurable worktree roots
 
 Settings GET/PATCH include `default_worktree_root`; null resets the default. Machine views include nullable `worktree_root` and expanded `effective_worktree_root`, which is `""` while the machine has no usable root (a home-relative root before the machine reported its home, or a root refused there). Owner-only `PUT /v1/machines/{id}/worktree-root` accepts `{ "worktree_root": "~/worktrees" }` or null for inheritance. A root that resolves to a place [terminal.md](./terminal.md#worktrees) refuses (the home or above it, a checkout or folder of the machine, or a path that holds or lies inside one) is refused with `400 invalid` naming the root, the machine and the rule: by `PUT` for the machine's own root or for the default it would inherit, and by `PATCH /v1/settings` for a default on any machine that inherits it. Agent CLI and MCP launch responses retain the actual computed or persisted worktree path.
+
+### Attachment notes
+
+These routes require the owner's browser session and the usual origin checks;
+there are no machine equivalents. Only an unexpired attachment of a request or
+an owner conversation accepts notes; staged uploads, deliveries, and private
+session-to-session files return 404.
+
+| Route | Result |
+|---|---|
+| `GET /v1/attachments/{id}/notes` | `200 {"notes": [...]}`, oldest first |
+| `POST /v1/attachments/{id}/notes` | `201 {"note": ...}` |
+| `PUT /v1/attachments/{id}/notes/{note_id}` | Replace a draft; `200 {"note": ...}` |
+| `DELETE /v1/attachments/{id}/notes/{note_id}` | Delete a draft; `204` |
+
+Create or replace with `{"anchor":"file","text":"Change the heading"}`.
+For `point`, supply `x` and `y` in 0–1 (image or HTML), and `page` for PDF;
+`page` anchors supply a positive PDF page chosen from the viewer's menu;
+`quote` supplies `quote` (markdown or plain text); `line` supplies positive `line`
+(plain text). Fields from another anchor are invalid. Text and quote are UTF-8,
+with no controls except newline and tab, at most 2,000 bytes each. Text is
+redacted before storage. Responses add `id`, `attachment_id`, `state`,
+`created_at`, `updated_at`, and optional `sent_message_id`. Updating or deleting
+a sent note returns 400. Unknown notes and notes under another attachment return
+404. Empty lists are arrays.
+
+Owner answer and reply bodies accept `include_notes` (boolean, default false).
+Only `true` selects drafts for delivery; omission or false leaves drafts intact.
+This flag has no effect on machine or scheduled sends. Overflow counts, delivery
+and rendering limits follow messaging.md, “Owner attachment notes”.
 
 ## Task conversation filters
 

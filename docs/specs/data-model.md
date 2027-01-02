@@ -245,6 +245,7 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 | `project_worker_cap_max` | An integer from 1 to 1000 | 20 (`DefaultProjectWorkerCapMax`) | The store's check of a project's and a stream's new `max_workers` ([Projects](#projects), [coordinators.md](./coordinators.md#limits)): the most workers a project may allow. Lowering it changes no stored cap; the machine caps (`worker_cap`, `default_worker_cap`, at most 100) are a separate limit it does not touch |
 | `approvals_in_inbox` | A boolean | `false` | Whether a launch approval and an owner request that waits on the owner also get a message in the owner's inbox; off, they show on the Approvals page alone and the store settles the copies that still wait ([owner-requests.md](./owner-requests.md#messages-of-a-request), "Where an approval shows"). The store reads the row in the transaction that writes the approval or the request, as it does `project_worker_cap_max` |
 | `command_wait_notice_minutes` | An integer from 0 to 1440 | 10 (`DefaultCommandWaitNoticeMinutes`) | The coordinators module, which tells a coordinator once why its pending command still waits after this many minutes; 0 never tells ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle") |
+| `work_summaries_auto_refresh` | A boolean | `true` | The console reads tracker summaries every ten minutes while at least one authenticated browser is connected ([work.md](./work.md#scheduled-summaries)); turning it off leaves explicit refresh available |
 | `unread_badge` | A boolean | `true` | The web UI's unread count in the tab's title, the favicon and the app badge ([console-api.md](./console-api.md#web-ui)), and the `unread` of a Web Push payload ([notifications.md](./notifications.md#the-unread-count-outside-the-page)). It is the owner's, so it holds on every device: the service worker cannot read a page's storage, and a push carries 0 while it is off, which clears the badge |
 | `notification_actions` | A boolean | `true` | The `answer` of a Web Push payload, which puts Approve and Deny on the alert of one approval or one approve-or-deny owner request, and the console's acceptance of an answer with `source: "notification"` ([notifications.md](./notifications.md#answering-from-an-alert)). It is the owner's, so it holds on every device |
 | `new_project_economy` | An object of economy settings, checked as a project's `economy` is ([Projects](#projects)); the stored object holds only the keys the owner set | `{}`: the settings' defaults | Creating a project ([console-api.md](./console-api.md#projects-approvals-and-switches)): the project's `economy` starts as it |
@@ -1295,6 +1296,21 @@ Migration `0055_workstreams.sql` creates `workstreams` and `sessions_stream`, ad
 The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
 
 Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
+
+## Attachment annotations
+
+Migration `0064_annotations.sql` adds `annotations` in both dialects. Rows have
+`id`, `attachment_id` (foreign key, cascade on deletion), `anchor` (`file`, `point`,
+`quote`, `line`, or `page`), nullable `x`, `y`, `page`, `line`, `quote`, `text`,
+`state` (`draft` or `sent`), `created_at`, `updated_at`, and nullable
+`sent_message_id` (foreign key to messages, set null on deletion). Coordinates
+are normalized to 0–1. Page and line numbers start at 1. Text is 1–2,000 UTF-8
+bytes; quotes are at most 2,000 bytes. Drafts live in the console and expire with
+their attachment. Sent notes are immutable. Database copies include annotations.
+
+Changes emit `annotation.created`, `annotation.updated`, `annotation.deleted`,
+or `annotation.sent`, with owner actor, console subject, annotation ID,
+attachment ID and (for sent) message ID; never text, quotes or filenames.
 
 ## Message work item
 

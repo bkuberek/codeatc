@@ -40,7 +40,7 @@ func (m *Module) SendScheduled(ctx context.Context, tx *store.Tx, owner, schedul
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
 	from := sender{kind: protocol.FromOwner, id: owner, scheduleID: scheduleID}
-	reply, notes, err := m.sendIn(ctx, tx, from, in, body, redacted, nil)
+	reply, notes, err := m.sendIn(ctx, tx, from, in, body, redacted, nil, nil, nil)
 	var refused *limited
 	if errors.As(err, &refused) {
 		return nil, func(ctx context.Context) { m.notify(ctx, refused.notice) }, refused.err

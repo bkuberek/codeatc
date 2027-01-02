@@ -90,6 +90,7 @@ type InboxMarkReply struct {
 // InboxReply is the body of PathInboxReply: the owner's one answer to several messages of the inbox from one
 // session.
 type InboxReply struct {
+	IncludeNotes bool `json:"include_notes,omitempty"`
 	// ID is a ULID the browser generates, so that a retry sends once.
 	ID string `json:"id,omitempty"`
 	// IDs are the messages the answer answers, 1 to MaxInboxReply of them; a repeated ID counts once.
@@ -161,6 +162,9 @@ const (
 // SendBody is what a sender says: the part of a send that no sender identity changes. The local socket takes
 // it as its request, the owner's browser posts it, and the daemon forwards it inside a SendRequest.
 type SendBody struct {
+	// IncludeNotes explicitly includes browser-owned drafts; other callers ignore it.
+	IncludeNotes bool `json:"include_notes,omitempty"`
+
 	Item string `json:"item,omitempty"`
 	// ID is a ULID the sender generates, so that a retry sends once. The console makes one when it is absent.
 	ID string `json:"id,omitempty"`

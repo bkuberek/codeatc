@@ -387,6 +387,8 @@ func (c *Console) listEvents(w http.ResponseWriter, r *http.Request, _ Owner) er
 // written, with the revision as the event ID so that a reconnecting reader resumes. A reader that names none
 // starts at the newest event. The stream ends with the owner session that opened it.
 func (c *Console) streamEvents(w http.ResponseWriter, r *http.Request, _ Owner) error {
+	leave := c.hub.BrowserOpened()
+	defer leave()
 	ctx := r.Context()
 	last, ok := lastEventID(r)
 	if !ok {

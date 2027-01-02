@@ -296,8 +296,10 @@ type AskReply struct {
 
 // RequestAnswerBody is the answer of a request by its coordinator; the owner's is OwnerAnswerBody.
 type RequestAnswerBody struct {
-	Option  string `json:"option"`
-	Comment string `json:"comment,omitempty"`
+	// IncludeNotes explicitly includes browser-owned drafts; other callers ignore it.
+	IncludeNotes bool   `json:"include_notes,omitempty"`
+	Option       string `json:"option"`
+	Comment      string `json:"comment,omitempty"`
 }
 
 // Check checks the shape of an answer.
@@ -364,10 +366,12 @@ func ApproveDenyOptions(options []string) (approve, deny int, ok bool) {
 // console maps to one of the request's options with ApproveDenyOptions, which an alert's button sends. Source is
 // where the answer came from.
 type OwnerAnswerBody struct {
-	Option  string `json:"option,omitempty"`
-	Comment string `json:"comment,omitempty"`
-	Choice  string `json:"choice,omitempty"`
-	Source  string `json:"source,omitempty"`
+	// IncludeNotes selects browser-owned annotation drafts for the answer.
+	IncludeNotes bool   `json:"include_notes,omitempty"`
+	Option       string `json:"option,omitempty"`
+	Comment      string `json:"comment,omitempty"`
+	Choice       string `json:"choice,omitempty"`
+	Source       string `json:"source,omitempty"`
 }
 
 // Check checks the shape of an owner's answer: an option or a choice, not both.
