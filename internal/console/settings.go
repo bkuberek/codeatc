@@ -170,6 +170,9 @@ type SettingsValues struct {
 	// ProjectWorkerCapMax is the most workers a project may allow, the ceiling of a new max_workers (console-api.md,
 	// "Settings").
 	ProjectWorkerCapMax int `json:"project_worker_cap_max"`
+	// ShowProjectSpend shows the week's API-equivalent spend on the cards of the Projects list (console-api.md, "The
+	// Projects list").
+	ShowProjectSpend bool `json:"show_project_spend"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -192,6 +195,7 @@ type SettingDefaults struct {
 	AnswerFirstRunDialogs     bool          `json:"answer_first_run_dialogs"`
 	CommandWaitNoticeMinutes  int           `json:"command_wait_notice_minutes"`
 	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
+	ShowProjectSpend          bool          `json:"show_project_spend"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -239,6 +243,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
+			ShowProjectSpend:         s.ShowProjectSpend,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -249,6 +254,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
 			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
+			ShowProjectSpend:         def.ShowProjectSpend,
 		},
 		EconomyPresets: presets,
 		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -375,7 +381,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingShowProjectSpend:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)
