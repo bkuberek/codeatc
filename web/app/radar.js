@@ -1205,11 +1205,13 @@
   }
 
   // inboxRows are the owner's rows of Needs attention and the Sessions page's banners: the messages that wait for an
-  // answer, then the launches that wait for approval, each only when there are some.
-  function inboxRows(awaiting, approvals) {
+  // answer, then the launches that wait for approval, then the requests that wait on the owner (which have no inbox
+  // message unless the approvals_in_inbox setting is on), each only when there are some.
+  function inboxRows(awaiting, approvals, requests) {
     var rows = [];
     if (awaiting > 0) rows.push({ key: 'inbox', badge: 'Inbox', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer' });
     if (approvals > 0) rows.push({ key: 'approvals', badge: 'Approvals', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval' });
+    if (requests > 0) rows.push({ key: 'requests', badge: 'Approvals', href: '#/approvals', text: requests + (requests === 1 ? ' request waits' : ' requests wait') + ' for your answer' });
     return rows;
   }
 

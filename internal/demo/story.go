@@ -166,7 +166,7 @@ func harborRun(p *play) {
 	for _, w := range StoryWorkers {
 		var reply protocol.LabLaunchReply
 		err := p.call(actor.CallLaunch, protocol.LabLaunch{
-			Machine: w.Machine, Provider: w.Provider, Project: w.Project, IssueRef: w.Issue, Model: w.Model,
+			Machine: w.Machine, Provider: w.Provider, Project: w.Project, Stream: w.Stream, IssueRef: w.Issue, Model: w.Model,
 			Prompt: "Work on " + w.Issue + ". Keep atc_progress current, open a PR when the tests pass, and message me when it is ready for review.",
 		}, &reply)
 		if err != nil {
@@ -256,6 +256,7 @@ func storyWorker(p *play, pr, summary string) {
 	p.tool(shellTool(s, "gh pr create --fill --base main"), "https://github.com/example/harbor-api/pull/"+pr)
 	p.steps("in_review", "PR #"+pr+" open: "+summary, 3, 4)
 	p.send("coordinator:harbor", "PR #"+pr+" is ready for review: "+summary+". Tests green.", "")
+	p.send("owner", "PR #"+pr+" is ready for review: "+summary+". Tests green; the coordinator has the review.", "notice")
 	p.say("PR #" + pr + " is open and the coordinator knows. Waiting for the review.")
 	p.idle()
 	for p.alive() {

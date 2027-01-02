@@ -200,9 +200,7 @@ func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	if err := json.Unmarshal(a.Request, &request); err != nil || request.Stream != "billing" {
 		t.Fatalf("approval request stream = %q, %v", request.Stream, err)
 	}
-	if n := r.noticesWith(", for the stream Billing (billing)."); n != 1 {
-		t.Fatalf("inbox messages naming the stream = %d", n)
-	}
+
 	if got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", nil); got.status != http.StatusOK && got.status != http.StatusCreated {
 		t.Fatalf("approve = %d %s", got.status, got.body)
 	}
@@ -229,11 +227,8 @@ func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	if err := json.Unmarshal(a.Request, &request); err != nil || request.Stream != "billing" {
 		t.Fatalf("approval request stream by ID = %q, %v", request.Stream, err)
 	}
-	if n := r.noticesWith(billing.ID); n != 0 {
-		t.Fatalf("inbox messages with the stream's ID = %d", n)
-	}
 
-	// A role session that serves the worker inherits its stream, which the inbox message names.
+	// A role session that serves the worker names its inherited stream on the Approvals card.
 	r.role("shop", map[string]any{
 		"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "shop", "mode": "worktree", "provider": "other", "reviews": true,
 	})
@@ -241,7 +236,11 @@ func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	if err != nil || served.Status != protocol.LabAwaitingApproval {
 		t.Fatalf("supervised role launch = %+v, %v", served, err)
 	}
-	if n := r.noticesWith(", for the stream Billing (billing) of the session it serves"); n != 1 {
-		t.Fatalf("inbox messages naming the inherited stream = %d", n)
+	a, err = r.st.GetApproval(t.Context(), served.ApprovalID)
+	var inherited struct {
+		Stream string `json:"inherited_stream"`
+	}
+	if err != nil || json.Unmarshal(a.Request, &inherited) != nil || inherited.Stream != "Billing" {
+		t.Fatalf("inherited stream = %s, %v", a.Request, err)
 	}
 }

@@ -48,7 +48,7 @@ Before it starts anything, the demo points its own process at its directory, so 
 
 Each machine's managed tmux server is `<dir>/tmux/tmux-<uid>/atc-demo-<machine>`: `atcd`'s terminal handler takes a `TMUX_TMPDIR` of its own (`terminal.Config.TmuxTmpDir`), which only the demo sets ([terminal.md](./terminal.md#tmux-sockets)). Nothing in the demo talks to the person's tmux servers, `atcd`, console or ports.
 
-Git never leaves the directory. Each repository's `origin` is a bare repository under `<dir>/remotes`, and every machine's `~/.config/atcd/env` sets `GIT_ALLOW_PROTOCOL=file`, `GIT_SSH_COMMAND=false` and no global or system Git configuration, so a fetch, a worktree or a clone that a launch makes reads only local files.
+Git never leaves the directory. Each repository's `origin` is a bare repository under `<dir>/remotes`, and a second remote, `upstream`, names the repository's URL and is never fetched, so every checkout reads `ready` on the project page's checkouts matrix; and every machine's `~/.config/atcd/env` sets `GIT_ALLOW_PROTOCOL=file`, `GIT_SSH_COMMAND=false` and no global or system Git configuration, so a fetch, a worktree or a clone that a launch makes reads only local files.
 
 The fake agents are never named `claude` or `codex`, which session discovery recognizes ([session-discovery.md](./session-discovery.md#process-identification)): a real `atcd` on the same host does not take them for agents.
 
@@ -112,13 +112,17 @@ The director runs every session's script. It learns a lane's part from the answe
 
 Everything in the scenario is invented: the machines, the five projects (Harbor, Lumen, Tidewater, Quill and Meridian, each with a colour, repositories at `example/<name>`, and a tracker of Beads-shaped issues, task files (including a table ledger), or none), their folders and roles, the items, the prompts, and every line a pane shows.
 
+On the Projects list ([console-api.md, "The Projects list"](./console-api.md#the-projects-list)) the story gives every kind of card: Lumen's launch approval waits for the owner (the amber chip, border and Needs you), Quill is paused with a held launch, Meridian is manual with no tracker, Harbor and Tidewater work under their coordinators, and the 30 days of usage give each card a week of spend by provider.
+
+Harbor has three [streams](./work.md#streams), each a label scope with its paths and a worker cap: Payments (label `payments`, `services/api/payments/`, 2 workers), Orders (label `api`, `services/api/orders/`, 2) and Web (label `web`, `harbor-web/`, 1); and its [budget guard](./coordinators.md#budget-guard) is on with a daily cap of $500, above a day of the invented history, so the cap holds no launch. The project page's Overview shows both ([console-api.md, "The project page"](./console-api.md#web-ui)).
+
 The demo makes them as the owner would: the projects, repositories, checkouts, folders, roles, worker caps and settings in the store before any session starts, the schedules through `POST /v1/schedules`, the coordinators through `POST /v1/projects/{project}/coordinator`, and the other sessions through `POST /v1/launches` with `override`. Then the sessions' scripts produce the rest through the product itself: messages and threads, `atc_progress` notes, an owner request with an HTML artifact that its coordinator escalates, a supervised coordinator's launch that waits for the owner's approval, a permission prompt that waits for input, and sessions that end.
 
 ### Live story
 
 The Harbor coordinator plays a story in runs of about 150 seconds, with a pause of 20 seconds between runs:
 
-1. It reads the ready work, checks the fleet and launches two workers in worktrees: Claude Code on vega for `hb-118` and Codex on atlas for `hb-119`.
+1. It reads the ready work, checks the fleet and launches two workers in worktrees, both in the Orders stream: Claude Code on vega for `hb-118` and Codex on atlas for `hb-119`.
 2. Each worker reads, edits and tests, reports with `atc_progress` and its steps (0 of 4 when it picks the item up, 2 of 4 with the change written, 3 of 4 with the pull request open), opens a pull request, and messages the coordinator.
 3. The coordinator asks for a reviewer of the other provider (`role: reviewer`, `for_lane`), which reviews and messages its verdict.
 4. The coordinator merges and closes the item.
@@ -190,3 +194,11 @@ The output goes to `~/development/codeatc-workspace/codeatc-website/public/media
 - Recordings show paths under the temporary directory (`/tmp/atc-demo/orion/src/harbor-api`), because the demo cannot make `/home/<user>` paths without privileges.
 
 The supervised Lumen launch requests `queue: true` and `ttl: "30m"`: its approval retains that choice, and approving while the machine has no room shows the queued launch on its project and machine pages. The live story still starts healthy launches immediately.
+
+### Project summary reads
+
+The demo exposes `GET /v1/projects?with=summary` from its real seeded sessions, owner requests, launch queue and retained usage. Opening the browser also starts the default-on scheduled work summary reads, using the demo machines' tracker readers; the Projects list no longer needs an initial manual refresh to obtain work summaries. Settings offers **Refresh work summaries automatically**, and disabling it leaves the explicit refresh available.
+
+## Task conversations
+
+The demo links a worker’s conversation to its work item, alongside the item’s decisions and attached files, so its Work sheet demonstrates Conversation and task chips open the sheet.

@@ -393,3 +393,71 @@ func TestWorktreeRootOwnerSettings(t *testing.T) {
 		}
 	}
 }
+
+// show_project_spend is on by default, in settings and defaults; PATCH turns it off and null back on; a value that is
+// not a boolean is refused naming the key (console-api.md, "The Projects list").
+func TestShowProjectSpendRoute(t *testing.T) {
+	h := newHarness(t)
+	owner := h.owner()
+	var got struct {
+		Settings map[string]any `json:"settings"`
+		Defaults map[string]any `json:"defaults"`
+		Set      []string       `json:"set"`
+	}
+	owner.get("/v1/settings").json(t, &got)
+	if got.Settings[store.SettingShowProjectSpend] != true || got.Defaults[store.SettingShowProjectSpend] != true {
+		t.Fatalf("default = %v / %v", got.Settings[store.SettingShowProjectSpend], got.Defaults[store.SettingShowProjectSpend])
+	}
+	r := owner.patch("/v1/settings", map[string]any{store.SettingShowProjectSpend: false})
+	r.json(t, &got)
+	if r.StatusCode != http.StatusOK || got.Settings[store.SettingShowProjectSpend] != false || !slices.Contains(got.Set, store.SettingShowProjectSpend) {
+		t.Fatalf("off = %d %s", r.StatusCode, r.Body)
+	}
+	owner.patch("/v1/settings", map[string]any{store.SettingShowProjectSpend: nil}).json(t, &got)
+	if got.Settings[store.SettingShowProjectSpend] != true || slices.Contains(got.Set, store.SettingShowProjectSpend) {
+		t.Fatalf("after reset = %v %v", got.Settings[store.SettingShowProjectSpend], got.Set)
+	}
+	r = owner.patch("/v1/settings", map[string]any{store.SettingShowProjectSpend: "no"})
+	if r.StatusCode != http.StatusBadRequest || r.code() != "invalid" || !strings.Contains(string(r.Body), store.SettingShowProjectSpend) {
+		t.Fatalf("a string = %d %s", r.StatusCode, r.Body)
+	}
+}
+
+// A later hook failure rolls the setting and its settled inbox copies back together.
+func TestTurningOffApprovalCopiesRollsBackWithTheSettingsHooks(t *testing.T) {
+	h := newHarness(t, console.WithModules(&hookModule{}))
+	owner := h.owner()
+	if r := owner.patch("/v1/settings", map[string]any{"approvals_in_inbox": true}); r.StatusCode != http.StatusOK {
+		t.Fatal(r.StatusCode)
+	}
+	p, err := h.st.CreateProject(t.Context(), store.NewProject{Slug: "example", Name: "Example", Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "https://github.com/example/repo.git"}}}, ownerLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := h.st.CreateApproval(t.Context(), store.NewApproval{ProjectID: p.ID, LaunchID: "example-launch", Request: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = h.st.CreateMessage(t.Context(), store.NewMessage{ID: a.ID, Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgInstruction, Body: "Pending launch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := owner.patch("/v1/settings", map[string]any{"approvals_in_inbox": false, "default_worker_cap": 13}); r.StatusCode < 400 {
+		t.Fatal("hook failure was ignored")
+	}
+	settings, err := h.st.GetSettings(t.Context())
+	if err != nil || !settings.ApprovalsInInbox {
+		t.Fatalf("setting did not roll back: %+v, %v", settings, err)
+	}
+	message, err := h.st.GetMessage(t.Context(), a.ID)
+	if err != nil || message.State != store.MsgAdmitted || message.ReadAt != nil {
+		t.Fatalf("copy did not roll back: %+v, %v", message, err)
+	}
+	if r := owner.patch("/v1/settings", map[string]any{"approvals_in_inbox": false}); r.StatusCode != http.StatusOK {
+		t.Fatal(r.StatusCode)
+	}
+	message, err = h.st.GetMessage(t.Context(), a.ID)
+	if err != nil || message.State != store.MsgReplied || message.ReadAt == nil {
+		t.Fatalf("copy not settled at PATCH response: %+v, %v", message, err)
+	}
+}

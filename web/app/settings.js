@@ -110,11 +110,14 @@
       floor.addEventListener('input', showFloorNote);
       showFloorNote();
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
+      var autoWork = h('input', { type: 'checkbox', checked: s.work_summaries_auto_refresh !== false, 'aria-label': 'Refresh work summaries automatically', 'data-focus-key': 'auto-work-summaries' });
       var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
       var noticesInInbox = h('input', { type: 'checkbox', checked: s.notices_in_inbox !== false, 'aria-label': 'Show the console\'s notices in the Inbox', 'data-focus-key': 'notices-in-inbox' });
       var answerAlerts = h('input', { type: 'checkbox', checked: s.notification_actions !== false, 'aria-label': 'Answer from notifications', 'data-focus-key': 'notification-actions' });
+      var projectSpend = h('input', { type: 'checkbox', checked: s.show_project_spend !== false, 'aria-label': 'Show spend on project cards', 'data-focus-key': 'project-spend' });
       var autoPlacement = h('input', { type: 'checkbox', checked: s.auto_placement !== false, 'aria-label': 'Place launches without a machine automatically', 'data-focus-key': 'auto-placement' });
       var answerDialogs = h('input', { type: 'checkbox', checked: s.answer_first_run_dialogs !== false, 'aria-label': 'atcd answers Claude\'s first-run dialogs to match the console\'s permission mode', 'data-focus-key': 'answer-dialogs' });
+      var approvalsInInbox = h('input', { type: 'checkbox', checked: s.approvals_in_inbox === true, 'aria-label': 'Also show approvals in the Inbox', 'data-focus-key': 'approvals-in-inbox' });
       var grace = h('input', { type: 'number', min: '0', max: '1440', step: '1', 'aria-label': 'Minutes before the owner hears of a worker\'s dialog', 'data-focus-key': 'dialog-grace' });
       grace.value = s.dialog_owner_grace_minutes != null ? s.dialog_owner_grace_minutes : defaults.dialog_owner_grace_minutes;
       var commandWait = h('input', { type: 'number', min: '0', max: '1440', step: '1', 'aria-label': 'Queued command notice (minutes)', 'data-focus-key': 'command-wait' });
@@ -128,7 +131,7 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, autoPlacement, commandWait, coordinator, worktreeRoot, unreadBadge, noticesInInbox, answerAlerts, answerDialogs, grace].forEach(function (c) {
+      [zone, cap, floor, runs, autoWork, autoPlacement, commandWait, coordinator, worktreeRoot, unreadBadge, noticesInInbox, answerAlerts, answerDialogs, grace].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
@@ -149,11 +152,14 @@
         }
         if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
+        if (autoWork.checked !== (s.work_summaries_auto_refresh !== false)) patch.work_summaries_auto_refresh = autoWork.checked;
         if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
         if (noticesInInbox.checked !== (s.notices_in_inbox !== false)) patch.notices_in_inbox = noticesInInbox.checked;
         if (answerAlerts.checked !== (s.notification_actions !== false)) patch.notification_actions = answerAlerts.checked;
+        if (projectSpend.checked !== (s.show_project_spend !== false)) patch.show_project_spend = projectSpend.checked;
         if (autoPlacement.checked !== (s.auto_placement !== false)) patch.auto_placement = autoPlacement.checked;
         if (answerDialogs.checked !== (s.answer_first_run_dialogs !== false)) patch.answer_first_run_dialogs = answerDialogs.checked;
+        if (approvalsInInbox.checked !== (s.approvals_in_inbox === true)) patch.approvals_in_inbox = approvalsInInbox.checked;
         if (grace.value !== '' && Number(grace.value) !== s.dialog_owner_grace_minutes) patch.dialog_owner_grace_minutes = Number(grace.value);
         if (commandWait.value !== '' && Number(commandWait.value) !== s.command_wait_notice_minutes) patch.command_wait_notice_minutes = Number(commandWait.value);
         return patch;
@@ -205,9 +211,12 @@
         row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
         row('answer_first_run_dialogs', 'atcd answers Claude\'s first-run dialogs to match the console\'s permission mode', answerDialogs, h('p', { class: 'note', text: 'Claude Code\'s offer to make auto mode the default is answered "No, keep …", so the session keeps its mode, and its Bypass Permissions warning is accepted only for a session the console runs in bypass permissions. Claude\'s own default is never changed. The trust dialog follows each project\'s own setting.' })),
         row('dialog_owner_grace_minutes', 'Minutes before the owner hears of a worker\'s dialog', grace, h('p', { class: 'note', text: 'A worker that waits on a dialog before its first prompt is told to the coordinator that launched it at once, and to you only if it still waits after this many minutes; 0 tells you at once. Sessions of one machine and project within a minute come as one notice. The default is ' + defaults.dialog_owner_grace_minutes + '.' })),
+        row('work_summaries_auto_refresh', 'Refresh work summaries automatically', autoWork, h('p', { class: 'note', text: 'Read tracker summaries every ten minutes while a browser is connected.' })),
+        row('approvals_in_inbox', 'Also show approvals in the Inbox', approvalsInInbox, h('p', { class: 'note', text: 'Launch and relaunch approvals, and requests that wait for you, show on the Approvals page, which counts them. On: each also puts a message in the Inbox. Turning it off moves the Inbox messages that wait on an approval or a request off the Inbox.' })),
         row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
         row('notices_in_inbox', 'Show the console\'s notices in the Inbox', noticesInInbox, h('p', { class: 'note', text: 'Sessions that ended, launches that failed and loops that stopped, folded into one row at the end of the Inbox. Off: the Inbox hides them, and the unread count leaves them out.' })),
         row('notification_actions', 'Answer from notifications', answerAlerts, h('p', { class: 'note', text: 'Web Push alerts of one launch approval, or of one approval request whose two options are approve and deny, show Approve and Deny buttons that answer it with your session. Any other alert has no buttons: tap it to open it. The buttons can run from a locked phone: to keep them off the lock screen, hide sensitive notification content in the phone\'s settings, or turn this off.' })),
+        row('show_project_spend', 'Show spend on project cards', projectSpend, h('p', { class: 'note', text: 'Each card of the Projects list shows the project\'s API-equivalent spend of the last 7 days: an estimate, not a bill. Turn it off if your subscriptions are flat-rate.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
     }
 

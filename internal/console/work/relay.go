@@ -26,12 +26,31 @@ type relay struct {
 	conn *websocket.Conn
 	over bool
 
-	writeMu sync.Mutex
+	scheduled bool
+	writeMu   sync.Mutex
 }
 
 // reserve records a relay of a target, within the machine's limit of work relays.
 func (m *Module) reserve(t target, projectID string, once bool) (*relay, error) {
+	return m.reserveRead(context.Background(), t, projectID, once, false)
+}
+
+// reserveRead serializes admission with live hubs. Live Work takes precedence.
+func (m *Module) reserveRead(ctx context.Context, t target, projectID string, once, scheduled bool) (*relay, error) {
 	m.mu.Lock()
+	if scheduled && (m.hubs[projectID] != nil || !m.summaryReadsAllowed(ctx)) {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	if !once {
+		for _, rel := range m.relays {
+			if rel.scheduled && rel.item.ProjectID == projectID {
+				m.mu.Unlock()
+				rel.finish("the live Work reader takes precedence")
+				return m.reserveRead(ctx, t, projectID, once, scheduled)
+			}
+		}
+	}
 	defer m.mu.Unlock()
 	n := 0
 	for _, rel := range m.relays {
@@ -44,7 +63,7 @@ func (m *Module) reserve(t target, projectID string, once bool) (*relay, error) 
 	}
 	read := t.read
 	read.Once = once
-	rel := &relay{m: m, id: protocol.NewULID(), machineID: t.machine.ID, opened: make(chan struct{}), done: make(chan struct{})}
+	rel := &relay{m: m, scheduled: scheduled, id: protocol.NewULID(), machineID: t.machine.ID, opened: make(chan struct{}), done: make(chan struct{})}
 	rel.item = protocol.RelayItem{
 		RelayID: rel.id, Kind: protocol.RelayWork, ReadOnly: true, ProjectID: projectID, Work: &read,
 		ExpiresAt: m.st.Now().Add(m.opts.openWait).UnixMilli(),
@@ -196,9 +215,16 @@ func (r *relay) read(firstWait time.Duration, handle func(protocol.Frame) bool) 
 // once runs one read of a target through a relay of its own (Test connection, the list's Refresh): it answers the
 // first snapshot or error, or machine_unreachable when atcd opens nothing in time.
 func (m *Module) once(ctx context.Context, t target, projectID string) (protocol.WorkSnapshot, *protocol.ErrorFrame, error) {
-	rel, err := m.reserve(t, projectID, true)
-	if err != nil {
+	return m.summaryOnce(ctx, t, projectID, false)
+}
+
+func (m *Module) summaryOnce(ctx context.Context, t target, projectID string, scheduled bool) (protocol.WorkSnapshot, *protocol.ErrorFrame, error) {
+	rel, err := m.reserveRead(ctx, t, projectID, true, scheduled)
+	if err != nil || rel == nil {
 		return protocol.WorkSnapshot{}, nil, err
+	}
+	if scheduled && m.opts.summaryReadStarted != nil {
+		m.opts.summaryReadStarted()
 	}
 	if err := m.poke(ctx, t.machine.ID); err != nil {
 		rel.finish("the relay could not be requested")
@@ -240,10 +266,17 @@ func (m *Module) once(ctx context.Context, t target, projectID string) (protocol
 	}
 	switch {
 	case snap != nil:
-		m.summaries.record(ctx, projectID, t.machine.ID, snap, nil)
+		// A read of its own reads the project's streams once, so that the summary counts them (work.md, "Database cost").
+		ss, err := loadStreamSet(ctx, m.st, projectID)
+		if err != nil {
+			m.log.Warn("work: the streams could not be read for the summary", "project", projectID, "err", err)
+		}
+		if err == nil {
+			m.summaries.record(ctx, projectID, t.machine.ID, snap, nil, ss)
+		}
 		return *snap, nil, nil
 	case failed != nil:
-		m.summaries.record(ctx, projectID, t.machine.ID, nil, failed)
+		m.summaries.record(ctx, projectID, t.machine.ID, nil, failed, streamSet{})
 		return protocol.WorkSnapshot{}, failed, nil
 	}
 	return protocol.WorkSnapshot{}, nil, protocol.NewError(protocol.CodeMachineUnreachable, "%s read nothing in time", t.machine.Name)

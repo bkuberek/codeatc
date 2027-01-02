@@ -515,6 +515,8 @@ A cold machine answer runs up to 11 queries including its lookup; a project answ
 - **The resource ring** is the Health panel's to read ([When the Health panel reads](#when-the-health-panel-reads)); the Stats panel does not request it.
 - **The console's cache.** The module keeps each answer of a stats route for 60 seconds, keyed by the route, its scope as the request names it and its range (and the ring's step), at most 64 answers, dropping the oldest. A request for an answer being computed waits for that computation, and a refusal (`400`, `404`, an error) is not kept. Any number of tabs and devices therefore costs at most one run of the queries per scope and range a minute. An answer carries `computed_at`, which the panel shows as "as of 14:05".
 
+The project page's header reads `GET /v1/stats/projects/{id}?range=7d` when it opens and at most every 5 minutes for the week's estimate on its state line ([console-api.md, "The project page"](./console-api.md#web-ui)); the console's cache answers it and the panel's 7-day read from one run of the queries.
+
 At most, an open machine page costs one run of the machine queries when it scrolls into view and one every 5 minutes, and none while hidden; the faster of the two existing fallbacks (20 to 60 seconds) stays the page's own, which reads nothing new.
 
 ### Resource ring

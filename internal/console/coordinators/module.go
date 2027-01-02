@@ -31,12 +31,13 @@ const DefaultTick = 5 * time.Second
 
 // Module is the coordinators feature.
 type Module struct {
-	loopCancel context.CancelFunc
-	loopDone   chan struct{}
-	queueMu    sync.Mutex
-	randomIntN func(int) int
-	term       *terminal.Module
-	tick       time.Duration
+	summaryCache projectSummaryCache
+	loopCancel   context.CancelFunc
+	loopDone     chan struct{}
+	queueMu      sync.Mutex
+	randomIntN   func(int) int
+	term         *terminal.Module
+	tick         time.Duration
 	// clones gives the repository views the newest Clone here of each checkout (WithClones).
 	clones CloneSource
 	work   WorkSource
@@ -81,6 +82,10 @@ type Module struct {
 	resumeReads atomic.Int64
 	// stageHook, when set, is called as each stage of the loop begins (the tests).
 	stageHook func(context.Context, string)
+	// noticesRead lets tests hold concurrent settlement passes after their snapshots.
+	noticesRead func()
+	// noticeCommitted lets tests inspect a winning settlement before delivery is poked.
+	noticeCommitted func()
 	// selfAttempts counts, for each stored command of a coordinator for itself, the attempts that typed nothing
 	// (selfcommand.go).
 	selfAttempts map[string]selfAttempt

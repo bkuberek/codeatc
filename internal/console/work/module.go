@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -44,6 +45,8 @@ type options struct {
 	openWait, idleClose, sessionsEvery, readWait time.Duration
 	firstAnswerTimer                             func(time.Duration, func()) func()
 	afterRequests                                func()
+	afterSummaryRefresh                          func()
+	summaryReadStarted                           func()
 }
 
 // WithTiming shortens the module's waits for tests.
@@ -69,12 +72,18 @@ func WithAfterRequestsRead(f func()) Option {
 	return func(o *options) { o.afterRequests = f }
 }
 
+// WithSummaryRefreshObserver observes scheduled relay admission and batch completion (tests).
+func WithSummaryRefreshObserver(started, finished func()) Option {
+	return func(o *options) { o.summaryReadStarted, o.afterSummaryRefresh = started, finished }
+}
+
 // Module is the work feature of the console.
 type Module struct {
-	opts   options
-	routes *console.Routes
-	st     *store.Store
-	log    *slog.Logger
+	refreshing atomic.Bool
+	opts       options
+	routes     *console.Routes
+	st         *store.Store
+	log        *slog.Logger
 
 	mu     sync.Mutex
 	hubs   map[string]*hub   // by project ID
@@ -125,6 +134,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+PathSummariesRefresh, m.refreshSummaries)
 	r.Owner("POST "+PathFolderCheck, m.checkFolder)
 	r.Machine(protocol.PatternProgress, m.postProgress)
+	r.Go(m.scheduleSummaries)
 	return nil
 }
 

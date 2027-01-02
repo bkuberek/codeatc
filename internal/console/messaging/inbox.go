@@ -58,7 +58,7 @@ func (m *Module) postInboxReply(w http.ResponseWriter, r *http.Request, _ consol
 	}
 	out := protocol.SendBody{
 		ID: in.ID, ReplyTo: ids[len(ids)-1], Kind: protocol.MessageAnswer, Body: protocol.AnswersLine(ids) + "\n\n" + in.Body,
-		Attachments: in.Attachments,
+		Attachments: in.Attachments, IncludeNotes: in.IncludeNotes,
 	}
 	if len(out.Body) > protocol.MaxMessageBody {
 		return tooLong(len(out.Body))

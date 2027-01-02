@@ -271,7 +271,7 @@
         mine || !forOwner ? h('span', { class: 'sub' }, ' → ', partyNode(m.to)) : null,
         h('span', { class: 'sub msg-age', text: ' · ' + U.ago(m.created_at) + ' ago' }),
         fresh ? UI.badge('new', 'accent') : null,
-        UI.badge(m.kind, m.kind === 'instruction' ? 'accent' : 'muted'), stateBadge(m),
+        m.item ? root.LabTaskConversation.chip(m.project, m.item) : null, UI.badge(m.kind, m.kind === 'instruction' ? 'accent' : 'muted'), stateBadge(m),
         mine && m.broadcast_id ? h('a', { class: 'badge badge-accent', href: '#/broadcasts/' + encodeURIComponent(m.broadcast_id), text: 'Broadcast' }) : null,
         m.needs_answer ? UI.badge('needs your answer', 'warn') : null),
       m.reply_to_broadcast_id ? h('p', { class: 'note' }, UI.link('#/broadcasts/' + encodeURIComponent(m.reply_to_broadcast_id), 'Reply to your broadcast')) : null,
@@ -393,9 +393,11 @@
     opts = opts || {};
     var list = threadList(function () { return filter; }, { empty: opts.empty, limit: 20 });
     var node = UI.panel('Messages', list.node, opts.actions || null);
-    list.load();
-    var stop = Live.watch({ types: ['message.'], every: 60000 }, list.load);
-    return { node: node, stop: stop };
+    var gone = false;
+    function load() { if (!gone && (!opts.active || opts.active())) return list.load(); }
+    load();
+    var stop = Live.watch({ types: ['message.'], every: 60000 }, load);
+    return { node: node, reload: load, stop: function () { gone = true; stop(); } };
   }
 
   function threadsView(host, query) {

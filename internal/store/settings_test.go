@@ -18,8 +18,8 @@ func TestSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true, NoticesInInbox: true, AutoPlacement: true, NewProjectStopIdleMinutes: 30,
-		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: 10, ProjectWorkerCapMax: 20, NotificationActions: true}
+	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true, NoticesInInbox: true, WorkSummariesAutoRefresh: true, AutoPlacement: true, NewProjectStopIdleMinutes: 30,
+		DialogOwnerGraceMinutes: 5, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: 10, ProjectWorkerCapMax: 20, NotificationActions: true, ShowProjectSpend: true}
 	if s != want || len(set) != 0 {
 		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
 	}
@@ -51,6 +51,33 @@ func TestUnreadBadgeSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s, set, _ := f.SettingsState(f.ctx); !s.UnreadBadge || slices.Contains(set, store.SettingUnreadBadge) {
+		t.Fatalf("after reset = %+v, set %v", s, set)
+	}
+}
+
+// show_project_spend is on with no row, turns off, survives a fresh read of the table, resets to on, and takes only a
+// boolean (console-api.md, "The Projects list").
+func TestShowProjectSpendSetting(t *testing.T) {
+	f := newFixture(t)
+	if s, _ := f.GetSettings(f.ctx); !s.ShowProjectSpend {
+		t.Fatalf("default = %+v, want on", s)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingShowProjectSpend: 1}, owner, nil); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("a number = %v, want invalid", err)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingShowProjectSpend: false}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.LoadSettings(f.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, set, _ := f.SettingsState(f.ctx); s.ShowProjectSpend || !slices.Contains(set, store.SettingShowProjectSpend) {
+		t.Fatalf("off = %+v, set %v", s, set)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingShowProjectSpend: nil}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, set, _ := f.SettingsState(f.ctx); !s.ShowProjectSpend || slices.Contains(set, store.SettingShowProjectSpend) {
 		t.Fatalf("after reset = %+v, set %v", s, set)
 	}
 }

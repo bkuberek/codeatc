@@ -525,7 +525,9 @@
     var opts = stored(key, { machine: '', project: '', provider: '', state: '', q: '', ended: false, nested: false });
     // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
     var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
-    var sectorMode = ['projects', 'streams'].indexOf(stored(key + '-sectors', { mode: 'machines' }).mode) >= 0 ? stored(key + '-sectors', { mode: 'machines' }).mode : 'machines';
+    // The radar's sector modes: a project's list has no Projects mode, since every session has the same project.
+    var sectorModes = cfg.project ? ['machines', 'streams'] : ['machines', 'projects', 'streams'];
+    var sectorMode = sectorModes.indexOf(stored(key + '-sectors', { mode: 'machines' }).mode) >= 0 ? stored(key + '-sectors', { mode: 'machines' }).mode : 'machines';
     var sectorButtons = {}, sectorControl = null, legend = null;
     var radar = null, radarBox = null, viewButtons = {};
     // ownerRows are the messages and launches that wait for the owner, which the radar's Needs attention lists first.
@@ -680,7 +682,7 @@
       if (!radar) {
         legend = radarLegend(sectorMode !== 'machines');
         sectorControl = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Sectors' }, h('span', { text: 'Sectors' }));
-        ['machines', 'projects', 'streams'].forEach(function (mode) {
+        sectorModes.forEach(function (mode) {
           sectorButtons[mode] = h('button', { type: 'button', class: 'chip', text: { machines: 'Machines', projects: 'Projects', streams: 'Streams' }[mode], 'data-sectors': mode, onclick: function () {
             sectorMode = mode; store(key + '-sectors', { mode: mode });
             var nextLegend = radarLegend(mode !== 'machines');
@@ -708,10 +710,10 @@
       // Streams is offered while a shown session has a stream, and never chosen for the owner.
       var streamed = visible().some(function (s) { return s.stream; });
       sectorButtons.streams.hidden = !streamed;
-      var effective = sectorMode === 'streams' && !streamed ? 'projects' : sectorMode;
+      var effective = sectorMode === 'streams' && !streamed ? (cfg.project ? 'machines' : 'projects') : sectorMode;
       Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === effective)); });
       radar.setControls([controls, summary, sectorControl], [opts.q.trim(), opts.machine, !cfg.project && opts.project, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
-      var data = radarBlips(visible(), ctx, sectorMode, sessions.length);
+      var data = radarBlips(visible(), ctx, effective, sessions.length);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {
         U.clear(list);
@@ -839,12 +841,14 @@
     // only if no read started after it: a slower, older answer (another machine's, or with the ended sessions) never
     // comes back over the answer to the owner's latest choice.
     var reads = 0;
+    function active() { return !gone && (!cfg.active || cfg.active()); }
     function load() {
+      if (!active()) return Promise.resolve();
       var params = { limit: 1000, live: opts.ended ? '0' : '1' };
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
       var mine = ++reads;
-      function latest() { return mine === reads; }
+      function latest() { return active() && mine === reads; }
       return API.sessions(params).then(function (r) {
         if (!latest()) return;
         sessions = r.sessions || []; failure = null; staleRead = false;
@@ -862,26 +866,32 @@
     }
 
     var stop = null, stopRadio = null, gone = false;
-    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : context(!!cfg.views)).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
+    function refresh() {
+      if (!active()) return Promise.resolve();
+      return context(!!cfg.views).then(function (c) { if (active()) ctx = c; }, function () {}).then(load);
+    }
+    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : active() ? context(!!cfg.views) : Promise.resolve(ctx)).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
     draw();
     ready.then(function () {
       if (gone) return;
-      if (cfg.views) stopRadio = Live.subscribe(function (event) { if (view === 'radar' && radar) radar.radio(event); });
-      stop = Live.watch({ types: ['session.', 'machine.', 'project.', 'console.hands_off_changed', 'console.settings_changed'], every: 30000 }, function () { context(!!cfg.views).then(function (c) { ctx = c; }, function () {}).then(load); });
+      if (cfg.views) stopRadio = Live.subscribe(function (event) { if (active() && view === 'radar' && radar) radar.radio(event); });
+      stop = Live.watch({ types: ['session.', 'machine.', 'project.', 'console.hands_off_changed', 'console.settings_changed'], every: 30000 }, refresh);
     });
     return {
       node: node,
       viewControls: modeControls,
       broadcast: broadcast,
-      reload: load,
+      reload: refresh,
+      show: function () { if (radar) radar.attached(); return refresh(); },
+      hide: function () { if (radar) radar.suspend(); },
       // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner,
       // and the windows the budget guard flags.
-      setNotices: function (awaiting, approvals, alerts) {
-        ownerRows = root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts));
+      setNotices: function (awaiting, approvals, requests, alerts) {
+        ownerRows = root.LabRadar.inboxRows(awaiting, approvals, requests).concat(root.LabRadar.guardRows(alerts));
         if (radar) radar.setOwnerItems(ownerRows);
       },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
-      setContext: function (c) { ctx = c; if (loaded) draw(); },
+      setContext: function (c) { ctx = c; if (loaded && active()) draw(); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }
@@ -891,7 +901,7 @@
   // windows the guard flags change (console-api.md, "The radar").
   function noticeWatches(guardOn) {
     return [
-      { types: ['message.', 'approval.'], every: 30000 },
+      { types: ['message.', 'approval.', 'request.'], every: 30000 },
       { types: ['usage.window'], match: function () { return guardOn(); } },
     ];
   }
@@ -911,19 +921,20 @@
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 
-    function drawNotices(awaiting, approvals, alerts) {
+    function drawNotices(awaiting, approvals, requests, alerts) {
       U.clear(notices);
-      root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
-      sessionsList.setNotices(awaiting, approvals, alerts);
+      root.LabRadar.inboxRows(awaiting, approvals, requests).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
+      sessionsList.setNotices(awaiting, approvals, requests, alerts);
     }
     var guardOn = false;
     function loadNotices() {
       return Promise.all([
         API.inbox(1).then(function (r) { return r.awaiting || 0; }, function () { return 0; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
+        API.requests({ limit: 1 }).then(function (r) { return r.at_owner || 0; }, function () { return 0; }),
         // The windows the budget guard flags (coordinators.md, "Budget guard"): none while every guard is off.
         API.budgetGuard().then(function (r) { guardOn = !!r.pace_guard; return r.alerts || []; }, function () { return []; }),
-      ]).then(function (r) { drawNotices(r[0], r[1], r[2]); });
+      ]).then(function (r) { drawNotices(r[0], r[1], r[2], r[3]); });
     }
     loadNotices();
     var watches = noticeWatches(function () { return guardOn; });

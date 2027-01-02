@@ -442,3 +442,26 @@ test('a conversation page keeps its composer and a send in flight across a refre
   h.held.send.shift().release();
   await until(() => input(h).value === '', 'the draft goes');
 });
+
+
+test('a project Inbox panel reads only while active and resumes when selected', async () => {
+  const { ctx } = harness(() => ({ messages: [] }));
+  let active = false, reads = 0;
+  ctx.LabAPI.threads = () => { reads++; return Promise.resolve({ threads: [] }); };
+  const panel = ctx.LabMessages.threadsPanel({ project: 'P1' }, { active: () => active });
+  assert.equal(reads, 0);
+  await ctx.liveRefresh();
+  assert.equal(reads, 0);
+  active = true;
+  await panel.reload();
+  assert.equal(reads, 1);
+  active = false;
+  await ctx.liveRefresh();
+  assert.equal(reads, 1);
+  active = true;
+  await panel.reload();
+  assert.equal(reads, 2);
+  panel.stop();
+  await panel.reload();
+  assert.equal(reads, 2);
+});

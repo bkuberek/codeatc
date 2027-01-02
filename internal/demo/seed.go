@@ -57,7 +57,7 @@ func seedDisk(ctx context.Context, root string, f *fleet, gitBin string, now tim
 				if err := writeTree(dir, files); err != nil {
 					return err
 				}
-				if err := gitInit(ctx, gitBin, dir, origin, now); err != nil {
+				if err := gitInit(ctx, gitBin, dir, origin, repo.URL, now); err != nil {
 					return fmt.Errorf("the checkout of %s on %s: %w", repo.Slug, name, err)
 				}
 				if p.Slug == "quill" {
@@ -94,9 +94,10 @@ func writeTree(dir string, files map[string]string) error {
 }
 
 // gitInit makes a repository of a directory with one commit and a local origin, with no configuration of the
-// host's. The first checkout of a repository pushes its commit to the origin, and the others take it from there.
-func gitInit(ctx context.Context, gitBin, dir, origin string, now time.Time) error {
-	steps := [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", origin}}
+// host's. The first checkout of a repository pushes its commit to the origin, and the others take it from there. A
+// second remote, upstream, names the repository's URL and is never fetched, so the checkout reads ready.
+func gitInit(ctx context.Context, gitBin, dir, origin, repoURL string, now time.Time) error {
+	steps := [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", origin}, {"remote", "add", "upstream", repoURL}}
 	if gitRun(ctx, gitBin, "", now, "--git-dir", origin, "rev-parse", "--verify", "-q", "refs/heads/main") == nil {
 		steps = append(steps, []string{"fetch", "-q", "origin", "main"}, []string{"reset", "-q", "--hard", "origin/main"})
 	} else {
@@ -223,6 +224,9 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 		if p.Tracker != "none" {
 			np.TrackerKind, np.TrackerRef = p.Tracker, p.TrackerRef
 		}
+		if p.Economy != "" {
+			np.Economy = json.RawMessage(p.Economy)
+		}
 		if p.Slug == "quill" {
 			np.TrackerConfig = json.RawMessage(`{"layout":"table"}`)
 		}
@@ -284,6 +288,13 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 			}
 			if _, err := st.CreateRole(ctx, project.ID, nr, ownerLogin); err != nil {
 				return fmt.Errorf("role %s of %s: %w", role.Slug, p.Slug, err)
+			}
+		}
+		for _, s := range p.Streams {
+			ns := store.NewStream{Slug: s.Slug, Name: s.Name, ScopeKind: protocol.StreamScopeLabel, ScopeRef: s.Label, Paths: s.Paths,
+				MaxWorkers: ptr(s.MaxWorkers), Lead: protocol.StreamLeadNone}
+			if _, err := st.CreateStream(ctx, project.ID, ns, store.OwnerActor(ownerLogin)); err != nil {
+				return fmt.Errorf("stream %s of %s: %w", s.Slug, p.Slug, err)
 			}
 		}
 	}

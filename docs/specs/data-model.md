@@ -243,10 +243,13 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 | `answer_first_run_dialogs` | A boolean | `true` | Every launch item's `answer_first_run_dialogs`, read anew each time desired state is built: `atcd` answers Claude Code's auto mode offer and its Bypass Permissions warning to match the console's permission mode for the launch ([terminal.md](./terminal.md#first-run-dialogs)) |
 | `dialog_owner_grace_minutes` | An integer from 0 to 1440 | 5 (`DefaultDialogOwnerGraceMinutes`) | How long a dialog a worker waits on before its first prompt stays with the coordinator that launched it before the owner is told; 0 tells the owner at once ([terminal.md](./terminal.md#first-run-dialogs)) |
 | `project_worker_cap_max` | An integer from 1 to 1000 | 20 (`DefaultProjectWorkerCapMax`) | The store's check of a project's and a stream's new `max_workers` ([Projects](#projects), [coordinators.md](./coordinators.md#limits)): the most workers a project may allow. Lowering it changes no stored cap; the machine caps (`worker_cap`, `default_worker_cap`, at most 100) are a separate limit it does not touch |
+| `approvals_in_inbox` | A boolean | `false` | Whether a launch approval and an owner request that waits on the owner also get a message in the owner's inbox; off, they show on the Approvals page alone and the store settles the copies that still wait ([owner-requests.md](./owner-requests.md#messages-of-a-request), "Where an approval shows"). The store reads the row in the transaction that writes the approval or the request, as it does `project_worker_cap_max` |
 | `command_wait_notice_minutes` | An integer from 0 to 1440 | 10 (`DefaultCommandWaitNoticeMinutes`) | The coordinators module, which tells a coordinator once why its pending command still waits after this many minutes; 0 never tells ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle") |
+| `work_summaries_auto_refresh` | A boolean | `true` | The console reads tracker summaries every ten minutes while at least one authenticated browser is connected ([work.md](./work.md#scheduled-summaries)); turning it off leaves explicit refresh available |
 | `unread_badge` | A boolean | `true` | The web UI's unread count in the tab's title, the favicon and the app badge ([console-api.md](./console-api.md#web-ui)), and the `unread` of a Web Push payload ([notifications.md](./notifications.md#the-unread-count-outside-the-page)). It is the owner's, so it holds on every device: the service worker cannot read a page's storage, and a push carries 0 while it is off, which clears the badge |
 | `notices_in_inbox` | A boolean | `true` | Whether the owner's Inbox shows the console's notices, folded into one digest row ([messaging.md](./messaging.md#owner-inbox)). While it is off the Inbox hides them, and the inbox's unread count (`unread` of `GET /v1/inbox`, the badges and a Web Push payload's `unread`) leaves them out: they stay unread in the store, uncounted |
 | `notification_actions` | A boolean | `true` | The `answer` of a Web Push payload, which puts Approve and Deny on the alert of one approval or one approve-or-deny owner request, and the console's acceptance of an answer with `source: "notification"` ([notifications.md](./notifications.md#answering-from-an-alert)). It is the owner's, so it holds on every device |
+| `show_project_spend` | A boolean | `true` | The Projects list: whether each card shows the project's API-equivalent spend of the last 7 days ([console-api.md](./console-api.md#the-projects-list)) |
 | `new_project_economy` | An object of economy settings, checked as a project's `economy` is ([Projects](#projects)); the stored object holds only the keys the owner set | `{}`: the settings' defaults | Creating a project ([console-api.md](./console-api.md#projects-approvals-and-switches)): the project's `economy` starts as it |
 | `new_project_stop_idle_workers_after_minutes` | An integer from 0 to 10080 | 30 | Creating a project that names no `stop_idle_workers_after_minutes` |
 
@@ -691,12 +694,15 @@ CREATE TABLE approvals (
   decided_by TEXT, decided_at BIGINT, note TEXT,
   created_at           BIGINT NOT NULL,
   expires_at           BIGINT NOT NULL,              -- created_at + 2 hours
-  resulting_lane_id    TEXT
+  resulting_lane_id    TEXT,
+  noticed_at           BIGINT                        -- migration 0062: when the coordinator was told how it ended; NULL while the notice is owed
 );
 CREATE INDEX approvals_pending ON approvals (project_id, created_at) WHERE state = 'pending';
 ```
 
-Approving creates the `sessions` row in state `pending` with the approval's `launch_id`, in the same transaction. A `relaunch` approval (a coordinator's `atc_relaunch` at `supervised`) instead starts the next generation of the lane its request names, with the approval's `launch_id` as the generation's, and `resulting_lane_id` is that lane; when the lane is live or past the request's generation at the decision, the approval moves to `canceled` with the reason `lane_changed`. Pausing or archiving a project, setting it to `manual`, or the global hands-off switch moves its pending approvals to `canceled`. A pending approval past `expires_at` moves to `expired` in the next retention run, or when the owner tries to decide it. Only the owner's decision sets `decided_at`, so a canceled or expired approval keeps it empty and retention counts from `expires_at`. The coordinators module also expires pending approvals every 5 seconds, and writes the approval's request to the owner's inbox as a message with the approval's own ID, which it answers (`replied`) when the approval is settled ([coordinators.md](./coordinators.md#how-the-console-applies-this)).
+An approval has a message in the owner's inbox, with the approval's ID, only while the `approvals_in_inbox` setting is on, so `noticed_at`, not that message, marks the notice of its end as owed: the coordinators module tells the coordinator and sets it for each approval that is no longer `pending` and has none. Migration `0062_approval_noticed.sql` adds the column (nullable, no default, in both dialects) and sets it for every approval that is not pending and whose inbox message does not wait, so no notice is sent twice after the upgrade.
+
+Approving creates the `sessions` row in state `pending` with the approval's `launch_id`, in the same transaction. A `relaunch` approval (a coordinator's `atc_relaunch` at `supervised`) instead starts the next generation of the lane its request names, with the approval's `launch_id` as the generation's, and `resulting_lane_id` is that lane; when the lane is live or past the request's generation at the decision, the approval moves to `canceled` with the reason `lane_changed`. Pausing or archiving a project, setting it to `manual`, or the global hands-off switch moves its pending approvals to `canceled`. A pending approval past `expires_at` moves to `expired` in the next retention run, or when the owner tries to decide it. Only the owner's decision sets `decided_at`, so a canceled or expired approval keeps it empty and retention counts from `expires_at`. The coordinators module also expires pending approvals every 5 seconds, and, with `approvals_in_inbox` on, writes the approval's request to the owner's inbox as a message with the approval's own ID, which it answers (`replied`) when the approval is settled ([coordinators.md](./coordinators.md#how-the-console-applies-this)).
 
 ## Launch queue
 
@@ -896,6 +902,7 @@ The console's database may share a Postgres server with other applications, so p
 | `new_machines_run_workers` | None: registration reads the memory copy | None: registration already inserts the machine row, and only its value changes |
 | `unread_badge` | One `count(*)` of the inbox's unread messages (`CountInboxBadge`, which leaves the console's notices out while `notices_in_inbox` is off, over the partial index `messages_unread`) per Web Push attempt, just before it sends, while the setting is on; the setting itself comes from the memory copy, in the push worker and the settings answer alike | Only the owner's change |
 | `notification_actions` | Per Web Push attempt whose batch is one approval or request: the setting from the memory copy, and for a request one read of its row; per answer with `source: "notification"`, the memory copy | Only the owner's change |
+| `show_project_spend` | None: the Projects list reads it with `GET /v1/settings`, from memory | None |
 | `default_coordinator_machine` | One machine read when a coordinator starts without a machine of its own, which the start did already | Only the owner's change |
 | `auto_placement` | Per placed launch: the machine rows (one read), the current subscription windows for a coordinator, and per allowed machine one count of its cap-counted live sessions and the launch's own validation, which an explicit launch does once; the setting itself from the memory copy | Only the owner's change |
 | `command_wait_notice_minutes` | One settings read when the pending commands are loaded at start and one after a change of it; then none: the module keeps the bound, and each command's last `session.command_waiting` reason, in memory. Two session reads when a notice is due | Only the owner's change, and one notice per command that waits past the bound |
@@ -1292,3 +1299,22 @@ Migration `0055_workstreams.sql` creates `workstreams` and `sessions_stream`, ad
 The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
 
 Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
+
+## Attachment annotations
+
+Migration `0064_annotations.sql` adds `annotations` in both dialects. Rows have
+`id`, `attachment_id` (foreign key, cascade on deletion), `anchor` (`file`, `point`,
+`quote`, `line`, or `page`), nullable `x`, `y`, `page`, `line`, `quote`, `text`,
+`state` (`draft` or `sent`), `created_at`, `updated_at`, and nullable
+`sent_message_id` (foreign key to messages, set null on deletion). Coordinates
+are normalized to 0–1. Page and line numbers start at 1. Text is 1–2,000 UTF-8
+bytes; quotes are at most 2,000 bytes. Drafts live in the console and expire with
+their attachment. Sent notes are immutable. Database copies include annotations.
+
+Changes emit `annotation.created`, `annotation.updated`, `annotation.deleted`,
+or `annotation.sent`, with owner actor, console subject, annotation ID,
+attachment ID and (for sent) message ID; never text, quotes or filenames.
+
+## Message work item
+
+Migration 0063 adds nullable `messages.item TEXT`, `messages.item_project_id TEXT REFERENCES projects(id)` and a partial index on `(item_project_id, item, created_at) WHERE item IS NOT NULL` in both dialects. The project is captured at send time and remains fixed. Nullable `sessions.work_item_project_id TEXT`, `work_item_generation INTEGER` and `work_item_ref TEXT` capture progress provenance. Project or task changes clear eligibility; implicit sends require the current project, generation and item to match a fresh progress report. Existing messages remain unlinked. New items follow the request item validation (200 bytes, UTF-8, one line).

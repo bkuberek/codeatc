@@ -64,7 +64,7 @@ Every message of a request carries its `request_id` (a column of `messages`) and
 
 The first line of each body is fixed, so an agent can match it: `[<word> <request_id>]`, where the word is `request`, `escalated`, `answer`, `expired` or `canceled`; for `answer` the rest of the line is the chosen option, exactly as the asker wrote it. Each body ends with a line feed after its last line.
 
-**The request** (to the coordinator, or to the owner's inbox):
+**The request** (to the coordinator, or, with `approvals_in_inbox` on, to the owner's inbox):
 
 ```text
 [request 01JH2… · decision · expires 2026-12-22T14:00Z]
@@ -95,7 +95,14 @@ The second line is `Answered by the owner.` or `Answered by coordinator:<slug>.`
 
 **Settling the request's messages.** When a request is answered, expires or is canceled, the console moves its messages to the coordinator and to the owner that are `admitted` to `replied`, with the outcome in `reply`, as it does for an approval's inbox message ([coordinators.md](./coordinators.md#how-the-console-applies-this)). A message still on its way is delivered as usual; a coordinator that answers it late gets `409 request_closed`, and it also has the notice of the outcome. A plain reply to a request's message (`atc send --reply`, or the owner's reply box) is a message like any other: it reaches the sender and does not answer the request, and while the request is open it leaves the message `admitted`, so the request's outcome still settles it and the inbox still counts it as waiting ([messaging.md](./messaging.md#owner-inbox)).
 
-**A request is not its inbox message.** The inbox's mark answered, dismiss and answer together close messages, not requests ([messaging.md](./messaging.md#owner-inbox)): while a request is open, a mark skips its inbox message (`skipped`) and an answer together refuses it (`invalid`), and once it is closed the message is `replied` with the outcome. The owner closes a request only by choosing one of its options. A request's messages are messages in every other way too: a lane's pending command ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle") holds them back at the lane's `atcd` until it is typed, as it holds any message.
+**A request is not its inbox message.** With `approvals_in_inbox` on, the inbox's mark answered, dismiss and answer together close messages, not requests ([messaging.md](./messaging.md#owner-inbox)): while a request is open, a mark skips its inbox message (`skipped`) and an answer together refuses it (`invalid`), and once it is closed the message is `replied` with the outcome. The owner closes a request only by choosing one of its options. A request's messages are messages in every other way too: a lane's pending command ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle") holds them back at the lane's `atcd` until it is typed, as it holds any message.
+
+**Where an approval shows.** A request that waits on the owner and a launch approval ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Autonomy") show on the Approvals page and nowhere else: the owner decides them there, and no message of the owner's inbox carries them, so the Inbox has nothing to dismiss and its counts (`unread`, `awaiting`) leave them out, while the badge of Approvals counts them ([the badge](#the-approvals-page)). The console runtime setting `approvals_in_inbox` (a boolean, off by default, on the Settings page as "Also show approvals in the Inbox", `GET` and `PATCH /v1/settings`) brings the copies back: with it on, the console writes the messages of this spec and of the launch approval as it did before the setting existed, and every rule below about "the owner's copy" and "the inbox message" holds. The setting decides when a request reaches the owner or an approval is asked, in the transaction that writes it, from the stored row: a request or approval that has its copy keeps it when the setting goes off, and one that has none gets none when it goes on.
+
+The launch approval card shows the repository (or home repository), role and lane served, permission mode and project default, inherited stream, machine, provider and model, with the inbox setting off too. The coordinator's outcome notice is claimed once by an update of `noticed_at`, so concurrent decision handlers and the supervisor send one notice.
+
+- **What the setting leaves alone.** The requests' other messages are the same: the coordinator's message of a request at `at_coordinator` (and its settling when the request escalates or closes), the asker's notices (`[escalated]`, `[expired]`, `[canceled]`), the answer that comes back to the asker and to the coordinator, and the coordinator's notice of how a launch approval ended. Messages that are not approvals (notices of the console, a session's plain messages to the owner, a coordinator's instruction) stay in the inbox. The push notification of a request that reaches the owner and of a pending approval does not depend on an inbox message: its job is written with the request or the approval, it stays active until the request or approval is decided, expires or is acknowledged ([notifications.md](./notifications.md#sources-and-attention)), and the owner reading an inbox message ends it only when that message exists.
+- **Turning it off.** When the setting is off, the console settles the copies that still wait: each message of the owner's inbox that is `admitted`, sent by a session, and is the copy of a pending approval (the message with the approval's ID) or of a request `at_owner` (the message with the request's `owner_message_id`, or the request's own ID) moves to `replied` with the reply "Moved to the Approvals page." and is marked read (`read_at`); no message is deleted, and no approval or request changes. Hiding a copy does not count as the owner reading it and never suppresses its pending push. The `PATCH` that turns the setting off settles copies in the settings transaction before it answers, and the expiry sweep (every 5 seconds) does it for any copy that is left, which is how an upgrade from a release that wrote the copies cleans the inbox at the first sweep. A settled copy is a `replied` message like any other: it stays readable in the inbox's history and the decision later settles nothing more.
 
 ## Tools and commands
 
@@ -181,7 +188,7 @@ The values are constants of the module (`maxOpenRequests`, `maxRequestsPerHour`)
 
 ## Escalation
 
-A coordinator escalates with `atc_escalate`: the request moves to `at_owner` with `escalated_by` its lane, `escalated_at` and the note, its copy goes to the owner's inbox with the note, and the asker gets the `[escalated]` notice.
+A coordinator escalates with `atc_escalate`: the request moves to `at_owner` with `escalated_by` its lane, `escalated_at` and the note, its copy goes to the owner's inbox with the note when `approvals_in_inbox` is on ([where an approval shows](#messages-of-a-request)), and the asker gets the `[escalated]` notice.
 
 The console escalates by itself (`escalated_by` `system`) every request `at_coordinator` whose coordinator can no longer answer, in the transaction that makes it so, with one update on `owner_requests_coordinator` that writes only when such a request exists:
 
@@ -231,7 +238,7 @@ Pressing an option answers at once, with the comment when one is written: one cl
 
 **Filters.** All, Decisions, Approvals (both the launch approvals and the requests of kind `approval`), Checks; and the existing "Show decided" switch, which adds the requests answered, expired or canceled in the last 7 days.
 
-**The badge.** The Approvals link on a desk and its tab on a phone carry the pending approvals plus the requests `at_owner` (`at_owner` of `GET /v1/requests`), read again on each `approval.` and `request.` event of the live feed. The inbox shows a request's message with a link to its card (`#/approvals?request=<id>`, which scrolls to it and opens it) instead of the reply box's answer, and counts it in `awaiting` while the request is `at_owner`.
+**The badge.** The Approvals link on a desk and its tab on a phone carry the pending approvals plus the requests `at_owner` (`at_owner` of `GET /v1/requests`), read again on each `approval.` and `request.` event of the live feed. With `approvals_in_inbox` on, the inbox shows a request's message with a link to its card (`#/approvals?request=<id>`, which scrolls to it and opens it) instead of the reply box's answer, and counts it in `awaiting` while the request is `at_owner`; with it off, the inbox holds no such message and its counts leave the request out.
 
 **Phone notifications.** Requests entering `at_owner` follow [notifications.md](./notifications.md), independently of sign-in and network access to the linked console.
 
@@ -265,7 +272,7 @@ CREATE TABLE owner_requests (
   answer_comment      TEXT,
   answered_by         TEXT,                              -- 'owner', or the coordinator's lane
   cancel_reason       TEXT   CHECK (cancel_reason IN ('asker', 'asker_ended')),
-  owner_message_id    TEXT,                              -- the inbox message, once the request reached the owner
+  owner_message_id    TEXT,                              -- the inbox message, once the request reached the owner; NULL while approvals_in_inbox is off
   attachment_count    INT    NOT NULL DEFAULT 0,
   item                TEXT,                              -- migration 0023; the tracker item it is about, at most 200 bytes; NULL for none
   created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, closed_at BIGINT, updated_at BIGINT NOT NULL
@@ -317,9 +324,30 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 - `atcd`: the socket's four routes forward with `from`; shapes are refused before forwarding; the owner at a shell reaches the console and gets its `403`. Files, in a disposable directory: a relative path read against the session's `cwd`, not `atc`'s; each refused name (`.env`, `.env.local`, `x.key`, `cert.pem`, `auth.json`, `id_ed25519`, `id_rsa.pub`) and a file under each refused directory, and the same through a symbolic link and through a symbolic link to a directory; a directory, a FIFO; a sixth file, an 11 MiB file and 26 MiB in total; a file swapped for another between the check and the open (the inode check); a file changed after the ask (the owner's copy keeps the snapshot); nothing uploaded when one file is refused.
 - `atc` and `atc mcp`: each command and tool, `--detail-file -`, `--item` and `item` (at 200 bytes and past it), and the IDs they make.
 - UI: `node --test web/app` covers the cards, one click per option, the comment, the refusal shown on the card, the "Waiting on coordinators" section, the filters, the badge's sum, the inbox's link, and `markdown.js` with hostile input (`<script>`, `<img onerror>`, `javascript:`, `data:` and relative links, a URL with credentials, raw HTML) rendering as text, and a link's shown host.
+- The inbox setting: with `approvals_in_inbox` off, a request that reaches the owner (asked, escalated by its coordinator, escalated by the console) and a launch or relaunch approval have no inbox message, `owner_message_id` is empty, the inbox's `awaiting` and `unread` leave them out, the Approvals badge counts them, their push job stays active, the owner's answer or decision still reaches the asker and the coordinator once, and the coordinator's and asker's messages are as before; with it on every message is as this spec says; turning it off settles an open copy of each kind (`replied`, read, the approval and the request untouched) and leaves a closed request's message, a notice of the console and a session's plain message alone; an upgraded database settles its open copies at the first sweep; the browser shows both on the Approvals page and neither in the Inbox, and the Settings check box brings the copies back and takes them off.
 - Browser, with headless Chromium: an HTML artifact of a request, in its card's frame and in a tab of its own, cannot read the cookie or storage, call the API or move the page ([console-api.md](./console-api.md#tests-of-the-ui)).
 - Integration (`internal/integration`), with real tmux and a disposable directory: a worker asks, its coordinator escalates, the owner answers in the browser route, and the worker's pane receives `[answer <id>] <option>` in the request's thread while the coordinator receives the copy.
 
 ## Notification attention
 
 Requests entering `at_owner` create notification jobs atomically, including escalation. The foreground detail explicitly acknowledges attention through the owner notification route; this never answers the request. Seen or closed requests are suppressed at every dispatch and retry. See [notifications.md](./notifications.md).
+
+## Owner notes on attachments
+
+The owner can keep console-backed drafts on a request's original attachments
+(see console-api.md, "Attachment notes"). Choosing an answer with `include_notes: true` includes those
+drafts only in the asker's answer: numbered text after the usual answer and
+comment, `notes.md` containing all notes, and server-rendered JPEGs with numbered
+pins on supported images. The coordinator's outcome notice keeps the original
+answer and comment and receives no notes or generated files. Sent notes become
+immutable in the same transaction as the answer. A failed answer leaves drafts
+untouched. PDF page notes use a page number selected in the viewer menu.
+
+The five attachment slots reserve one for `notes.md`, then include the first four
+supported pinned images in first-note order. All notes remain in `notes.md`,
+whose last line names any images omitted as annotated copies and their reasons;
+the answer text also names those omissions. Completed image renders release
+capacity before returning their results, as specified in messaging.md.
+
+Without the explicit flag, answering leaves drafts untouched. The browser UI
+shows “N notes go with your answer” with a toggle enabled by default.
