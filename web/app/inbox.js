@@ -576,6 +576,8 @@
       // Before the inbox is read the address keeps the conversation it named; after, the one the pane draws.
       var thread = model.list.length ? paneId : openId;
       if (chosen && thread && isDesk()) f.thread = thread;
+      // A late draw after the owner left the Inbox must not pull the address back to it.
+      if (gone || !/^#\/inbox(\/|\?|$)/.test(root.location.hash)) return;
       var hash = '#/inbox' + U.query(f);
       if (root.location.hash !== hash && root.history && root.history.replaceState) root.history.replaceState(root.history.state, '', hash);
     }
