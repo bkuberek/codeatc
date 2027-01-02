@@ -159,6 +159,7 @@ type SettingsValues struct {
 	MemoryFloorBytes          int64           `json:"memory_floor_bytes"`
 	NewMachinesRunWorkers     bool            `json:"new_machines_run_workers"`
 	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
+	WorkSummariesAutoRefresh  bool            `json:"work_summaries_auto_refresh"`
 	UnreadBadge               bool            `json:"unread_badge"`
 	AutoPlacement             bool            `json:"auto_placement"`
 	// NewProjectEconomy is the economy settings a new project starts with, each key at its value or its default, and
@@ -191,6 +192,7 @@ type SettingDefaults struct {
 	DefaultWorkerCap          int           `json:"default_worker_cap"`
 	MemoryFloorBytes          int64         `json:"memory_floor_bytes"`
 	NewMachinesRunWorkers     bool          `json:"new_machines_run_workers"`
+	WorkSummariesAutoRefresh  bool          `json:"work_summaries_auto_refresh"`
 	UnreadBadge               bool          `json:"unread_badge"`
 	AutoPlacement             bool          `json:"auto_placement"`
 	NewProjectEconomy         store.Economy `json:"new_project_economy"`
@@ -243,7 +245,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 		Settings: SettingsValues{
 			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
-			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
+			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, WorkSummariesAutoRefresh: s.WorkSummariesAutoRefresh, AutoPlacement: s.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)), NewProjectStopIdleMinutes: s.NewProjectStopIdleMinutes,
 			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: s.CommandWaitNoticeMinutes,
@@ -255,7 +257,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 		Defaults: SettingDefaults{
 			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
-			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
+			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, WorkSummariesAutoRefresh: def.WorkSummariesAutoRefresh, AutoPlacement: def.AutoPlacement,
 			NewProjectEconomy: store.ParseEconomy(nil), NewProjectStopIdleMinutes: def.NewProjectStopIdleMinutes,
 			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 			CommandWaitNoticeMinutes: def.CommandWaitNoticeMinutes,
@@ -393,7 +395,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions:
+	case store.SettingWorkSummariesAutoRefresh, store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

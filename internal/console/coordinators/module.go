@@ -31,12 +31,13 @@ const DefaultTick = 5 * time.Second
 
 // Module is the coordinators feature.
 type Module struct {
-	loopCancel context.CancelFunc
-	loopDone   chan struct{}
-	queueMu    sync.Mutex
-	randomIntN func(int) int
-	term       *terminal.Module
-	tick       time.Duration
+	summaryCache projectSummaryCache
+	loopCancel   context.CancelFunc
+	loopDone     chan struct{}
+	queueMu      sync.Mutex
+	randomIntN   func(int) int
+	term         *terminal.Module
+	tick         time.Duration
 	// clones gives the repository views the newest Clone here of each checkout (WithClones).
 	clones CloneSource
 	work   WorkSource
