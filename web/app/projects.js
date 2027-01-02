@@ -1995,5 +1995,7 @@
   }
 
   root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView,
-    economyFields: economyFields };
+    economyFields: economyFields,
+    // parts are the dialogs proposal 0017's prototype (design-projects.js) reuses; design branch only.
+    parts: { createDialog: createDialog, confirmStart: confirmStart, confirmRelease: confirmRelease } };
 })(typeof window !== 'undefined' ? window : globalThis);

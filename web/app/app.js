@@ -241,7 +241,14 @@
       var path = (at >= 0 ? raw.slice(0, at) : raw).replace(/\/+$/, '');
       var query = parseQuery(at >= 0 ? raw.slice(at + 1) : '');
       var found = null, match = null;
-      ROUTES.some(function (r) {
+      // The prototypes of proposals 0016 and 0017, behind the design flag: their routes come first.
+      var design = root.LabDesign && root.LabDesign.on();
+      var d17 = root.LabDesign17 && root.LabDesign17.on();
+      document.body.classList.toggle('design-0016', !!design);
+      document.body.classList.toggle('design-0017', !!d17);
+      var routes = design ? root.LabDesign.routes().concat(ROUTES) : ROUTES;
+      if (d17) routes = root.LabDesign17.routes().concat(routes);
+      routes.some(function (r) {
         var m = r.re.exec(path);
         if (m) { found = r; match = m; return true; }
         return false;
