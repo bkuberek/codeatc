@@ -241,7 +241,10 @@
       var path = (at >= 0 ? raw.slice(0, at) : raw).replace(/\/+$/, '');
       var query = parseQuery(at >= 0 ? raw.slice(at + 1) : '');
       var found = null, match = null;
-      ROUTES.some(function (r) {
+      // Proposal 0016's prototype, behind the design flag: its routes come first.
+      var design = root.LabDesign && root.LabDesign.on();
+      document.body.classList.toggle('design-0016', !!design);
+      (design ? root.LabDesign.routes().concat(ROUTES) : ROUTES).some(function (r) {
         var m = r.re.exec(path);
         if (m) { found = r; match = m; return true; }
         return false;

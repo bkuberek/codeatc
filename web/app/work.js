@@ -667,6 +667,7 @@
     var p = project, ctx = null;
     var prefs = loadPrefs(root.localStorage);
     var view = null, source = null, retry = null, shown = false, status = '';
+    var openedFromAddress = false;
     var node = h('div', { class: 'work' });
     var head = h('div', { class: 'work-head' });
     var body = h('div', { class: 'work-body' }, UI.loading());
@@ -692,6 +693,12 @@
         try { view = JSON.parse(e.data); } catch (err) { return; }
         status = '';
         draw();
+        // Proposal 0016's prototype: #/projects/<id>/work?item=<id> opens the item's sheet once.
+        var want = root.LabDesign && root.LabDesign.on() && (/[?&]item=([^&]+)/.exec(root.location.hash) || [])[1];
+        if (want && !openedFromAddress) {
+          var it = (view.items || []).filter(function (x) { return x.id === decodeURIComponent(want); })[0];
+          if (it) { openedFromAddress = true; detail(it); }
+        }
       });
       source.onerror = function () {
         if (!source || source.readyState !== root.EventSource.CLOSED) return;
@@ -1337,6 +1344,7 @@
         content.appendChild(root.LabMarkdown.render(body));
       }
       if (err) content.appendChild(h('p', { class: 'note', text: 'The body could not be read: ' + UI.messageOf(err) }));
+      if (root.LabDesign && root.LabDesign.on()) content.insertBefore(root.LabDesign.itemConversation(p, item), content.firstChild);
     }
 
     function onVisibility() { if (document.hidden) close(); else if (shown) open(); }

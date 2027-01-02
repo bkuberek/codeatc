@@ -1323,14 +1323,27 @@
       return h('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': String(tab === key), 'data-tab': key, text: text, onclick: function () { pick(key); } });
     }
     // Work is a page of its own (work.md, "The Work view"), which a ledger of a thousand items needs: its tab is a link.
-    var tabRow = h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Sessions and files' }, tabButton('sessions', 'Sessions'), tabButton('files', 'Files'),
+    // Proposal 0016's prototype adds the project's Inbox, Approvals and Artifacts tabs, behind the design flag.
+    var designTabs = root.LabDesign && root.LabDesign.on() && params.project ? root.LabDesign.projectTabs(params.project.project || params.project) : [];
+    var designStop = null;
+    if (designTabs.length && /^(inbox|approvals|artifacts)$/.test(query.tab || '')) tab = query.tab;
+    var tabRow = h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Sessions and files' }, tabButton('sessions', 'Sessions'),
+      designTabs.map(function (d) {
+        var b = tabButton(d[0], d[1]);
+        d[2].then(function (n) { if (n) b.appendChild(h('span', { class: 'd16-count' + (d[0] === 'artifacts' ? '' : ' hot'), text: String(n) })); });
+        return b;
+      }),
+      tabButton('files', 'Files'),
       h('a', { class: 'tab ptab-link', href: '#/projects/' + encodeURIComponent(id) + '/work', 'data-tab': 'work', text: 'Work →' }));
     function pick(key) {
       tab = key;
       try { root.localStorage.setItem(TAB_KEY, key); } catch (e) { /* private mode */ }
       tabRow.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-tab') === key)); });
       U.clear(tabsHost);
+      if (designStop) { designStop(); designStop = null; }
       if (key !== 'files' && browse) browse.hide();
+      var d = designTabs.filter(function (x) { return x[0] === key; })[0];
+      if (d) { designStop = d[3](tabsHost); return; }
       if (key === 'files' && browse) { tabsHost.appendChild(browse.node); browse.show(); }
       else tabsHost.appendChild(sessionsList.node);
     }
@@ -1385,7 +1398,10 @@
         U.clear(body);
         var queued = root.LabLaunch.queuePanel(r[5].entries, load);
         if (queued) body.appendChild(queued);
-        if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
+        if (approvals.length && !designTabs.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
+        // The prototype puts the tabs (Sessions, Inbox, Approvals, Artifacts, Files) first.
+        var tabPanel = h('section', { class: 'panel ptab-panel' }, tabRow, tabsHost);
+        if (designTabs.length) body.appendChild(tabPanel);
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
         coordinatorLane = p.coordinator_lane_id || '';
@@ -1394,7 +1410,7 @@
           if (query.tab === 'files') browse.open(query);
         }
         browse.update(p);
-        body.appendChild(h('section', { class: 'panel ptab-panel' }, tabRow, tabsHost));
+        if (!designTabs.length) body.appendChild(tabPanel);
         if (!tabsHost.firstChild) pick(tab);
         if (!stats) stats = root.LabStats.projectPanel(p);
         stats.update({ project: p, sessions: sessions, approvals: approvals, ctx: ctx });
