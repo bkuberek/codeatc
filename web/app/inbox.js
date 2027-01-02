@@ -382,23 +382,40 @@
       open ? waitsTag('Open in Approvals') : h('span', { class: 'sub', text: m.request_state ? 'Closed' : 'Open in Approvals' }));
   }
 
-  function bubble(m, c) {
+  // part is a piece of a bubble that the owner may start something in (a file link's answer, a file read in place). It
+  // keeps the node it drew before while its sig is the same, so that a bubble drawn again for its head (a session's
+  // name or colour that arrived, a state that changed) moves the piece into the new bubble rather than drawing it again.
+  function part(had, name, sig, make) {
+    var old = had && had[name];
+    return old && old.sig === sig ? old : { sig: sig, node: make() };
+  }
+
+  // bubble draws a message's bubble: {node, body, files}, where body and files are the parts to keep (part); had is
+  // the same message's entry from the last draw.
+  function bubble(m, c, had) {
     var from = sameParty(m.from, c.party) ? c.party : m.from;
     var mine = from && from.kind === 'owner';
     var lane = m.from && m.from.kind === 'session' ? m.from.id : null;
     var closed = Sel.resolutionLabel(m);
-    return h('article', { class: 'ib-msg' + (mine ? ' mine' : '') + (m.unread ? ' unread' : ''), 'data-message': m.id },
+    var body = part(had, 'body', JSON.stringify([m.body, lane]), function () {
+      return h('div', { class: 'ib-body' }, lane && root.LabBrowse ? root.LabBrowse.pathText(m.body, { lane: lane }) : root.LabMarkdown.linkFragment(m.body, null, null));
+    });
+    var files = (m.attachments || []).length ? part(had, 'files', JSON.stringify([m.attachments, lane]), function () {
+      return h('div', { class: 'ib-msg-files' }, root.LabFiles.node(m.attachments, lane ? { lane: lane } : null));
+    }) : null;
+    var node = h('article', { class: 'ib-msg' + (mine ? ' mine' : '') + (m.unread ? ' unread' : ''), 'data-message': m.id },
       mine ? null : mark(from, sameParty(from, c.party) ? c.session : null, c.project, 'sm'),
       h('div', { class: 'ib-bubble' },
         h('div', { class: 'ib-msg-head' }, h('strong', { text: partyName(from) }),
           m.broadcast_id && mine ? h('a', { class: 'badge badge-accent', href: '#/broadcasts/' + encodeURIComponent(m.broadcast_id), text: 'Broadcast' }) : null,
           h('span', { class: 'ib-msg-time', text: timeOf(m.created_at), title: U.clock(m.created_at) })),
         m.reply_to_broadcast_id ? h('p', { class: 'note' }, UI.link('#/broadcasts/' + encodeURIComponent(m.reply_to_broadcast_id), 'Reply to your broadcast')) : null,
-        h('div', { class: 'ib-body' }, lane && root.LabBrowse ? root.LabBrowse.pathText(m.body, { lane: lane }) : root.LabMarkdown.linkFragment(m.body, null, null)),
-        (m.attachments || []).length ? h('div', { class: 'ib-msg-files' }, root.LabFiles.node(m.attachments, lane ? { lane: lane } : null)) : null,
+        body.node,
+        files ? files.node : null,
         m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
         closed ? h('p', { class: 'ib-closed', text: closed[0].toUpperCase() + closed.slice(1) }) : null,
         m.approval_pending ? h('p', { class: 'ib-msg-foot' }, UI.link('#/approvals', 'Decide in Approvals', 'btn small')) : null));
+    return { node: node, body: body, files: files };
   }
 
   // bubbleSig is what a message's bubble shows but its unread ring, which a redraw changes in place.
@@ -408,8 +425,9 @@
 
   // pane draws a conversation: its head, its project and item, the messages oldest first (scrolled to the newest)
   // and the composer. opts: {messages (paneMessages), onChange, now, composer (the conversation's own, kept across
-  // redraws), bubbles ({message ID: {sig, node}}, the bubbles drawn before)}. A message whose bubble did not change
-  // keeps its node, and with it what the owner started in it, such as a file link's answer.
+  // redraws), bubbles ({message ID: {sig, node, body, files}}, the bubbles drawn before)}. A message whose bubble did not
+  // change keeps its node, and one drawn again for something else (its head) keeps its body and files as they were, and
+  // with them what the owner started in them, such as a file link's answer.
   function pane(c, opts) {
     var all = opts.messages;
     var bubbles = opts.bubbles || {}, keptBubbles = {};
@@ -454,10 +472,10 @@
       if (day !== lastDay) { log.appendChild(h('div', { class: 'ib-day', text: day })); lastDay = day; }
       if (m.request_id && m.from && m.from.kind === 'session') { log.appendChild(requestRow(m)); return; }
       var sig = bubbleSig(m, c), had = bubbles[m.id];
-      var b = had && had.sig === sig ? had.node : bubble(m, c);
-      b.classList.toggle('unread', !!m.unread);
-      keptBubbles[m.id] = { sig: sig, node: b };
-      log.appendChild(b);
+      var b = had && had.sig === sig ? had : Object.assign(bubble(m, c, had), { sig: sig });
+      b.node.classList.toggle('unread', !!m.unread);
+      keptBubbles[m.id] = b;
+      log.appendChild(b.node);
     });
     if (!all.length) log.appendChild(h('p', { class: 'note empty', text: 'This conversation is empty.' }));
     node.appendChild(log);

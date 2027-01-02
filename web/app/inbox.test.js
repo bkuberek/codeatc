@@ -424,6 +424,49 @@ test('a read the console refused stays unread', async () => {
   assert.ok(rowOf(h, 'B').classList.contains('unread'));
 });
 
+// fileLinkStub stands for browse.js's pathText: each word of a body is a file link that the test answers later, as the
+// console's answer to a click comes later (the file is missing), and that then stands as a note where the link stood.
+function fileLinkStub(h) {
+  const links = {};
+  h.ctx.LabBrowse = {
+    pathText: (text) => {
+      const box = h.ctx.LabUtil.h('span');
+      String(text).split(' ').forEach((word) => {
+        const a = h.ctx.LabUtil.h('a', { class: 'md-file', text: word });
+        a.addEventListener('click', () => { links[word].clicked = true; });
+        links[word] = { a, clicked: false, missing: () => { const note = h.ctx.LabUtil.h('span', { class: 'file-not-found', text: word }); a.parentNode.insertBefore(note, a); a.remove(); } };
+        box.appendChild(a);
+      });
+      return box;
+    },
+  };
+  return links;
+}
+
+test('a file link\'s answer stays in the message when the bubble is drawn again for what arrived late (the session and its project)', async () => {
+  const messages = [msg('B2', { thread_id: 'B', created_at: 30, body: 'second' }), msg('B1', { thread_id: 'B', created_at: 20, body: 'first' })];
+  const h = harness({ messages: () => messages });
+  const links = fileLinkStub(h);
+  // The sessions and projects answer after the conversation is drawn, as they do when the console is busy.
+  let arrive;
+  const api = h.ctx.LabAPI, sessions = api.sessions;
+  api.sessions = () => new Promise((resolve) => { arrive = () => resolve(sessions()); });
+  h.ctx.LabInbox.inboxView(h.host, { thread: 'B' });
+  await until(() => paneOf(h) && paneOf(h).byClass('md-file').length === 2 && arrive, 'the conversation drawn before its session is known');
+  assert.strictEqual(paneOf(h).byClass('ib-context').length, 0, 'no project is known yet');
+  // One link is answered before the late draw (its note is shown), the other after it (its click is in flight).
+  links.first.a.click();
+  links.first.missing();
+  links.second.a.click();
+  arrive();
+  await until(() => paneOf(h).byClass('ib-context').length === 1, 'the late draw: the session\'s project is known');
+  links.second.missing();
+  const notes = paneOf(h).byClass('file-not-found').map((n) => n.textContent).sort().join();
+  assert.strictEqual(notes, 'first,second', 'both answers stand in the drawn conversation: ' + paneOf(h).textContent);
+  assert.strictEqual(paneOf(h).byClass('md-file').length, 0, 'no link is drawn again over an answer');
+  assert.ok(links.second.clicked, 'the click reached the link');
+});
+
 test('a conversation page keeps its composer and a send in flight across a refresh', async () => {
   const messages = [msg('B1', { thread_id: 'B', created_at: 20, unread: true })];
   const h = harness({ messages: () => messages, hold: ['send'], desk: false });
