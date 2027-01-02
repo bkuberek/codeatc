@@ -32,13 +32,15 @@ func TestMessageLinksOpenInANewTab(t *testing.T) {
 		"Not links: `https://example.com/code`, javascript:alert(1), [bad](javascript:alert(2)), [data](data:text/html,hi).\n" +
 		"Inert: <script>window.pwned=1</script> <img src=x onerror=\"window.pwned=2\">\n" +
 		"Long: https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var thread string
 	if err := w.st.InTx(ctx0, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
 		}
-		_, _, err = tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID,
+		m, _, err := tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID,
 			SenderSeq: seq, Kind: store.MsgNotice, Body: body})
+		thread = m.ThreadID
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -70,7 +72,7 @@ func TestMessageLinksOpenInANewTab(t *testing.T) {
 						Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 					return err
 				}),
-				chromedp.Navigate(w.base+"/#/inbox"),
+				chromedp.Navigate(w.base+"/#/threads/"+thread),
 				chromedp.WaitVisible(chromedp.CSS(".message .body a")),
 			); err != nil {
 				t.Fatal(err)

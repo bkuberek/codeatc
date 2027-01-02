@@ -13,7 +13,7 @@ import "embed"
 // Files holds the pages, scripts, styles, icons, manifest and service worker.
 //
 //go:embed boot.js health.js fleet.js
-//go:embed index.html terminal.html app.css radar.css project-list.css project-list.js util.js place.js api.js ui.js live.js launch.js radar.js sessions.js pane.js accounts.js checkouts.js machines.js project-page.js project-overview.js projects.js selection.js override.js markdown.js files.js task-conversation.js requests.js messages.js conversation.js broadcast.js control.js schedules.js stats.js work.js folders.js streams.js roles.js browse.js notifications.js unread.js settings.js credits.js app.js termsize.js termfiles.js termlinks.js termcompose.js terminal.js
+//go:embed index.html terminal.html app.css radar.css inbox.css project-list.css project-list.js util.js place.js api.js ui.js live.js launch.js radar.js sessions.js pane.js accounts.js checkouts.js machines.js project-page.js project-overview.js projects.js selection.js override.js markdown.js files.js task-conversation.js requests.js messages.js inbox.js conversation.js broadcast.js control.js schedules.js stats.js work.js folders.js streams.js roles.js browse.js notifications.js unread.js settings.js credits.js app.js termsize.js termfiles.js termlinks.js termcompose.js terminal.js
 //go:embed sw.js manifest.webmanifest favicon.svg app-icon.svg icon-maskable.svg favicon-32.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-192.png icon-maskable-512.png badge.svg badge-96.png
 //go:embed wordmark-on-light.svg wordmark-on-dark.svg inter.woff2 space-grotesk.woff2 jetbrains-mono.woff2 inter-OFL.txt space-grotesk-OFL.txt jetbrains-mono-OFL.txt
 var Files embed.FS

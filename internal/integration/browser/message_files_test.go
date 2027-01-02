@@ -110,19 +110,20 @@ func TestMessageFileDrawer(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 				_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
-			}), chromedp.Navigate(w.base+"/#/inbox")); err != nil {
+			}), chromedp.Navigate(w.base+"/#/inbox/"+msg.ThreadID)); err != nil {
 				t.Fatal(err)
 			}
-			wait(".message .body .md-file")
-			eval(`__browserClick(document.querySelectorAll('.message .body .md-file')[1])`)
-			wait(".message .body .file-not-found")
-			eval(`document.querySelector('.message .body .md-file').scrollIntoView(); window.messageScroll = window.scrollY; __browserClick(document.querySelector('.message .body .md-file'))`)
+			// The Inbox's conversation: beside the list on a desk, a page of its own on a phone.
+			wait(".ib-msg .ib-body .md-file")
+			eval(`__browserClick(document.querySelectorAll('.ib-msg .ib-body .md-file')[1])`)
+			wait(".ib-msg .ib-body .file-not-found")
+			eval(`document.querySelector('.ib-msg .ib-body .md-file').scrollIntoView(); window.messageScroll = window.scrollY; __browserClick(document.querySelector('.ib-msg .ib-body .md-file'))`)
 			wait("dialog.file-drawer .md strong")
 			// Wait for anchor positioning by a condition, rather than an elapsed time.
 			if err := chromedp.Do(ctx, poll(`document.querySelector('.file-drawer-body').scrollTop > 500`)); err != nil {
 				t.Fatal(err)
 			}
-			check(`document.querySelector('dialog.file-drawer #user-content-owner-inbox').textContent === 'Owner inbox!' && location.hash === '#/inbox'`)
+			check(`document.querySelector('dialog.file-drawer #user-content-owner-inbox').textContent === 'Owner inbox!' && location.hash.startsWith('#/inbox')`)
 			if err := chromedp.Do(ctx, poll(`document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
 				t.Fatal(err)
 			}

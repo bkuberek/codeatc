@@ -227,37 +227,38 @@ func TestRadarItemRowKeepsFocusAndPressAcrossARemoval(t *testing.T) {
 	p.read(`itScope.stop(); itScope.node.remove(); 'ok'`)
 }
 
-// The cards of the inbox: a message that is no longer in the inbox leaves the cards after it where they are.
-func TestInboxCardKeepsFocusAndPressAcrossARemoval(t *testing.T) {
+// The rows of the Inbox: a conversation that is no longer in the inbox leaves the rows after it where they are.
+func TestInboxRowKeepsFocusAndPressAcrossARemoval(t *testing.T) {
 	p := openKeptPage(t)
 	p.read(`(() => {
    const at = Date.now();
    window.ibMsg = (n) => ({id: 'm' + n, thread_id: 't' + n, created_at: at - n * 60000, updated_at: at - n * 60000, from: {kind: 'session', id: 'LANE-A', name: 'alpha-1'},
-     to: {kind: 'owner', id: 'owner', name: 'owner'}, state: 'admitted', kind: 'notice', body: 'text ' + n});
+     to: {kind: 'owner', id: 'owner', name: 'owner'}, state: 'replied', kind: 'notice', body: 'text ' + n});
    window.ibPending = [];
    // The page behind asks for the inbox's count with a number; the view asks with its filter.
    const read = LabAPI.inbox;
    LabAPI.inbox = (query) => (query && typeof query === 'object' ? new Promise((resolve) => ibPending.push(resolve)) : read(query));
    LabAPI.projects = () => Promise.resolve({projects: []}); LabAPI.sessions = () => Promise.resolve({sessions: []});
+   LabAPI.thread = () => new Promise(() => {});
    const watch = LabLive.watch;
    LabLive.watch = (spec, fn) => { if (!spec || spec.every !== 30000 || spec.types.length !== 1 || spec.types[0] !== 'message.') return watch(spec, fn); LabLive.watch = watch; window.ibLoad = fn; return () => {}; };
    window.ibShow = (ns) => ibPending.shift()({messages: ns.map(ibMsg), next: '', unread: 0, awaiting: 0});
-   LabMessages.inboxView(stage(), {});
+   LabInbox.inboxView(stage(), {thread: 't3'}); // the row pressed below is the open one, so the press changes nothing it draws
    return 'ok';
  })()`)
 	p.waitFor(`ibPending.length === 1 && !!window.ibLoad`)
 	p.read(`ibShow([1, 2, 3]), ''`)
-	p.waitFor(`document.querySelectorAll('.kept-stage article.message').length === 3`)
+	p.waitFor(`document.querySelectorAll('.kept-stage .ib-row').length === 3`)
 	gone := `ibShow([2, 3])`
-	two := `document.querySelectorAll('.kept-stage article.message').length === 2`
+	two := `document.querySelectorAll('.kept-stage .ib-row').length === 2`
 	p.read(`ibLoad(), ''`)
 	p.waitFor(`ibPending.length === 1`)
-	p.keptFocusAcross(`.kept-stage article.message:last-child`, gone, two)
+	p.keptFocusAcross(`.kept-stage .ib-row[data-thread="t3"]`, gone, two)
 	p.read(`ibLoad(), ''`)
 	p.waitFor(`ibPending.length === 1`)
 	p.read(`ibShow([1, 2, 3]), ''`)
-	p.waitFor(`document.querySelectorAll('.kept-stage article.message').length === 3`)
+	p.waitFor(`document.querySelectorAll('.kept-stage .ib-row').length === 3`)
 	p.read(`ibLoad(), ''`)
 	p.waitFor(`ibPending.length === 1`)
-	p.keptPressAcross(`.kept-stage article.message:last-child .body`, `ibShow([4, 2, 3])`, `document.querySelectorAll('.kept-stage article.message').length === 3 && !document.querySelector('.kept-stage').textContent.includes('text 1')`)
+	p.keptPressAcross(`.kept-stage .ib-row[data-thread="t3"] .ib-row-subject`, `ibShow([4, 2, 3])`, `document.querySelectorAll('.kept-stage .ib-row').length === 3 && !document.querySelector('.kept-stage .ib-list').textContent.includes('text 1')`)
 }

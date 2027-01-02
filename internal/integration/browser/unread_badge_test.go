@@ -160,8 +160,32 @@ func TestTheUnreadCountShowsOnTheTabAndIcon(t *testing.T) {
 	wait(icons("9+"))
 	wait(lastBadge(unread))
 
-	// Reading the inbox clears them.
+	// The console's notices hidden from the Inbox (notices_in_inbox off): the count leaves them out, though they stay
+	// unread; shown again, they count.
+	notices := `document.querySelector('input[data-focus-key="notices-in-inbox"]')`
+	flip := `(()=>{const b=` + notices + `; b.click(); [...b.closest('.panel').querySelectorAll('button.btn.primary')].find(x=>x.textContent==='Save').click()})()`
+	wait(notices + `?.checked===true`)
+	run(flip)
+	// Only what is not a notice of the console still counts.
+	shown := unread - 12
+	if shown == 0 {
+		wait(`document.title==='Settings · CodeATC'`)
+		wait(icons(""))
+	} else {
+		wait(`document.title===` + jsQuoted("("+strconv.Itoa(shown)+") Settings · CodeATC"))
+	}
+	if left, err := w.st.CountInboxUnread(ctx); err != nil || left != unread {
+		t.Fatalf("unread in the store with the notices hidden = %d, %v; want %d", left, err, unread)
+	}
+	wait(notices + `?.checked===false`)
+	run(flip)
+	wait(`document.title===` + jsQuoted("("+n+") Settings · CodeATC"))
+	wait(icons("9+"))
+
+	// Reading the inbox clears them: the notices are read once their digest opens.
 	run(`location.hash='#/inbox'`)
+	wait(`!!document.querySelector('.ib-digest-head')`)
+	run(`__browserClick(document.querySelector('.ib-digest-head'))`)
 	wait(`document.title.endsWith(' · CodeATC') && !document.title.startsWith('(') && document.title.startsWith('Inbox')`)
 	wait(icons(""))
 	wait(lastBadge(0))
