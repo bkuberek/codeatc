@@ -326,6 +326,7 @@ func (q *Queries) lockRequest(ctx context.Context, id string) (Request, error) {
 
 // RequestAnswer is an answer to store.
 type RequestAnswer struct {
+	Notes   *RequestNotes
 	Index   int
 	Comment string
 	// CoordinatorLaneID is the coordinator that answers, empty for the owner. A coordinator answers only a request
@@ -333,6 +334,13 @@ type RequestAnswer struct {
 	CoordinatorLaneID string
 	// Owner is the owner's login, for the event's actor.
 	Owner string
+}
+
+// RequestNotes are owner content delivered to the asker alone.
+type RequestNotes struct {
+	Body        string
+	Attachments []string
+	Annotations []Annotation
 }
 
 // AnswerRequest answers an open request (owner-requests.md, "Checks"): the update, the answer to the asker, the
@@ -355,6 +363,9 @@ func (q *Queries) AnswerRequest(ctx context.Context, id string, a RequestAnswer)
 		case a.Index < 0 || a.Index >= len(r.Options):
 			return invalid("the answer's index is out of the options")
 		}
+		if a.Notes != nil && a.CoordinatorLaneID != "" {
+			return invalid("only the owner sends annotation drafts")
+		}
 		by := RequestAnsweredByOwner
 		actor := OwnerActor(a.Owner)
 		if a.CoordinatorLaneID != "" {
@@ -373,7 +384,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 		if a.CoordinatorLaneID != "" {
 			answerer, from = q.coordinatorAddress(ctx, r), NewMessage{FromKind: FromSession, FromID: a.CoordinatorLaneID}
 		}
-		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment)); err != nil {
+		if err := q.answerAsker(ctx, out, from, protocol.AnswerBody(id, option, answerer, a.Comment), a.Notes); err != nil {
 			return err
 		}
 		if a.CoordinatorLaneID == "" && r.CoordinatorLaneID != nil {
@@ -392,7 +403,7 @@ UPDATE owner_requests SET state = 'answered', answer_index = $2, answer_comment 
 }
 
 // answerAsker sends the answer to the asker's lane, as it is now, when it is live.
-func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string) error {
+func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, body string, extras ...*RequestNotes) error {
 	s, err := q.GetSession(ctx, r.AskerLaneID)
 	if errors.Is(err, ErrNotFound) || err == nil && s.State == StateEnded {
 		return nil
@@ -402,9 +413,31 @@ func (q *Queries) answerAsker(ctx context.Context, r Request, from NewMessage, b
 	}
 	generation := s.Generation
 	from.Address, from.ToLaneID, from.ToGeneration = protocol.AddressLane+s.LaneID, s.LaneID, &generation
+	var notes *RequestNotes
+	if len(extras) > 0 {
+		notes = extras[0]
+	}
+	if notes != nil {
+		body = notes.Body
+	}
 	from.Kind, from.Body, from.RequestID = MsgAnswer, body, r.ID
-	_, err = q.sendRequestMessage(ctx, from)
-	return err
+	msg, err := q.sendRequestMessage(ctx, from)
+	if err != nil || notes == nil {
+		return err
+	}
+	for _, n := range notes.Annotations {
+		a, e := q.GetAttachment(ctx, n.AttachmentID)
+		if e != nil {
+			return e
+		}
+		if a.RequestID == nil || *a.RequestID != r.ID {
+			return invalid("annotation is outside the request")
+		}
+	}
+	if _, err := q.AttachToMessage(ctx, notes.Attachments, FromOwner, from.FromID, msg.ID); err != nil {
+		return err
+	}
+	return q.SendAnnotations(ctx, notes.Annotations, msg.ID, from.FromID)
 }
 
 // coordinatorAddress is how a request names its coordinator: coordinator:<slug> of its project, else its lane.

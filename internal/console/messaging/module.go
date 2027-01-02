@@ -102,6 +102,11 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}", m.getOwnerAttachment, console.Streaming())
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}"+protocol.PathArtifactSuffix, m.getArtifact, console.Streaming())
 
+	r.Owner("GET /v1/attachments/{id}/notes", m.getNotes)
+	r.Owner("POST /v1/attachments/{id}/notes", m.saveNote)
+	r.Owner("PUT /v1/attachments/{id}/notes/{note_id}", m.saveNote)
+	r.Owner("DELETE /v1/attachments/{id}/notes/{note_id}", m.deleteNote)
+
 	r.Go(m.releaseLoop)
 	r.Go(m.sweepLoop)
 	return nil

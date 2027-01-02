@@ -486,3 +486,29 @@ New owner messages create notification outbox references in their source transac
 - The `asyncRewake` hook route (above): its `atcd` side is built if the socket route proves unreliable on the real machines.
 - Where Claude Code keeps `crossSessionInbound`, and what a session that holds or refuses does with the line.
 - Whether a Claude Code session that has been handed a message by its socket and does not admit it within a few seconds should get the message again through its pane. The delivery does not do this, because a message that was only slow would arrive twice.
+
+## Owner attachment notes
+
+Owner-browser replies include draft notes on that thread's attachments belonging
+to the one recipient of the reply. A direct send, broadcast, machine send, or
+reply to a different lane never consumes these drafts. Notes attached to a
+request go through its option answer instead. The message appends
+`Notes (N), also in notes.md:` and complete numbered notes while they fit within
+8 KiB; all notes appear in `notes.md`. Generated files use ordinary owner
+attachments, visible through delivery, inbox and MCP reads without another
+format. Sending the message, claiming files and moving drafts to sent commit
+together. Generated files obey the normal 10 MiB and five-file message limits.
+
+When more pinned images exist than the message has room for, send the first four
+(or the remaining slots after owner uploads), in order of each file's first note.
+Every note remains in notes.md; its last line names images omitted as annotated
+copies. An owner answer is never refused for having more than four pinned images.
+PDF notes name their page; no PDF page rendering is required.
+
+The five slots prioritize owner uploads, then notes.md, then annotated images.
+With five owner uploads, no generated files are attached; the text says that
+notes.md and annotated copies were not attached for lack of room, and the notes
+still become sent. Text includes complete notes that fit within 8 KiB. HEIC is
+text-only, stated explicitly in notes.md. PNG, JPEG, GIF and WebP pins are rendered
+server-side. An image that cannot decode or exceeds 16 million pixels is also
+listed as omitted, preserving its notes and the owner's answer.

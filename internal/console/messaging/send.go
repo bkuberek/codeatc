@@ -60,12 +60,18 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
 	var reply protocol.SendReply
+	var generated []string
 	var notes []ownerNotice // owner notices to raise once the transaction is over
 	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
-		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers)
+		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers, &generated)
 		return err
 	})
+	if err != nil {
+		for _, id := range generated {
+			m.files.remove(id)
+		}
+	}
 	var refused *limited
 	if errors.As(err, &refused) {
 		m.notify(ctx, refused.notice)
@@ -82,7 +88,7 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 }
 
 // sendIn is the transaction of a send. body is the redacted body, and redacted says the redaction changed it.
-func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string) (protocol.SendReply, []ownerNotice, error) {
+func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string, generated *[]string) (protocol.SendReply, []ownerNotice, error) {
 	if dup, ok, err := m.retried(ctx, tx, from, in.ID); err != nil || ok {
 		return dup, nil, err
 	}
@@ -125,6 +131,19 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 		return protocol.SendReply{}, nil, err
 	}
 
+	var drafts []store.Annotation
+	if from.kind == protocol.FromOwner && !from.viaMachine && from.scheduleID == "" && parent != nil && parent.FromKind == store.FromSession && len(t.sessions) == 1 && t.sessions[0].LaneID == parent.FromID {
+		drafts, err = tx.ReplyAnnotationDrafts(ctx, *parent, parent.FromID)
+		if err != nil {
+			return protocol.SendReply{}, nil, err
+		}
+		var files []string
+		body, files, err = m.noteFiles(ctx, tx, drafts, body, protocol.MaxAttachments-len(in.Attachments), generated)
+		if err != nil {
+			return protocol.SendReply{}, nil, err
+		}
+		in.Attachments = append(in.Attachments, files...)
+	}
 	base, err := outgoing(ctx, tx, from, in, body)
 	if err != nil {
 		return protocol.SendReply{}, nil, err
@@ -150,6 +169,11 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	}
 	if err := m.attach(ctx, tx, from, in.Attachments, stored); err != nil {
 		return protocol.SendReply{}, nil, err
+	}
+	if len(drafts) > 0 {
+		if err := tx.SendAnnotations(ctx, drafts, stored[0].ID, from.id); err != nil {
+			return protocol.SendReply{}, nil, err
+		}
 	}
 	for _, id := range answers {
 		if _, _, err := tx.SettleReplied(ctx, id, body, from.actor()); err != nil {

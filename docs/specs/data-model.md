@@ -1289,3 +1289,18 @@ Migration `0055_workstreams.sql` creates `workstreams` and `sessions_stream`, ad
 The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
 
 Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
+
+## Attachment annotations
+
+Migration `0064_annotations.sql` adds `annotations` in both dialects. Rows have
+`id`, `attachment_id` (foreign key, cascade on deletion), `anchor` (`file`, `point`,
+`quote`, `line`, or `page`), nullable `x`, `y`, `page`, `line`, `quote`, `text`,
+`state` (`draft` or `sent`), `created_at`, `updated_at`, and nullable
+`sent_message_id` (foreign key to messages, set null on deletion). Coordinates
+are normalized to 0–1. Page and line numbers start at 1. Text is 1–2,000 UTF-8
+bytes; quotes are at most 2,000 bytes. Drafts live in the console and expire with
+their attachment. Sent notes are immutable. Database copies include annotations.
+
+Changes emit `annotation.created`, `annotation.updated`, `annotation.deleted`,
+or `annotation.sent`, with owner actor, console subject, annotation ID,
+attachment ID and (for sent) message ID; never text, quotes or filenames.

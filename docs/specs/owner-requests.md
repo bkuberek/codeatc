@@ -323,3 +323,14 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 ## Notification attention
 
 Requests entering `at_owner` create notification jobs atomically, including escalation. The foreground detail explicitly acknowledges attention through the owner notification route; this never answers the request. Seen or closed requests are suppressed at every dispatch and retry. See [notifications.md](./notifications.md).
+
+## Owner notes on attachments
+
+The owner can keep console-backed drafts on a request's original attachments
+(see console-api.md, "Attachment notes"). Choosing an answer includes those
+drafts only in the asker's answer: numbered text after the usual answer and
+comment, `notes.md` containing all notes, and server-rendered PNGs with numbered
+pins on supported images. The coordinator's outcome notice keeps the original
+answer and comment and receives no notes or generated files. Sent notes become
+immutable in the same transaction as the answer. A failed answer leaves drafts
+untouched. PDF page notes use a page number selected in the viewer menu.
