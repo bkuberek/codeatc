@@ -1296,6 +1296,21 @@ The `default_worktree_root` runtime setting defaults to `~/development/.worktree
 
 Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
 
+## Attachment annotations
+
+Migration `0064_annotations.sql` adds `annotations` in both dialects. Rows have
+`id`, `attachment_id` (foreign key, cascade on deletion), `anchor` (`file`, `point`,
+`quote`, `line`, or `page`), nullable `x`, `y`, `page`, `line`, `quote`, `text`,
+`state` (`draft` or `sent`), `created_at`, `updated_at`, and nullable
+`sent_message_id` (foreign key to messages, set null on deletion). Coordinates
+are normalized to 0–1. Page and line numbers start at 1. Text is 1–2,000 UTF-8
+bytes; quotes are at most 2,000 bytes. Drafts live in the console and expire with
+their attachment. Sent notes are immutable. Database copies include annotations.
+
+Changes emit `annotation.created`, `annotation.updated`, `annotation.deleted`,
+or `annotation.sent`, with owner actor, console subject, annotation ID,
+attachment ID and (for sent) message ID; never text, quotes or filenames.
+
 ## Message work item
 
 Migration 0063 adds nullable `messages.item TEXT`, `messages.item_project_id TEXT REFERENCES projects(id)` and a partial index on `(item_project_id, item, created_at) WHERE item IS NOT NULL` in both dialects. The project is captured at send time and remains fixed. Nullable `sessions.work_item_project_id TEXT`, `work_item_generation INTEGER` and `work_item_ref TEXT` capture progress provenance. Project or task changes clear eligibility; implicit sends require the current project, generation and item to match a fresh progress report. Existing messages remain unlinked. New items follow the request item validation (200 bytes, UTF-8, one line).

@@ -12,6 +12,8 @@ package messaging
 import (
 	"context"
 	"errors"
+	"image"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -33,6 +35,8 @@ type Module struct {
 	releaseEvery time.Duration
 	sweepEvery   time.Duration
 	files        files
+	renders      chan struct{}
+	decodeImage  func(io.Reader) (image.Image, string, error)
 
 	st    *store.Store
 	log   *slog.Logger
@@ -56,7 +60,7 @@ func WithAttachmentSweepEvery(d time.Duration) Option { return func(m *Module) {
 
 // New returns the module.
 func New(opts ...Option) *Module {
-	m := &Module{releaseEvery: DefaultReleaseEvery, sweepEvery: DefaultAttachmentSweepEvery, noticed: map[string]time.Time{}}
+	m := &Module{renders: make(chan struct{}, 2), releaseEvery: DefaultReleaseEvery, sweepEvery: DefaultAttachmentSweepEvery, noticed: map[string]time.Time{}}
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -101,6 +105,11 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+protocol.PathOwnerAttachments, m.postOwnerAttachments, console.Streaming())
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}", m.getOwnerAttachment, console.Streaming())
 	r.Owner("GET "+protocol.PathOwnerAttachments+"/{id}"+protocol.PathArtifactSuffix, m.getArtifact, console.Streaming())
+
+	r.Owner("GET /v1/attachments/{id}/notes", m.getNotes)
+	r.Owner("POST /v1/attachments/{id}/notes", m.saveNote)
+	r.Owner("PUT /v1/attachments/{id}/notes/{note_id}", m.saveNote)
+	r.Owner("DELETE /v1/attachments/{id}/notes/{note_id}", m.deleteNote)
 
 	r.Go(m.releaseLoop)
 	r.Go(m.sweepLoop)
