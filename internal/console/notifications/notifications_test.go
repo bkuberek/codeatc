@@ -586,3 +586,26 @@ func TestOnlyInboxSourcesAreAboutTheInbox(t *testing.T) {
 		}
 	}
 }
+
+// TestUnreadCountLeavesHiddenNoticesOut proves that while notices_in_inbox is off a Web Push payload's unread count
+// leaves the console's notices out, which the Inbox then hides (messaging.md, "Owner inbox").
+func TestUnreadCountLeavesHiddenNoticesOut(t *testing.T) {
+	st := storetest.New(t)
+	m := &Module{st: st}
+	ctx := t.Context()
+	if _, _, err := st.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgNotice, Body: "Done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: 1, Kind: store.MsgNotice, Body: "A launch expired"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.unreadFor(ctx, "webpush"); err != nil || n == nil || *n != 2 {
+		t.Fatalf("webpush unread = %v, %v; want 2", n, err)
+	}
+	if _, err := st.ChangeSettings(ctx, map[string]any{store.SettingNoticesInInbox: false}, "owner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.unreadFor(ctx, "webpush"); err != nil || n == nil || *n != 1 {
+		t.Fatalf("webpush unread with the notices hidden = %v, %v; want 1", n, err)
+	}
+}

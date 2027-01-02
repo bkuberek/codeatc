@@ -128,7 +128,7 @@ func TestApprovalsComeBeforeMachines(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitFor(`!!document.querySelector('.sheet-list')`)
-				if got, want := read(`[...document.querySelectorAll('.sheet-list a')].map((a) => a.textContent).join()`), "Machines,Threads,Schedules,Usage,Switches,Settings"; got != want {
+				if got, want := read(`[...document.querySelectorAll('.sheet-list a')].map((a) => a.textContent).join()`), "Machines,Broadcasts,Threads,Schedules,Usage,Switches,Settings"; got != want {
 					t.Errorf("the More sheet = %s, want %s", got, want)
 				}
 				shoot("more")

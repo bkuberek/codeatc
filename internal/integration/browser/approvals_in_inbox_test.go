@@ -90,7 +90,7 @@ func TestApprovalsShowOnTheApprovalsPageAndNotInTheInbox(t *testing.T) {
 	if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/inbox")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(`document.querySelector('.page-head h1')?.textContent === 'Inbox' && !document.querySelector('.view article.message')`)
+	waitFor(`document.querySelector('.page-head h1')?.textContent === 'Inbox' && !document.querySelector('.ib-row')`)
 	waitFor(`!document.querySelector('a[href="#/inbox"] .nav-badge:not(.hidden)')`)
 
 	// The setting brings the messages of new approvals and requests to the Inbox.
@@ -122,7 +122,7 @@ func TestApprovalsShowOnTheApprovalsPageAndNotInTheInbox(t *testing.T) {
 	if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/inbox")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(`document.querySelectorAll('.view article.message').length === 1 && document.body.innerText.includes('Use the queue?')`)
+	waitFor(`document.querySelectorAll('.ib-row').length === 1 && document.body.innerText.includes('Use the queue?')`)
 	if n, err := w.st.CountInboxAwaiting(ctx0); err != nil || n != 1 {
 		t.Fatalf("waiting for an answer = %d, %v", n, err)
 	}
