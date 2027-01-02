@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"strings"
@@ -67,12 +68,12 @@ func TestOwnerAnswerCarriesNotesOnlyToAsker(t *testing.T) {
 	}
 	var note struct{ Note struct{ ID string } }
 	got.json(t, &note)
-	got = r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"option": "SQLite", "comment": "Looks good"})
+	got = r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"include_notes": true, "option": "SQLite", "comment": "Looks good"})
 	if got.StatusCode != http.StatusOK {
 		t.Fatalf("answer = %d %s", got.StatusCode, got.Body)
 	}
 	answer := r.sent(asked.RequestID, tm.worker.LaneID, "[answer ")
-	if !strings.Contains(answer.Body, "Notes (1), also in notes.md:") || !strings.Contains(answer.Body, "review.txt, whole file: Use a heading") {
+	if !strings.Contains(answer.Body, "1 notes; 1 shown here, all in notes.md:") || !strings.Contains(answer.Body, "review.txt, whole file: Use a heading") {
 		t.Fatalf("answer lacks notes: %q", answer.Body)
 	}
 	coordinator := r.sent(asked.RequestID, tm.coordinator.LaneID, "[answer ")
@@ -138,7 +139,7 @@ func TestOwnerAnswerWithFivePinnedImagesKeepsAllNotes(t *testing.T) {
 		}
 		r.clock.Advance(time.Millisecond)
 	}
-	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"option": "SQLite"})
+	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"include_notes": true, "option": "SQLite"})
 	if got.StatusCode != http.StatusOK {
 		t.Fatalf("answer = %d %s", got.StatusCode, got.Body)
 	}
@@ -160,21 +161,21 @@ func TestOwnerAnswerWithFivePinnedImagesKeepsAllNotes(t *testing.T) {
 		}
 		if file.Filename == "notes.md" {
 			text := body.String()
-			if !strings.Contains(text, "e.png, pinned at 0.5000, 0.5000: Note 5") || !strings.HasSuffix(text, "Images not attached as annotated copies: e.png.\n") {
+			if !strings.Contains(text, "e.png, pinned at 0.5000, 0.5000: Note 5") || !strings.HasSuffix(text, "Images not attached as annotated copies: e.png (attachment slots full).\n") {
 				t.Fatalf("notes.md = %q", text)
 			}
 		} else {
-			img, err := png.Decode(bytes.NewReader(body.Bytes()))
+			img, err := jpeg.Decode(bytes.NewReader(body.Bytes()))
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, _, alpha := img.At(32, 32).RGBA()
-			if alpha == 0 {
-				t.Fatal("annotated PNG lacks pin")
+			red, green, _, _ := img.At(23, 31).RGBA()
+			if red < green*2 {
+				t.Fatal("annotated JPEG lacks pin")
 			}
 		}
 	}
-	for _, name := range []string{"notes.md", "a-annotated.png", "b-annotated.png", "c-annotated.png", "d-annotated.png"} {
+	for _, name := range []string{"notes.md", "a-annotated.jpg", "b-annotated.jpg", "c-annotated.jpg", "d-annotated.jpg"} {
 		if !seen[name] {
 			t.Fatalf("missing %s: %v", name, seen)
 		}
@@ -203,7 +204,7 @@ func TestOwnerAnswerWithHEICAndPDFNotes(t *testing.T) {
 			t.Fatalf("note = %d %s", got.StatusCode, got.Body)
 		}
 	}
-	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"option": "SQLite"})
+	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"include_notes": true, "option": "SQLite"})
 	if got.StatusCode != http.StatusOK {
 		t.Fatalf("answer = %d %s", got.StatusCode, got.Body)
 	}
@@ -246,7 +247,7 @@ func TestOwnerAnswerRendersWebPAndKeepsLongNotesInFile(t *testing.T) {
 			t.Fatalf("note = %d %s", got.StatusCode, got.Body)
 		}
 	}
-	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"option": "SQLite"})
+	got := r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", map[string]any{"include_notes": true, "option": "SQLite"})
 	if got.StatusCode != http.StatusOK {
 		t.Fatalf("answer = %d %s", got.StatusCode, got.Body)
 	}
@@ -273,8 +274,8 @@ func TestOwnerAnswerRendersWebPAndKeepsLongNotesInFile(t *testing.T) {
 					t.Fatalf("notes.md lost note %d", i)
 				}
 			}
-		case "review-annotated.png":
-			if _, err := png.Decode(&raw); err != nil {
+		case "review-annotated.jpg":
+			if _, err := jpeg.Decode(&raw); err != nil {
 				t.Fatal(err)
 			}
 		default:
@@ -322,5 +323,47 @@ func TestOwnerNoteValidationAndAttachmentScope(t *testing.T) {
 		if got.StatusCode != http.StatusNotFound {
 			t.Fatalf("cross-attachment %s = %d %s", method, got.StatusCode, got.Body)
 		}
+	}
+}
+
+func TestOwnerAnswerLeavesNotesDraftWithoutFlag(t *testing.T) {
+	for _, explicitFalse := range []bool{false, true} {
+		t.Run(fmt.Sprint(explicitFalse), func(t *testing.T) {
+			r := newRig(t)
+			tm := newTeam(r)
+			up := tm.m.upload(tm.m.from(tm.worker), map[string][]byte{"review.txt": []byte("Review\n")})
+			a := ask("Review?")
+			a.Attachments = []string{up[0].ID}
+			asked, err := tm.m.ask(tm.m.from(tm.worker), a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := protocol.PathOwnerAttachments + "/" + up[0].ID + "/notes"
+			got := r.owner.send(http.MethodPost, path, map[string]any{"anchor": "file", "text": "Keep draft"})
+			if got.StatusCode != http.StatusCreated {
+				t.Fatalf("note = %d %s", got.StatusCode, got.Body)
+			}
+			body := map[string]any{"option": "SQLite"}
+			if explicitFalse {
+				body["include_notes"] = false
+			}
+			got = r.owner.send(http.MethodPost, protocol.PathRequests+"/"+asked.RequestID+"/answer", body)
+			if got.StatusCode != http.StatusOK {
+				t.Fatalf("answer = %d %s", got.StatusCode, got.Body)
+			}
+			answer := r.sent(asked.RequestID, tm.worker.LaneID, "[answer ")
+			if strings.Contains(answer.Body, "Keep draft") {
+				t.Fatal("default answer sent draft")
+			}
+			var notes struct{ Notes []struct{ State string } }
+			r.owner.get(path).json(t, &notes)
+			if len(notes.Notes) != 1 || notes.Notes[0].State != "draft" {
+				t.Fatalf("notes = %+v", notes)
+			}
+			files, err := r.st.MessageAttachments(r.ctx(), []string{answer.ID})
+			if err != nil || len(files[answer.ID]) != 0 {
+				t.Fatalf("files = %+v %v", files, err)
+			}
+		})
 	}
 }

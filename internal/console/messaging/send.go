@@ -59,12 +59,29 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 		return protocol.SendReply{}, protocol.NewError(protocol.CodeTooLarge,
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
+	var prepared *noteDelivery
+	if in.IncludeNotes && from.kind == protocol.FromOwner && !from.viaMachine && from.scheduleID == "" && in.ReplyTo != "" {
+		parent, err := m.st.GetMessage(ctx, in.ReplyTo)
+		if err != nil {
+			return protocol.SendReply{}, err
+		}
+		if parent.FromKind == store.FromSession {
+			drafts, err := m.st.ReplyAnnotationDrafts(ctx, parent, parent.FromID)
+			if err != nil {
+				return protocol.SendReply{}, err
+			}
+			prepared, err = m.prepareNotes(ctx, drafts, protocol.MaxAttachments-len(in.Attachments))
+			if err != nil {
+				return protocol.SendReply{}, err
+			}
+		}
+	}
 	var reply protocol.SendReply
 	var generated []string
 	var notes []ownerNotice // owner notices to raise once the transaction is over
 	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
-		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers, &generated)
+		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers, &generated, prepared)
 		return err
 	})
 	if err != nil {
@@ -88,7 +105,7 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 }
 
 // sendIn is the transaction of a send. body is the redacted body, and redacted says the redaction changed it.
-func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string, generated *[]string) (protocol.SendReply, []ownerNotice, error) {
+func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string, generated *[]string, prepared *noteDelivery) (protocol.SendReply, []ownerNotice, error) {
 	if dup, ok, err := m.retried(ctx, tx, from, in.ID); err != nil || ok {
 		return dup, nil, err
 	}
@@ -133,12 +150,8 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 
 	var drafts []store.Annotation
 	if from.kind == protocol.FromOwner && !from.viaMachine && from.scheduleID == "" && parent != nil && parent.FromKind == store.FromSession && len(t.sessions) == 1 && t.sessions[0].LaneID == parent.FromID {
-		drafts, err = tx.ReplyAnnotationDrafts(ctx, *parent, parent.FromID)
-		if err != nil {
-			return protocol.SendReply{}, nil, err
-		}
 		var files []string
-		body, files, err = m.noteFiles(ctx, tx, drafts, body, protocol.MaxAttachments-len(in.Attachments), generated)
+		body, files, drafts, err = m.noteFiles(ctx, tx, prepared, body, generated)
 		if err != nil {
 			return protocol.SendReply{}, nil, err
 		}

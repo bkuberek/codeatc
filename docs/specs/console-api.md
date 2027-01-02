@@ -880,3 +880,8 @@ redacted before storage. Responses add `id`, `attachment_id`, `state`,
 `created_at`, `updated_at`, and optional `sent_message_id`. Updating or deleting
 a sent note returns 400. Unknown notes and notes under another attachment return
 404. Empty lists are arrays.
+
+Owner answer and reply bodies accept `include_notes` (boolean, default false).
+Only `true` selects drafts for delivery; omission or false leaves drafts intact.
+This flag has no effect on machine or scheduled sends. Overflow counts, delivery
+and rendering limits follow messaging.md, “Owner attachment notes”.

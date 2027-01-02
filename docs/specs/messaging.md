@@ -489,11 +489,13 @@ New owner messages create notification outbox references in their source transac
 
 ## Owner attachment notes
 
-Owner-browser replies include draft notes on that thread's attachments belonging
+Owner-browser replies with `include_notes: true` include draft notes on that
+thread's attachments belonging
 to the one recipient of the reply. A direct send, broadcast, machine send, or
 reply to a different lane never consumes these drafts. Notes attached to a
 request go through its option answer instead. The message appends
-`Notes (N), also in notes.md:` and complete numbered notes while they fit within
+a count such as `6 notes; 3 shown here, all in notes.md` and complete numbered
+notes while they fit within
 8 KiB; all notes appear in `notes.md`. Generated files use ordinary owner
 attachments, visible through delivery, inbox and MCP reads without another
 format. Sending the message, claiming files and moving drafts to sent commit
@@ -508,7 +510,19 @@ PDF notes name their page; no PDF page rendering is required.
 The five slots prioritize owner uploads, then notes.md, then annotated images.
 With five owner uploads, no generated files are attached; the text says that
 notes.md and annotated copies were not attached for lack of room, and the notes
-still become sent. Text includes complete notes that fit within 8 KiB. HEIC is
+only become sent if delivered in the text; other notes stay drafts. Without
+`include_notes: true`, every draft stays a draft. Text includes complete notes
+that fit within 8 KiB and states how many are shown. HEIC is
 text-only, stated explicitly in notes.md. PNG, JPEG, GIF and WebP pins are rendered
 server-side. An image that cannot decode or exceeds 16 million pixels is also
 listed as omitted, preserving its notes and the owner's answer.
+
+Rendering happens before the write transaction, with a five-second deadline per
+image, a fifteen-second preparation budget to leave time for the write, and at
+most two active renders per console (timed-out work retains its
+slot until it ends). JPEGs with more than 64 SOS markers are refused before
+decoding. Failures, panics, deadlines and capacity refusal omit the image with
+a reason in both text and notes.md. Annotated copies are JPEG at quality 85,
+with a long side of at most 2048 pixels and pins at scaled coordinates; offset
+GIF frames retain their logical screen position. The transaction writes only
+rows and already-rendered bytes, checking that delivered drafts have not changed.

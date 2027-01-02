@@ -296,8 +296,10 @@ type AskReply struct {
 
 // RequestAnswerBody is the answer of a request, by its coordinator or by the owner.
 type RequestAnswerBody struct {
-	Option  string `json:"option"`
-	Comment string `json:"comment,omitempty"`
+	// IncludeNotes explicitly includes browser-owned drafts; other callers ignore it.
+	IncludeNotes bool   `json:"include_notes,omitempty"`
+	Option       string `json:"option"`
+	Comment      string `json:"comment,omitempty"`
 }
 
 // Check checks the shape of an answer.

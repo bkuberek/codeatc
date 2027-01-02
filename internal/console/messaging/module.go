@@ -12,6 +12,8 @@ package messaging
 import (
 	"context"
 	"errors"
+	"image"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -33,6 +35,8 @@ type Module struct {
 	releaseEvery time.Duration
 	sweepEvery   time.Duration
 	files        files
+	renders      chan struct{}
+	decodeImage  func(io.Reader) (image.Image, string, error)
 
 	st    *store.Store
 	log   *slog.Logger
@@ -56,7 +60,7 @@ func WithAttachmentSweepEvery(d time.Duration) Option { return func(m *Module) {
 
 // New returns the module.
 func New(opts ...Option) *Module {
-	m := &Module{releaseEvery: DefaultReleaseEvery, sweepEvery: DefaultAttachmentSweepEvery, noticed: map[string]time.Time{}}
+	m := &Module{renders: make(chan struct{}, 2), releaseEvery: DefaultReleaseEvery, sweepEvery: DefaultAttachmentSweepEvery, noticed: map[string]time.Time{}}
 	for _, opt := range opts {
 		opt(m)
 	}

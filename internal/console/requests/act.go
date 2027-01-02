@@ -168,7 +168,7 @@ func (m *Module) postOwnerAnswer(w http.ResponseWriter, r *http.Request, _ conso
 	if err != nil {
 		return err
 	}
-	answered, err := m.msgs.AnswerWithNotes(ctx, request.ID, index, comment)
+	answered, err := m.msgs.AnswerWithNotes(ctx, request.ID, index, comment, in.IncludeNotes)
 	if err != nil {
 		return moveRefusal(answered, err)
 	}

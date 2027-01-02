@@ -327,10 +327,13 @@ Requests entering `at_owner` create notification jobs atomically, including esca
 ## Owner notes on attachments
 
 The owner can keep console-backed drafts on a request's original attachments
-(see console-api.md, "Attachment notes"). Choosing an answer includes those
+(see console-api.md, "Attachment notes"). Choosing an answer with `include_notes: true` includes those
 drafts only in the asker's answer: numbered text after the usual answer and
-comment, `notes.md` containing all notes, and server-rendered PNGs with numbered
+comment, `notes.md` containing all notes, and server-rendered JPEGs with numbered
 pins on supported images. The coordinator's outcome notice keeps the original
 answer and comment and receives no notes or generated files. Sent notes become
 immutable in the same transaction as the answer. A failed answer leaves drafts
 untouched. PDF page notes use a page number selected in the viewer menu.
+
+Without the explicit flag, answering leaves drafts untouched. The browser UI
+shows “N notes go with your answer” with a toggle enabled by default.
