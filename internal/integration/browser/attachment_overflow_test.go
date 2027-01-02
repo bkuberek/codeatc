@@ -68,19 +68,14 @@ func TestAttachmentPreviewOverflow(t *testing.T) {
 				p := (&terminalWorld{world: w.world}).openTerminalPage(t, browser, size, scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
 				ctx, cancel := context.WithTimeout(p.ctx, 90*time.Second)
 				defer cancel()
-				for _, view := range []struct{ name, path string }{{"inbox", "#/inbox"}, {"thread", "#/threads/" + msg.ThreadID}} {
+				// The Inbox's conversation (beside the list on a desk, a page of its own on a phone) and the thread's page.
+				for _, view := range []struct{ name, path, hash string }{{"inbox", "#/inbox/" + msg.ThreadID, "#/inbox"}, {"thread", "#/threads/" + msg.ThreadID, "#/threads/" + msg.ThreadID}} {
 					navigate := chromedp.Navigate(w.base + "/" + view.path)
-					if view.name == "thread" {
-						navigate = chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-							_, err := evaluate[any](`__browserClick(document.querySelector('.message footer a[href^="#/threads/"]'))`)(ctx, target)
-							return err
-						})
-					}
-					if err := chromedp.Do(ctx, navigate, poll(`location.hash === `+jsString(view.path)), poll(`!!document.querySelector('pre.file-text') && document.fonts.status === 'loaded' && document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
+					if err := chromedp.Do(ctx, navigate, poll(`location.hash.startsWith(`+jsString(view.hash)+`)`), poll(`!!document.querySelector('pre.file-text') && document.fonts.status === 'loaded' && document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
 						t.Fatal(err)
 					}
 					geometry, err := chromedp.Run(ctx, evaluate[string](`JSON.stringify((() => {
-      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message');
+      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message, .ib-bubble');
       return {page:document.documentElement.scrollWidth, viewport:innerWidth, preview:preview.getBoundingClientRect().right, card:card.getBoundingClientRect().right,file:preview.closest(".file").getBoundingClientRect().right,scroll:preview.scrollWidth,client:preview.clientWidth,overflow:getComputedStyle(preview).overflowX};
      })())`))
 					if err != nil {
@@ -93,7 +88,7 @@ func TestAttachmentPreviewOverflow(t *testing.T) {
 						}
 					}
 					ok, err := chromedp.Run(ctx, evaluate[bool](`(() => {
-      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message'), file = preview.closest('.file');
+      const preview = document.querySelector('pre.file-text'), card = preview.closest('.message, .ib-bubble'), file = preview.closest('.file');
       return document.documentElement.scrollWidth <= innerWidth && preview.getBoundingClientRect().right <= card.getBoundingClientRect().right && file.getBoundingClientRect().right <= card.getBoundingClientRect().right && (innerWidth > 390 || preview.scrollWidth > preview.clientWidth) && getComputedStyle(preview).overflowX === 'auto';
      })()`))
 					if err != nil || !ok {

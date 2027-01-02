@@ -166,6 +166,7 @@ func workerBusy(p *play) {
 			return
 		}
 		done = min(total-1, done+1)
+		reportToOwner(p, s.Key, round)
 		if s.Key == "harbor-112" {
 			p.send("planner:harbor", "hb-112: payment idempotency tests pass; checking retries next.", "notice")
 		}

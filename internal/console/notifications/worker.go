@@ -346,8 +346,9 @@ func (m *Module) dispatchGroup(ctx context.Context, jobs []store.NotificationJob
 }
 
 // unreadFor is the inbox's unread count a payload to provider carries: Web Push alone, the count while the owner's
-// unread_badge setting is on and 0 while it is off, which clears the badge (notifications.md, "The unread count
-// outside the page"). For any other provider nil, so the field is left out.
+// unread_badge setting is on (without the console's notices while notices_in_inbox hides them) and 0 while it is
+// off, which clears the badge (notifications.md, "The unread count outside the page"). For any other provider nil,
+// so the field is left out.
 func (m *Module) unreadFor(ctx context.Context, provider string) (*int, error) {
 	if provider != "webpush" {
 		return nil, nil
@@ -359,7 +360,7 @@ func (m *Module) unreadFor(ctx context.Context, provider string) (*int, error) {
 	if !s.UnreadBadge {
 		return new(int), nil
 	}
-	n, err := m.st.CountInboxUnread(ctx)
+	n, err := m.st.CountInboxBadge(ctx)
 	if err != nil {
 		return nil, err
 	}

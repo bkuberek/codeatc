@@ -110,8 +110,8 @@ func TestTaskConversationDeepLink(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/inbox")); err != nil {
 					t.Fatal(err)
 				}
-				wait(`document.querySelector('.message .task-chip')`)
-				if err := chromedp.Do(ctx, chromedp.Click(".message .task-chip")); err != nil {
+				wait(`document.querySelector('.ib-split .task-chip')`)
+				if err := chromedp.Do(ctx, chromedp.Click(".ib-split .task-chip")); err != nil {
 					t.Fatal(err)
 				}
 				wait(`document.querySelector('dialog.work-sheet[open] .task-thread')`)
