@@ -19,7 +19,7 @@ import (
 // large is refused for its size and not cut.
 const maxStdinBody = 64 << 10
 
-const sendUsage = `usage: atc send --to <address> [--reply <message-id>] [--kind instruction|notice|answer] [--expires-in 30m] [--attach <file>]... [--json] <body>
+const sendUsage = `usage: atc send --to <address> [--item <id>] [--reply <message-id>] [--kind instruction|notice|answer] [--expires-in 30m] [--attach <file>]... [--json] <body>
        atc send --reply <message-id> <body>       answers the sender of that message
        atc send --to <address> -                  reads the body from standard input
 
@@ -27,6 +27,9 @@ A reply to a notice of the console goes to the console when a session sends it, 
 session the console names for the notice, with the notice quoted. A session's --to owner --reply stays in the owner's
 inbox except on notices explicitly marked as asking for acknowledgement (such as the idle-worker grace warning).
 Those replies are recorded with the console, not the owner's inbox; to reach the owner, send without --reply.
+
+--item links the message to a tracker item. Without it, a session uses its latest progress item; coordinators
+link a message only when they explicitly name an item.
 
 --attach adds a file to the message, up to 5 of 10 MiB each: a PNG, JPEG, WebP, GIF or HEIC image, a plain text,
 markdown or HTML file, or a PDF. The recipient gets each as a path on its own machine. Files in ~/.ssh, ~/.config,
@@ -43,6 +46,7 @@ coordinator:<project>, project:<project> or owner.
 func send(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atc send", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	item := flags.String("item", "", "the tracker item this message is about")
 	to := flags.String("to", "", "the address")
 	reply := flags.String("reply", "", "the ID of the message this answers")
 	kind := flags.String("kind", "", "instruction, notice or answer")
@@ -61,7 +65,7 @@ func send(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	body := protocol.SendBody{
-		ID: protocol.NewULID(), To: *to, Body: text, ReplyTo: *reply, Kind: *kind, ExpiresInMs: expires.Milliseconds(),
+		ID: protocol.NewULID(), Item: *item, To: *to, Body: text, ReplyTo: *reply, Kind: *kind, ExpiresInMs: expires.Milliseconds(),
 	}
 	if err := body.Validate(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "atc: %v\n%s", err, sendUsage)
