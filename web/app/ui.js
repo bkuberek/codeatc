@@ -629,6 +629,6 @@
     action: action, setAction: setAction, clearInputDialog: clearInputDialog, clearInputMessage: clearInputMessage,
     toast: toast, toastParent: toastParent, placeToasts: placeToasts, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, multiSelect: multiSelect, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
-    panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
+    panel: panel, paintProject: paintProject, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };
 })(window);
