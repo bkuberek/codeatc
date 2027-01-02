@@ -28,7 +28,7 @@
     { re: /^sessions\/([^/]+)$/, nav: 'sessions', title: 'Session', up: '#/', view: function (el, m) { return root.LabSessions.sessionView(el, { lane: m[1] }); } },
     { re: /^machines$/, nav: 'machines', view: function (el) { return root.LabMachines.machinesView(el); } },
     { re: /^machines\/([^/]+)$/, nav: 'machines', title: 'Machine', up: '#/machines', view: function (el, m) { return root.LabMachines.machineView(el, { id: m[1] }); } },
-    { re: /^projects$/, nav: 'projects', view: function (el) { return root.LabProjects.projectsView(el); } },
+    { re: /^projects$/, nav: 'projects', wide: true, view: function (el) { return root.LabProjects.projectsView(el); } },
     { re: /^projects\/([^/]+)\/work$/, nav: 'projects', title: 'Work', wide: true, up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
       view: function (el, m, q) { return root.LabProjects.workView(el, { id: m[1], query: q }); } },
     { re: /^projects\/([^/]+)\/settings$/, nav: 'projects', title: 'Settings', up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },

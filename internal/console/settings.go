@@ -178,6 +178,9 @@ type SettingsValues struct {
 	// NotificationActions puts Approve and Deny on the Web Push alert of one approval or approve-or-deny request
 	// (notifications.md, "Answering from an alert").
 	NotificationActions bool `json:"notification_actions"`
+	// ShowProjectSpend shows the week's API-equivalent spend on the cards of the Projects list (console-api.md, "The
+	// Projects list").
+	ShowProjectSpend bool `json:"show_project_spend"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -203,6 +206,7 @@ type SettingDefaults struct {
 	ProjectWorkerCapMax       int           `json:"project_worker_cap_max"`
 	ApprovalsInInbox          bool          `json:"approvals_in_inbox"`
 	NotificationActions       bool          `json:"notification_actions"`
+	ShowProjectSpend          bool          `json:"show_project_spend"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -252,6 +256,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			ProjectWorkerCapMax:      s.ProjectWorkerCapMax,
 			ApprovalsInInbox:         s.ApprovalsInInbox,
 			NotificationActions:      s.NotificationActions,
+			ShowProjectSpend:         s.ShowProjectSpend,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
@@ -264,6 +269,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			ProjectWorkerCapMax:      def.ProjectWorkerCapMax,
 			ApprovalsInInbox:         def.ApprovalsInInbox,
 			NotificationActions:      def.NotificationActions,
+			ShowProjectSpend:         def.ShowProjectSpend,
 		},
 		EconomyPresets: presets,
 		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -395,7 +401,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingWorkSummariesAutoRefresh, store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions:
+	case store.SettingWorkSummariesAutoRefresh, store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs, store.SettingApprovalsInInbox, store.SettingNotificationActions, store.SettingShowProjectSpend:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)
