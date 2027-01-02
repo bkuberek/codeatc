@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/checkout"
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
@@ -650,5 +651,33 @@ func TestObservedHelperJournalsBeforeAndAfterAssignment(t *testing.T) {
 	source.cycle(t.Context(), host)
 	if len(host.events) != 2 || host.events[0].Generation != 0 || host.events[0].LaneID != "" || string(host.events[1].LaneID) != assigned || host.events[1].Generation != 1 {
 		t.Fatalf("unexpected journal envelopes: %+v", host.events)
+	}
+}
+
+// A seeded checkout names its repository among its remotes, so atcd reports it ready, as a real clone would be, and
+// the project page's checkouts matrix marks it checked out (demo.md, "Scenario").
+func TestSeededCheckoutsAreReady(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const url = "git@github.com:example/repo.git"
+	origin := filepath.Join(root, "remotes", "repo.git")
+	if err := gitRun(t.Context(), git, "", now, "init", "-q", "--bare", "-b", "main", origin); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		dir := filepath.Join(root, name, "src", "repo")
+		if err := writeTree(dir, map[string]string{"README.md": "# repo\n"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := gitInit(t.Context(), git, dir, origin, url, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := checkout.Check(t.Context(), checkout.Git{Path: git, Env: checkout.GitEnv(os.Environ())}, url, dir, nil); got != protocol.CheckoutReady {
+			t.Fatalf("the checkout on %s is %q, want %q", name, got, protocol.CheckoutReady)
+		}
 	}
 }

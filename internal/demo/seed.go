@@ -57,7 +57,7 @@ func seedDisk(ctx context.Context, root string, f *fleet, gitBin string, now tim
 				if err := writeTree(dir, files); err != nil {
 					return err
 				}
-				if err := gitInit(ctx, gitBin, dir, origin, now); err != nil {
+				if err := gitInit(ctx, gitBin, dir, origin, repo.URL, now); err != nil {
 					return fmt.Errorf("the checkout of %s on %s: %w", repo.Slug, name, err)
 				}
 				if p.Slug == "quill" {
@@ -94,9 +94,10 @@ func writeTree(dir string, files map[string]string) error {
 }
 
 // gitInit makes a repository of a directory with one commit and a local origin, with no configuration of the
-// host's. The first checkout of a repository pushes its commit to the origin, and the others take it from there.
-func gitInit(ctx context.Context, gitBin, dir, origin string, now time.Time) error {
-	steps := [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", origin}}
+// host's. The first checkout of a repository pushes its commit to the origin, and the others take it from there. A
+// second remote, upstream, names the repository's URL and is never fetched, so the checkout reads ready.
+func gitInit(ctx context.Context, gitBin, dir, origin, repoURL string, now time.Time) error {
+	steps := [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", origin}, {"remote", "add", "upstream", repoURL}}
 	if gitRun(ctx, gitBin, "", now, "--git-dir", origin, "rev-parse", "--verify", "-q", "refs/heads/main") == nil {
 		steps = append(steps, []string{"fetch", "-q", "origin", "main"}, []string{"reset", "-q", "--hard", "origin/main"})
 	} else {
