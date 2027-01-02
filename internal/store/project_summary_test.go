@@ -26,7 +26,7 @@ func TestProjectSummaryBucketsKeepRequestsAndSessionsScoped(t *testing.T) {
 	for _, c := range counts {
 		if c.ProjectID == r.p.ID {
 			found = true
-			if c.Requests != 1 || c.Threads != 1 {
+			if c.Requests != 1 || c.Threads != 0 { // the owner request has no Inbox copy: approvals_in_inbox is off by default
 				t.Fatalf("owner counts = %+v", c)
 			}
 		}
@@ -116,7 +116,7 @@ func TestProjectWaitingCountsGroupRetainedMessagesOnce(t *testing.T) {
 		t.Fatalf("projects = %d", len(counts))
 	}
 	for _, c := range counts {
-		if c.ProjectID == projectID && (c.Requests != 1 || c.Threads != 1) {
+		if c.ProjectID == projectID && (c.Requests != 1 || c.Threads != 0) { // no Inbox copy of the request by default
 			t.Fatalf("counts = %+v", c)
 		}
 	}

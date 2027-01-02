@@ -55,6 +55,7 @@ func TestAnApprovalNoteIsRedactedBeforeItReachesEventsAndTheCoordinator(t *testi
 // redaction every other session message gets (security.md, "Secrets in data").
 func TestAnApprovalsInboxMessageIsRedactedBeforeStoring(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, _ := r.machine("alpha"), r.machine("beta")
 	p := r.project(map[string]any{"slug": "eta", "name": "Eta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/eta"}}, "autonomy": "supervised"})
 	coord := r.coordinator(alpha, p.ID)
@@ -79,6 +80,7 @@ func TestAnApprovalsInboxMessageIsRedactedBeforeStoring(t *testing.T) {
 // must not leave its first part behind: the prompt is redacted before it is cut, not after.
 func TestAPromptTokenAcrossTheExcerptCutLeavesNoPiece(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, _ := r.machine("alpha"), r.machine("beta")
 	p := r.project(map[string]any{"slug": "eta", "name": "Eta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/eta"}}, "autonomy": "supervised"})
 	coord := r.coordinator(alpha, p.ID)
