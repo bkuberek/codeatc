@@ -28,10 +28,37 @@ import (
 // to the owner in which a session sent the same image twice (two versions of it).
 type viewerWorld struct {
 	*world
+	asker  store.Session // the session that asks and sends the files
 	req    string
 	files  map[string]string // file name → attachment ID, the request's
 	thread string
 	v1, v2 string // the thread's two versions of states.png
+}
+
+// put stores a file the asker attached, as the given type, and answers its ID.
+func (w *viewerWorld) put(t *testing.T, name, media string, body []byte) string {
+	t.Helper()
+	a, err := w.st.CreateAttachment(t.Context(), store.NewAttachment{Filename: name, MediaType: media, SizeBytes: int64(len(body)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(body)), UploadedByKind: store.FromSession, UploadedByID: w.asker.LaneID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.dataDir, "attachments", a.ID), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return a.ID
+}
+
+// ask stores a decision the asker puts to the owner with the files given, and answers its ID.
+func (w *viewerWorld) ask(t *testing.T, question string, files ...string) string {
+	t.Helper()
+	id := w.st.NewID()
+	if _, err := w.st.CreateRequest(t.Context(), store.NewRequest{ID: id, AskerLaneID: w.asker.LaneID, AskerGeneration: w.asker.Generation,
+		Kind: protocol.RequestDecision, Question: question, Options: []string{"Ship it", "Revise"},
+		ExpiresAt: w.st.Now().UnixMilli() + 5*time.Hour.Milliseconds(), Attachments: files}); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 // mockPNG draws a small invented screen: a white card with a search field and rows, the rows' count telling the
@@ -108,21 +135,11 @@ func newViewerWorld(t *testing.T) *viewerWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(w.dataDir, "attachments")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	w.asker = asker
+	if err := os.MkdirAll(filepath.Join(w.dataDir, "attachments"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	put := func(name, media string, body []byte) string {
-		a, err := w.st.CreateAttachment(ctx, store.NewAttachment{Filename: name, MediaType: media, SizeBytes: int64(len(body)),
-			SHA256: fmt.Sprintf("%x", sha256.Sum256(body)), UploadedByKind: store.FromSession, UploadedByID: asker.LaneID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, a.ID), body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return a.ID
-	}
+	put := func(name, media string, body []byte) string { return w.put(t, name, media, body) }
 	var ids []string
 	for _, f := range []struct {
 		name, media string
@@ -184,9 +201,9 @@ func (w *viewerWorld) machineID(t *testing.T) string {
 // The artifact viewer at a desk's and a phone's size, light and dark (proposal 0016, slice S3; messaging.md, "The
 // artifact viewer"): a request's files are tiles; on a desk a tile opens the file beside the question, with the
 // request's card as the rail, Fit and 100%, full screen, and every type drawn its own way (an image, a markdown
-// document, a log's numbered lines, a PDF framed from the view route without a sandbox attribute, a prototype in its
-// sandboxed frame at a phone's width); a thread's file sent twice opens over the page with v1 and v2 side by side. On a
-// phone a tile opens the review page, whose Answer… bar answers the request from a sheet.
+// document, a log's numbered lines, a PDF as its glyph with Open in a tab to the view route and no frame, a
+// prototype in its sandboxed frame at a phone's width); a thread's file sent twice opens over the page with v1 and v2
+// side by side. On a phone a tile opens the review page, whose Answer… bar answers the request from a sheet.
 func TestTheArtifactViewer(t *testing.T) {
 	path := chromium(t)
 	w := newViewerWorld(t)
@@ -266,11 +283,12 @@ func TestTheArtifactViewer(t *testing.T) {
 					p.shoot("beside-log")
 
 					click(`document.querySelector('.rv-rail .vw-card[data-file="` + w.files["report.pdf"] + `"]')`)
-					pdf := `document.querySelector('.rv-beside iframe.vw-pdf')`
-					p.waitFor(`!!` + pdf + ` && ` + pdf + `.getAttribute('src') === '/v1/attachments/` + w.files["report.pdf"] + `/view#view=FitH' && !` + pdf + `.hasAttribute('sandbox') && ` + pdf + `.getBoundingClientRect().height > 400`)
-					// The view route answers the frame under its sandbox.
-					head, err := chromedp.Run(ctx, evaluate[string](`fetch(`+pdf+`.getAttribute('src').split('#')[0]).then(r => r.status + ' ' + r.headers.get('content-type') + ' ' + r.headers.get('content-security-policy'))`, chromedp.EvalAwaitPromise))
-					if want := "200 application/pdf sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"; err != nil || head != want {
+					pdf := `document.querySelector('.rv-beside .vw-pdf-open')`
+					p.waitFor(`!!` + pdf + ` && ` + pdf + `.getAttribute('href') === '/v1/attachments/` + w.files["report.pdf"] + `/view' && ` + pdf + `.target === '_blank' && ` +
+						`!document.querySelector('.rv-doc iframe') && !!document.querySelector('.rv-beside .vw-pdf-tab .vw-thumb-glyph') && ` + settled)
+					// Open in a tab opens the view route, which no page may frame.
+					head, err := chromedp.Run(ctx, evaluate[string](`fetch(`+pdf+`.getAttribute('href')).then(r => r.status + ' ' + r.headers.get('content-type') + ' ' + r.headers.get('content-security-policy'))`, chromedp.EvalAwaitPromise))
+					if want := "200 application/pdf sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'"; err != nil || head != want {
 						t.Fatalf("the PDF's view = %q (%v), want %q", head, err, want)
 					}
 					p.shoot("beside-pdf")

@@ -1,18 +1,21 @@
 // The artifact viewer (proposal 0016, slice S3; messaging.md, "The artifact viewer"): one component shows every file a
 // session attaches to a message or a request, at the window's size. An image on a dotted stage at Fit or 100%, with
-// its earlier versions side by side under Compare; a PDF in the browser's own viewer, framed from
-// GET /v1/attachments/{id}/view (whose header sandboxes it: Chrome refuses a PDF in an <iframe sandbox>); a markdown
-// file fetched from the attachment's route and rendered by markdown.js; a text file or a log as numbered lines; an HTML
-// prototype running in the sandboxed frame of messaging.md ("HTML artifacts") at Desk, Tablet or Phone width. Three
-// ways to open a file: over the page (open, a lightbox), beside a question (viewer, a bare node the Approvals page
-// frames), or as a page on a phone (the same node). The notes pane is slice S6's: the viewer leaves its column as an
-// empty hook (notesHost). Text from a file goes into the page as text or through markdown.js, never as markup, and the
-// UI listens to no `message` event. The pure functions run under `node --test web/app`.
+// its earlier versions side by side under Compare; a PDF as its glyph and Open in a tab, which shows it in the
+// browser's own viewer from GET /v1/attachments/{id}/view in a tab of its own, never in a frame of the console's page,
+// because a link in an embedded PDF navigates the page around it; a markdown file fetched from the attachment's route
+// and rendered by markdown.js; a text file or a log as numbered lines; an HTML prototype running in the sandboxed frame
+// of messaging.md ("HTML artifacts") at Desk, Tablet or Phone width. Four ways to open a file: over the page (open, a
+// lightbox), beside a question (viewer, a bare node the Approvals page frames), as a page on a phone (the same node),
+// or as the file's own page (#/attachments/<id>, where Open in a tab takes a markdown or text file). The notes pane is
+// slice S6's: the viewer leaves its column as an empty hook (notesHost). Text from a file goes into the page as text or
+// through markdown.js, never as markup, and the UI listens to no `message` event. The pure functions run under
+// `node --test web/app`.
 //
 // API (kept stable for the Inbox, Approvals and Tasks slices):
 //   card(file, opts)   a file's tile: preview, type, name, size, "v2 of 2"; opts {files, onOpen(file), active, small}
 //   open(file, opts)   the lightbox over the page; opts {files, onClose}
-//   viewer(file, opts) {node, notesHost, destroy}: opts {files, onClose, onFull, full, onVersion(file)}
+//   viewer(file, opts) {node, notesHost, destroy}: opts {files, onClose, onFull, full, onVersion(file), inTab}
+//   page(host, {id})   the file's own page, a view of the router
 // A file is an attachment as the API lists it ({id, filename, media_type, size_bytes, url, artifact_url, view_url}),
 // and may carry `from` (who sent it, a handle) and `at` (when, epoch ms), which the caller adds. files are the other
 // files of the same thread or request: a file of the same name among them is another version of it.
@@ -22,6 +25,7 @@
   var MAX_TEXT_BYTES = 1048576;     // how much of a text, log or markdown file the viewer reads
   var MAX_LINES = 5000;             // the lines of a text file the viewer draws
   var THUMB_LINES = 9;              // the lines of a document's thumbnail
+  var THUMB_BYTES = 16384;          // how much of a document its thumbnail reads: its first lines are within it
   var DEVICES = [['desk', 'Desk'], ['tablet', 'Tablet'], ['phone', 'Phone']];
   var TYPE_NAME = { image: 'Image', pdf: 'PDF', markdown: 'Document', text: 'Text', html: 'Prototype', other: 'File' };
 
@@ -48,18 +52,17 @@
     return ext && ext.length <= 4 ? ext : 'FILE';
   }
 
-  // urls are a file's routes: raw (its bytes, for reading text and Download), view (a PDF or an image inline in a
-  // frame), run (an HTML file in its sandbox), and tab (what Open in a tab opens).
+  // urls are a file's routes: raw (its bytes, for reading text and Download), view (a PDF or an image inline, in a tab
+  // of its own), run (an HTML file in its sandbox), page (the file's own page in the UI), and tab (what Open in a tab
+  // opens: the prototype running, the PDF or the image inline, a markdown or text file drawn on its page).
   function urls(a) {
     var raw = a.url || '/v1/attachments/' + encodeURIComponent(a.id);
     var kind = kindOf(a);
     var view = a.view_url || ((kind === 'pdf' || kind === 'image') ? raw + '/view' : '');
     var run = kind === 'html' ? (a.artifact_url || raw + '/artifact') : '';
-    return { raw: raw, view: view, run: run, tab: run || view || raw };
+    var page = (kind === 'markdown' || kind === 'text') ? '/#/attachments/' + encodeURIComponent(a.id) : '';
+    return { raw: raw, view: view, run: run, page: page, tab: run || view || page || raw };
   }
-
-  // pdfSrc is the PDF's frame: the view route with the browser viewer's zoom (fit to the width, or 100%).
-  function pdfSrc(a, zoom) { return urls(a).view + (zoom === '100' ? '#zoom=100' : '#view=FitH'); }
 
   // versionsOf lists the versions of a file: the files of the same name among files (and the file itself), oldest
   // first by `at`, then by their order. It answers {list, index}, index being the file's place in the list.
@@ -121,13 +124,36 @@
     }).join('\n');
   }
 
-  // readText fetches a text file, at most MAX_TEXT_BYTES of it: {text, partial}.
-  function readText(a) {
+  // readText fetches a text file, at most limit bytes of it (MAX_TEXT_BYTES by default; a thumbnail reads
+  // THUMB_BYTES): {text, partial}.
+  function readText(a, limit) {
     var F = root.LabFiles;
+    var max = limit || MAX_TEXT_BYTES;
     return root.fetch(urls(a).raw, { credentials: 'same-origin', headers: { Accept: 'text/markdown, text/plain' } }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      return F && F.readText ? F.readText(res, MAX_TEXT_BYTES) : res.text().then(function (t) { return { text: t, partial: false }; });
+      return F && F.readText ? F.readText(res, max) : res.text().then(function (t) { return { text: t.slice(0, max), partial: t.length > max }; });
     });
+  }
+
+  // filenameOf reads the file name of a Content-Disposition header: filename*=utf-8''… first, then filename="…" or
+  // filename=…; '' when it names none.
+  function filenameOf(disposition) {
+    var d = String(disposition || '');
+    var m = /filename\*\s*=\s*utf-8''([^;]+)/i.exec(d);
+    if (m) { try { return decodeURIComponent(m[1].trim()); } catch (e) { /* a broken name falls through */ } }
+    m = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(d);
+    if (m) return m[1].replace(/\\(.)/g, '$1');
+    m = /filename\s*=\s*([^;\s]+)/i.exec(d);
+    return m ? m[1] : '';
+  }
+
+  // fileOfHeaders is a file as the viewer takes it, from the answer of its own route: the type of Content-Type, the
+  // name of Content-Disposition, the size of Content-Length. get(name) reads a header.
+  function fileOfHeaders(id, get) {
+    var raw = '/v1/attachments/' + encodeURIComponent(id);
+    var size = parseInt(get('Content-Length') || '', 10);
+    return { id: id, url: raw, filename: filenameOf(get('Content-Disposition')) || id, media_type: String(get('Content-Type') || '').split(';')[0].trim().toLowerCase(),
+      size_bytes: isFinite(size) ? size : 0 };
   }
 
   // --- DOM ---
@@ -173,7 +199,7 @@
       var lines = h('span', { class: 'vw-thumb-text' });
       t.appendChild(lines);
       whenShown(t, function () {
-        readText(a).then(function (r) { lines.textContent = preview(r.text, kind); }, function () { root.LabUtil.clear(t); t.appendChild(glyph(a)); });
+        readText(a, THUMB_BYTES).then(function (r) { lines.textContent = preview(r.text, kind); }, function () { root.LabUtil.clear(t); t.appendChild(glyph(a)); });
       });
     } else {
       t.appendChild(glyph(a));
@@ -244,9 +270,9 @@
         }
       }
       if (kind === 'html') tools.appendChild(seg(DEVICES, device, function (d) { device = d; draw(); }, 'Frame width'));
-      if ((kind === 'image' && !compare) || kind === 'pdf') tools.appendChild(seg([['fit', 'Fit'], ['100', '100%']], zoom, function (z) { zoom = z; draw(); }, 'Zoom'));
+      if (kind === 'image' && !compare) tools.appendChild(seg([['fit', 'Fit'], ['100', '100%']], zoom, function (z) { zoom = z; draw(); }, 'Zoom'));
       if (opts.onFull) tools.appendChild(iconBtn(opts.full ? 'shrink' : 'expand', opts.full ? 'Leave full screen' : 'Full screen', opts.onFull));
-      tools.appendChild(h('a', { class: 'vw-icon-btn vw-open-tab', href: u.tab, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open in a tab', title: 'Open in a tab' }, icon('open')));
+      if (!opts.inTab) tools.appendChild(h('a', { class: 'vw-icon-btn vw-open-tab', href: u.tab, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open in a tab', title: 'Open in a tab' }, icon('open')));
       tools.appendChild(h('a', { class: 'vw-icon-btn vw-download', href: u.raw, download: current.filename, 'aria-label': 'Download', title: 'Download' }, icon('download')));
       if (opts.onClose) tools.appendChild(iconBtn('close', 'Close', opts.onClose));
       bar.appendChild(tools);
@@ -279,9 +305,13 @@
         img.addEventListener('error', function () { failed(stage); });
         stage.appendChild(h('div', { class: 'vw-surface' }, img));
       } else if (kind === 'pdf') {
-        // No sandbox attribute: Chrome draws no PDF in a sandboxed frame. The route's own header sandboxes it
-        // (ViewPolicy), and it serves nothing but a PDF or an image, never sniffed.
-        stage.appendChild(h('iframe', { class: 'vw-pdf', src: pdfSrc(current, zoom), referrerpolicy: 'no-referrer', title: current.filename }));
+        // A PDF is never framed in the console's page: a link in an embedded PDF navigates the page around it. It opens
+        // in a tab of its own, in the browser's viewer, and the view route refuses every frame (ViewPolicy).
+        stage.appendChild(h('div', { class: 'vw-other vw-pdf-tab' }, glyph(current),
+          h('p', { text: 'A PDF opens in a tab of its own, in the browser’s viewer.' }),
+          h('span', { class: 'btn-row' },
+            h('a', { class: 'btn primary vw-pdf-open', href: u.view, target: '_blank', rel: 'noopener noreferrer', text: 'Open in a tab' }),
+            h('a', { class: 'btn', href: u.raw, download: current.filename, text: 'Download' }))));
       } else if (kind === 'html') {
         // sandbox comes first, as in every frame of an artifact (messaging.md, "HTML artifacts").
         stage.appendChild(h('div', { class: 'vw-device vw-device-' + device },
@@ -345,10 +375,29 @@
     return dlg;
   }
 
+  // page is a file's own page (#/attachments/<id>), where Open in a tab takes a markdown or text file: the viewer at
+  // the page's size, the file's type, name and size read from its own route's headers, so the page needs nothing but
+  // the ID and draws the file as the viewer does, as text or through markdown.js.
+  function page(host, params) {
+    var U = root.LabUtil, UI = root.LabUI;
+    var gone = false, v = null;
+    var box = h('div', { class: 'vw-page' }, UI.loading());
+    host.appendChild(box);
+    root.fetch('/v1/attachments/' + encodeURIComponent(params.id), { method: 'HEAD', credentials: 'same-origin' }).then(function (res) {
+      if (gone) return;
+      U.clear(box);
+      if (!res.ok) { box.appendChild(UI.errorBox(res.status === 404 ? 'This file is not known to the console, or its time is up.' : 'The file could not be read (HTTP ' + res.status + ').')); return; }
+      v = viewer(fileOfHeaders(params.id, function (k) { return res.headers.get(k); }), { inTab: true });
+      box.appendChild(v.node);
+    }, function (e) { if (gone) return; U.clear(box); box.appendChild(UI.errorBox(e)); });
+    return function () { gone = true; if (v) v.destroy(); };
+  }
+
   var V = {
-    MAX_TEXT_BYTES: MAX_TEXT_BYTES, MAX_LINES: MAX_LINES, DEVICES: DEVICES,
-    kindOf: kindOf, typeLabel: typeLabel, preview: preview, urls: urls, pdfSrc: pdfSrc, versionsOf: versionsOf, latest: latest, meta: meta, numberLines: numberLines,
-    card: card, cards: cards, viewer: viewer, open: open,
+    MAX_TEXT_BYTES: MAX_TEXT_BYTES, MAX_LINES: MAX_LINES, THUMB_BYTES: THUMB_BYTES, DEVICES: DEVICES,
+    kindOf: kindOf, typeLabel: typeLabel, preview: preview, urls: urls, versionsOf: versionsOf, latest: latest, meta: meta, numberLines: numberLines,
+    readText: readText, filenameOf: filenameOf, fileOfHeaders: fileOfHeaders,
+    card: card, cards: cards, viewer: viewer, open: open, page: page,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = V; else root.LabViewer = V;
 })(typeof window !== 'undefined' ? window : globalThis);

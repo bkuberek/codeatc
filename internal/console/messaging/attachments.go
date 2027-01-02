@@ -299,9 +299,10 @@ func (m *Module) getArtifact(w http.ResponseWriter, r *http.Request, _ console.O
 	return m.serve(w, r, a, headers)
 }
 
-// getView serves a PDF or an image for showing inline in the artifact viewer's frame, under ViewPolicy's sandbox
-// (messaging.md, "The artifact viewer"). Any other type is not found here: text is read from getOwnerAttachment and
-// drawn by the UI, HTML runs only at getArtifact.
+// getView serves a PDF or an image inline, for a tab of its own, under ViewPolicy (messaging.md, "The artifact
+// viewer"). Any other type is not found here: text is read from getOwnerAttachment and drawn by the UI, HTML runs only
+// at getArtifact. The route hands the browser nothing but bytes the console sniffed as a PDF or an image, which is what
+// keeps a PDF from running as the owner: the header's sandbox holds for an image only.
 func (m *Module) getView(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
 	a, err := m.st.GetAttachment(r.Context(), r.PathValue("id"))
 	if err != nil {

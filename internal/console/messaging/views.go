@@ -87,7 +87,7 @@ type AttachmentView struct {
 	URL string `json:"url"`
 	// ArtifactURL is the route that runs an HTML file in its sandbox (messaging.md, "HTML artifacts").
 	ArtifactURL string `json:"artifact_url,omitempty"`
-	// ViewURL is the route that shows a PDF or an image inline in the artifact viewer (messaging.md, "The artifact
+	// ViewURL is the route that shows a PDF or an image inline, in a tab of its own (messaging.md, "The artifact
 	// viewer").
 	ViewURL string `json:"view_url,omitempty"`
 }

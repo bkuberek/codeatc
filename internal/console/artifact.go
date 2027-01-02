@@ -30,14 +30,17 @@ func ArtifactHeaders(filename string) map[string]string {
 	}
 }
 
-// ViewPolicy is the policy of a PDF or an image that the artifact viewer shows inline (messaging.md, "The artifact
-// viewer"): a sandbox without scripts, so the document's origin is opaque and nothing it holds runs, no fetch of any
-// kind, and framed only by the console's own page. Chrome draws a PDF under this header but refuses one in an
-// <iframe sandbox>, so the UI frames the route without the attribute and the header alone sandboxes the document.
-const ViewPolicy = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+// ViewPolicy is the policy of a PDF or an image that the console shows inline, in a tab of its own (messaging.md,
+// "The artifact viewer"). It gives an image an opaque origin and no script, and no page may frame the route, the
+// console's own included. It does not sandbox a PDF: Chrome's PDF viewer ignores the header, so a PDF at the route has
+// the console's origin. What keeps a PDF from acting as the owner is that the route serves only bytes the console
+// sniffed as a PDF or an image, with nosniff, and that Chrome's PDF viewer runs no script of the document. The UI
+// never frames a PDF, because a link in an embedded PDF navigates the page around it; frame-ancestors 'none' holds
+// every page to that.
+const ViewPolicy = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 
-// ViewHeaders are the headers of a PDF or an image served for showing inline (the attachment view route), but for
-// Cache-Control: ArtifactHeaders with ViewPolicy in place of ArtifactPolicy, so the isolation headers cannot drift.
+// ViewHeaders are the headers of a PDF or an image served inline by the attachment view route, but for Cache-Control:
+// ArtifactHeaders with ViewPolicy in place of ArtifactPolicy, so the other isolation headers cannot drift.
 func ViewHeaders(filename string) map[string]string {
 	h := ArtifactHeaders(filename)
 	h["Content-Security-Policy"] = ViewPolicy

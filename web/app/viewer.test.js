@@ -20,17 +20,60 @@ test('each type has its way of showing and its tag', () => {
   assert.strictEqual(V.kindOf(null), 'other');
 });
 
-test('a PDF and an image show from the view route, HTML runs from its artifact route, text reads the file', () => {
+test('a PDF and an image open in a tab from the view route, HTML runs from its artifact route, text on its page', () => {
   const pdf = V.urls({ id: 'P', media_type: 'application/pdf', url: '/v1/attachments/P', view_url: '/v1/attachments/P/view' });
-  assert.deepStrictEqual(pdf, { raw: '/v1/attachments/P', view: '/v1/attachments/P/view', run: '', tab: '/v1/attachments/P/view' });
+  assert.deepStrictEqual(pdf, { raw: '/v1/attachments/P', view: '/v1/attachments/P/view', run: '', page: '', tab: '/v1/attachments/P/view' });
   assert.strictEqual(V.urls({ id: 'I', media_type: 'image/png' }).view, '/v1/attachments/I/view');
+  assert.strictEqual(V.urls({ id: 'I', media_type: 'image/png' }).tab, '/v1/attachments/I/view');
   const html = V.urls({ id: 'H', media_type: 'text/html', url: '/v1/attachments/H', artifact_url: '/v1/attachments/H/artifact' });
   assert.strictEqual(html.run, '/v1/attachments/H/artifact');
   assert.strictEqual(html.tab, '/v1/attachments/H/artifact');
+  // A markdown or text file opens in a tab on its own page, drawn as the viewer draws it, never as its download.
   const md = V.urls({ id: 'M', media_type: 'text/markdown', url: '/v1/attachments/M' });
-  assert.deepStrictEqual(md, { raw: '/v1/attachments/M', view: '', run: '', tab: '/v1/attachments/M' });
-  assert.strictEqual(V.pdfSrc({ id: 'P', media_type: 'application/pdf', view_url: '/v/P' }, 'fit'), '/v/P#view=FitH');
-  assert.strictEqual(V.pdfSrc({ id: 'P', media_type: 'application/pdf', view_url: '/v/P' }, '100'), '/v/P#zoom=100');
+  assert.deepStrictEqual(md, { raw: '/v1/attachments/M', view: '', run: '', page: '/#/attachments/M', tab: '/#/attachments/M' });
+  assert.strictEqual(V.urls({ id: 'L 1', media_type: 'text/plain' }).tab, '/#/attachments/L%201');
+  for (const media of ['text/markdown', 'text/plain', 'application/pdf', 'image/png', 'text/html']) {
+    assert.notStrictEqual(V.urls({ id: 'X', media_type: media }).tab, '/v1/attachments/X', media + ' opens its download in a tab');
+  }
+});
+
+test('a file page reads the type, the name and the size from the route\'s headers', () => {
+  assert.strictEqual(V.filenameOf('attachment; filename=report.md'), 'report.md');
+  assert.strictEqual(V.filenameOf('attachment; filename="dry run \\"b\\".log"'), 'dry run "b".log');
+  assert.strictEqual(V.filenameOf("attachment; filename*=utf-8''r%C3%A9sum%C3%A9.md"), 'résumé.md');
+  assert.strictEqual(V.filenameOf('attachment'), '');
+  assert.strictEqual(V.filenameOf(null), '');
+  const headers = { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename=backfill.log', 'Content-Length': '612' };
+  assert.deepStrictEqual(V.fileOfHeaders('A1', (k) => headers[k]), { id: 'A1', url: '/v1/attachments/A1', filename: 'backfill.log', media_type: 'text/plain', size_bytes: 612 });
+  assert.deepStrictEqual(V.fileOfHeaders('A2', () => null), { id: 'A2', url: '/v1/attachments/A2', filename: 'A2', media_type: '', size_bytes: 0 });
+});
+
+test('a document tile reads its first 16 KiB, not the file', async () => {
+  // A 1 MiB log served in 4 KiB pieces: the tile takes four of them, and the stream may have one more queued.
+  let pulled = 0, canceled = false;
+  const piece = new Uint8Array(4096).fill(0x6c);
+  const body = new ReadableStream({
+    pull(c) { if (pulled >= 1048576) { c.close(); return; } pulled += piece.length; c.enqueue(piece); },
+    cancel() { canceled = true; },
+  });
+  const saved = { fetch: globalThis.fetch, LabFiles: globalThis.LabFiles };
+  let asked = null;
+  globalThis.LabFiles = require('./files.js');
+  globalThis.fetch = (url, init) => { asked = { url, init }; return Promise.resolve(new Response(body, { status: 200 })); };
+  try {
+    const got = await V.readText({ id: 'L', filename: 'big.log', media_type: 'text/plain' }, V.THUMB_BYTES);
+    assert.strictEqual(V.THUMB_BYTES, 16384);
+    assert.strictEqual(asked.url, '/v1/attachments/L');
+    assert.strictEqual(got.text.length, 16384);
+    assert.strictEqual(got.partial, true);
+    assert.ok(canceled, 'the rest of the file is canceled');
+    assert.ok(pulled <= 16384 + 2 * piece.length, 'the tile read ' + pulled + ' bytes');
+    const src = fs.readFileSync(path.join(__dirname, 'viewer.js'), 'utf8');
+    assert.ok(/readText\(a, THUMB_BYTES\)/.test(src), 'the tile reads with the tile\'s cap');
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.LabFiles === undefined) delete globalThis.LabFiles; else globalThis.LabFiles = saved.LabFiles;
+  }
 });
 
 test('versions are the files of the same name in the thread, oldest first', () => {
@@ -75,16 +118,18 @@ test('the bar names the size, the sender and the age', () => {
   delete globalThis.LabUtil;
 });
 
-test('the viewer frames a PDF without a sandbox attribute, an HTML file with allow-scripts and its preview with nothing', () => {
+test('the viewer frames no PDF, an HTML file with allow-scripts and its preview with nothing', () => {
   const src = fs.readFileSync(path.join(__dirname, 'viewer.js'), 'utf8').replace(/\/\/.*$/gm, '');
   const frames = src.match(/h\('iframe', \{[^}]*\}/g) || [];
-  assert.strictEqual(frames.length, 3);
+  assert.strictEqual(frames.length, 2);
   for (const f of frames) {
-    if (/vw-pdf/.test(f)) assert.ok(!/sandbox/.test(f), 'the PDF frame has no sandbox attribute: ' + f);
-    else if (/vw-thumb-frame/.test(f)) assert.ok(/sandbox: '',/.test(f), 'the preview runs no script: ' + f);
-    else assert.ok(/sandbox: 'allow-scripts'/.test(f) && !/allow-same-origin/.test(f), 'an HTML frame: ' + f);
+    if (/vw-thumb-frame/.test(f)) assert.ok(/sandbox: '',/.test(f), 'the preview runs no script: ' + f);
+    else assert.ok(/class: 'vw-html', sandbox: 'allow-scripts'/.test(f) && !/allow-same-origin/.test(f), 'an HTML frame: ' + f);
     assert.ok(/referrerpolicy: 'no-referrer'/.test(f), f);
+    assert.ok(!/u\.view|\.view_url|\/view/.test(f), 'a frame of the view route: ' + f);
   }
+  // A PDF opens in a tab of its own, from the view route, with no way back to the console's page.
+  assert.ok(/h\('a', \{ class: 'btn primary vw-pdf-open', href: u\.view, target: '_blank', rel: 'noopener noreferrer'/.test(src));
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(src));
   assert.ok(!/addEventListener\(\s*['"]message['"]/.test(src) && !/\bonmessage\b/.test(src));
 });

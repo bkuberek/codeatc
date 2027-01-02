@@ -460,30 +460,31 @@ func TestTheArtifactRoute(t *testing.T) {
 	}
 }
 
-// The view route shows a PDF or an image inline under the view sandbox, framed only by the console, and nothing else:
-// text, markdown and HTML are 404, and a request's view carries view_url for exactly those files (messaging.md, "The
-// artifact viewer").
+// The view route shows a PDF or an image inline under the view policy, which no page may frame, and nothing else:
+// text, markdown and HTML are 404, whatever the file's name, and a request's view carries view_url for exactly those
+// files (messaging.md, "The artifact viewer"). A file that starts as a PDF and holds a page is a PDF, sent as one.
 func TestTheViewRoute(t *testing.T) {
 	r := newRig(t)
 	tm := newTeam(r)
 	pdf := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+	polyglot := []byte("%PDF-1.4\n%<html><body><script>document.title='ran'</script></body></html>\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
 	files := map[string][]protocol.Attachment{}
 	for name, body := range map[string][]byte{
-		"report.pdf": pdf, "shot.png": png, "notes.txt": []byte("plain\n"), "spec.md": []byte("# Spec\n"),
-		"proto.html": []byte("<!DOCTYPE html><html><body>x</body></html>"),
+		"report.pdf": pdf, "polyglot.pdf": polyglot, "shot.png": png, "notes.txt": []byte("plain\n"), "spec.md": []byte("# Spec\n"),
+		"proto.html": []byte("<!DOCTYPE html><html><body>x</body></html>"), "disguised.pdf": []byte("<html><script>document.title='ran'</script></html>"),
 	} {
 		files[name] = tm.m.upload(tm.m.from(tm.worker), map[string][]byte{name: body})
 	}
 	want := map[string]string{
-		"Content-Security-Policy":      "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+		"Content-Security-Policy":      "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
 		"X-Content-Type-Options":       "nosniff",
 		"Cross-Origin-Resource-Policy": "same-origin",
 		"Referrer-Policy":              "no-referrer",
 		"Permissions-Policy":           "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=(), clipboard-read=()",
 		"Cache-Control":                "private, max-age=86400, immutable",
 	}
-	for name, media := range map[string]string{"report.pdf": protocol.MediaPDF, "shot.png": protocol.MediaPNG} {
+	for name, media := range map[string]string{"report.pdf": protocol.MediaPDF, "polyglot.pdf": protocol.MediaPDF, "shot.png": protocol.MediaPNG} {
 		a := files[name][0]
 		got := r.owner.get(protocol.PathOwnerAttachments + "/" + a.ID + protocol.PathViewSuffix)
 		if got.StatusCode != http.StatusOK || got.Header.Get("Content-Type") != media {
@@ -498,7 +499,10 @@ func TestTheViewRoute(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"notes.txt", "spec.md", "proto.html"} {
+	if got := files["disguised.pdf"][0].MediaType; got != protocol.MediaHTML {
+		t.Fatalf("a page named .pdf is stored as %q, want %q", got, protocol.MediaHTML)
+	}
+	for _, name := range []string{"notes.txt", "spec.md", "proto.html", "disguised.pdf"} {
 		if got := r.owner.get(protocol.PathOwnerAttachments + "/" + files[name][0].ID + protocol.PathViewSuffix); got.StatusCode != http.StatusNotFound {
 			t.Errorf("%s view = %d, want 404", name, got.StatusCode)
 		}

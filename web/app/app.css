@@ -1466,8 +1466,6 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 .vw-figure figcaption { font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .vw-figure.current figcaption { color: var(--ink); }
 .vw-figure img { width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--line); background: #fff; }
-.vw-stage-pdf { padding: 0; }
-.vw-pdf { flex: 1 1 auto; width: 100%; min-height: 480px; border: 0; background: var(--panel-2); }
 .vw-stage-html { padding: 18px; }
 .vw-device { flex: 1 1 auto; display: flex; justify-content: center; width: 100%; min-height: 520px; }
 .vw-html { border: 0; background: #fff; width: 100%; height: 100%; min-height: 520px; border-radius: 8px; box-shadow: 0 10px 40px -18px rgba(11, 18, 32, .45), 0 0 0 1px var(--line); }
@@ -1483,7 +1481,12 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 .vw-lines .note, .vw-doc .note { padding: 8px 16px 0; }
 .vw-other { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; color: var(--muted); }
 .vw-other .vw-thumb-glyph { width: 160px; height: 120px; border-radius: 12px; }
+.vw-other p { margin: 0; text-align: center; }
 .vw-failed { margin: auto; color: var(--muted); }
+
+/* a file's own page (#/attachments/<id>), where Open in a tab takes a markdown or text file */
+.vw-page { display: flex; flex-direction: column; min-height: calc(100dvh - var(--topbar-h) - var(--safe-top) - 120px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+.vw-page .vw-viewer { flex: 1 1 auto; }
 
 /* the lightbox: the viewer over the page, at the window's size; Full screen gives it the whole window */
 .vw-lightbox { width: min(1400px, 96vw); height: min(920px, 92dvh); max-width: none; max-height: none; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow); }

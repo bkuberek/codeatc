@@ -333,7 +333,7 @@
       var link = approvalLink(m);
       var el = h('article', { class: 'conv-msg ' + (own ? 'mine' : 'theirs') + (m.unread ? ' unread' : ''), 'data-id': m.id },
         head(m), body, more,
-        root.LabFiles ? root.LabFiles.node(m.attachments, own ? null : { lane: lane }, { from: root.LabFiles.senderName(m.from), at: m.created_at, files: function () { return root.LabFiles.threadFiles(messages); } }) : null,
+        root.LabFiles ? root.LabFiles.node(m.attachments, own ? null : { lane: lane }, { from: root.LabFiles.senderName(m.from), at: m.created_at, files: function () { return root.LabFiles.threadFiles(messages, m.thread_id); } }) : null,
         link ? h('a', { class: 'btn small', href: link.href, text: link.text }) : null);
       // A body that wraps past its lines is cut by the style; the button shows once it is measured.
       root.requestAnimationFrame(function () { if (body.scrollHeight > body.clientHeight + 1) more.classList.remove('hidden'); });

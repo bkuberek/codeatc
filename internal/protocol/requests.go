@@ -27,8 +27,8 @@ const (
 	// PathArtifactSuffix follows PathOwnerAttachments + "/{id}": the route that serves an HTML attachment for running
 	// in its sandbox (messaging.md, "HTML artifacts").
 	PathArtifactSuffix = "/artifact"
-	// PathViewSuffix follows PathOwnerAttachments + "/{id}": the route that shows a PDF or an image inline, in the
-	// artifact viewer's frame (messaging.md, "The artifact viewer").
+	// PathViewSuffix follows PathOwnerAttachments + "/{id}": the route that shows a PDF or an image inline, in a tab
+	// of its own (messaging.md, "The artifact viewer").
 	PathViewSuffix = "/view"
 )
 

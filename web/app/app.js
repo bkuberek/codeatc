@@ -39,6 +39,7 @@
     { re: /^threads\/([^/]+)$/, nav: 'inbox', title: 'Thread', up: '#/threads', view: function (el, m) { return root.LabMessages.threadView(el, { id: m[1] }); } },
     { re: /^broadcasts$/, nav: 'inbox', title: 'Broadcasts', up: '#/inbox', view: function (el) { return root.LabBroadcast.listView(el); } },
     { re: /^broadcasts\/([^/]+)$/, nav: 'inbox', title: 'Broadcast', up: '#/broadcasts', view: function (el, m) { return root.LabBroadcast.detailView(el, { id: m[1] }); } },
+    { re: /^attachments\/([^/]+)$/, nav: 'inbox', title: 'File', wide: true, up: '#/inbox', view: function (el, m) { return root.LabViewer.page(el, { id: m[1] }); } },
     { re: /^approvals$/, nav: 'approvals', view: function (el, m, q) { return root.LabControl.approvalsPage(el, q); } },
     { re: /^approvals\/([^\/]+)\/review\/([^\/]+)$/, nav: 'approvals', title: 'Review', wide: true, up: function (m) { return root.LabReview.backHref(m[1]); },
       view: function (el, m) { return root.LabReview.page(el, { request: m[1], file: m[2] }); } },
