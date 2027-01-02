@@ -26,6 +26,8 @@ const (
 	// SettingUnreadBadge shows the inbox's unread count on the tab and the app icon (notifications.md, "The unread
 	// count outside the page").
 	SettingUnreadBadge = "unread_badge"
+	// SettingWorkSummariesAutoRefresh reads tracker summaries while a browser is connected.
+	SettingWorkSummariesAutoRefresh = "work_summaries_auto_refresh"
 	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
 	// (coordinators.md, "Automatic placement").
 	SettingAutoPlacement = "auto_placement"
@@ -56,7 +58,7 @@ const (
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
+	SettingDefaultCoordinatorMachine, SettingWorkSummariesAutoRefresh, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
 	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes,
 	SettingProjectWorkerCapMax,
@@ -117,6 +119,8 @@ type Settings struct {
 	// UnreadBadge shows the inbox's unread count in the tab's title, on the favicon and on the app's icon, and puts it
 	// in Web Push payloads.
 	UnreadBadge bool
+	// WorkSummariesAutoRefresh enables the shared ten-minute tracker summary schedule.
+	WorkSummariesAutoRefresh bool
 	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
 	AutoPlacement bool
 	// NewProjectEconomy is the economy object a new project starts with, as stored: only the keys the owner set; ""
@@ -146,7 +150,7 @@ type Settings struct {
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true,
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, WorkSummariesAutoRefresh: true, AutoPlacement: true,
 		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax, NotificationActions: true}
 }
 
@@ -671,7 +675,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
 			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
 		}
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -731,7 +735,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -769,6 +773,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.NewMachinesRunWorkers = def.NewMachinesRunWorkers
 		if v != nil {
 			s.NewMachinesRunWorkers = v.(bool)
+		}
+	case SettingWorkSummariesAutoRefresh:
+		s.WorkSummariesAutoRefresh = def.WorkSummariesAutoRefresh
+		if v != nil {
+			s.WorkSummariesAutoRefresh = v.(bool)
 		}
 	case SettingUnreadBadge:
 		s.UnreadBadge = def.UnreadBadge
