@@ -114,8 +114,9 @@ func TestCreateRequestToTheCoordinatorStoresItsMessageAndEvent(t *testing.T) {
 	}
 }
 
-func TestCreateRequestToTheOwnerPutsItInTheInbox(t *testing.T) {
+func TestCreateRequestToTheOwnerPutsItInTheInboxWhenTheSettingIsOn(t *testing.T) {
 	f := newFixture(t)
+	f.approvalsInInbox(t, true)
 	rig := newRequestRig(t, f)
 	r := rig.ask(t, f, false)
 	if r.State != store.RequestAtOwner || r.OwnerMessageID == nil || *r.OwnerMessageID != r.ID {
@@ -277,6 +278,7 @@ func TestTwoAnswersAtOnceOneWins(t *testing.T) {
 
 func TestEscalateByTheCoordinator(t *testing.T) {
 	f := newFixture(t)
+	f.approvalsInInbox(t, true)
 	rig := newRequestRig(t, f)
 	r := rig.ask(t, f, true)
 	got, err := f.EscalateRequest(f.ctx, r.ID, rig.coordinator.LaneID, "beyond me")
@@ -319,6 +321,7 @@ func TestEscalateByTheCoordinator(t *testing.T) {
 
 func TestACoordinatorsEndEscalatesItsRequests(t *testing.T) {
 	f := newFixture(t)
+	f.approvalsInInbox(t, true)
 	rig := newRequestRig(t, f)
 	r := rig.ask(t, f, true)
 	if _, _, err := f.EndSession(f.ctx, rig.coordinator.LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
@@ -433,6 +436,7 @@ func TestTheAskersEndCancelsAndANewGenerationKeeps(t *testing.T) {
 
 func TestCancelByTheAsker(t *testing.T) {
 	f := newFixture(t)
+	f.approvalsInInbox(t, true)
 	rig := newRequestRig(t, f)
 	r := rig.ask(t, f, false)
 	got, err := f.CancelRequest(f.ctx, r.ID)
@@ -511,6 +515,7 @@ func TestAskerCountsAndOpenDeadlines(t *testing.T) {
 
 func TestInboxMarkSkipsAnOpenRequestsMessage(t *testing.T) {
 	f := newFixture(t)
+	f.approvalsInInbox(t, true)
 	rig := newRequestRig(t, f)
 	r := rig.ask(t, f, false)
 	res, err := f.MarkInbox(f.ctx, []string{r.ID}, store.InboxDismissed, owner)

@@ -141,3 +141,6 @@ func ArmCommandTimer(m *Module) {
 	defer m.mu.Unlock()
 	m.armCommandTimerLocked()
 }
+
+// WithNoticesRead holds a settlement pass after it reads its approval snapshot.
+func WithNoticesRead(f func()) Option { return func(m *Module) { m.noticesRead = f } }

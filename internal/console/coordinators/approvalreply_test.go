@@ -13,6 +13,7 @@ import (
 // request waiting for the decision; the decision then answers the request and tells the coordinator.
 func TestAReplyToAPendingApprovalReachesTheCoordinatorAndTheDecisionStillDoes(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, _ := r.machine("alpha"), r.machine("beta")
 	p := r.project(map[string]any{"slug": "eta", "name": "Eta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/eta"}}, "autonomy": "supervised"})
 	coord := r.coordinator(alpha, p.ID)
