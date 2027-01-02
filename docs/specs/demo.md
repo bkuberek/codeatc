@@ -194,3 +194,7 @@ The supervised Lumen launch requests `queue: true` and `ttl: "30m"`: its approva
 ### Project summary reads
 
 The demo exposes `GET /v1/projects?with=summary` from its real seeded sessions, owner requests, launch queue and retained usage. Opening the browser also starts the default-on scheduled work summary reads, using the demo machines' tracker readers; the Projects list no longer needs an initial manual refresh to obtain work summaries. Settings offers **Refresh work summaries automatically**, and disabling it leaves the explicit refresh available.
+
+## Task conversations
+
+The demo links a worker’s conversation to its work item, alongside the item’s decisions and attached files, so its Work sheet demonstrates Conversation and task chips open the sheet.

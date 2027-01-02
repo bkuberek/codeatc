@@ -663,7 +663,8 @@
   }
 
   // panel is a project's Work page: list, columns or radar. It reads only while shown: show() opens the stream, hide() and stop() close it.
-  function panel(project) {
+  function panel(project, query) {
+    var pendingItem = query && query.item || '', activeSheet = null;
     var p = project, ctx = null;
     var prefs = loadPrefs(root.localStorage);
     var view = null, source = null, retry = null, shown = false, status = '';
@@ -692,6 +693,10 @@
         try { view = JSON.parse(e.data); } catch (err) { return; }
         status = '';
         draw();
+        if (pendingItem && !view.reading) {
+          var target = (view.items || []).filter(function (x) { return x.id === pendingItem; })[0];
+          if (target) { pendingItem = ''; detail(target); }
+        }
       });
       source.onerror = function () {
         if (!source || source.readyState !== root.EventSource.CLOSED) return;
@@ -1237,13 +1242,16 @@
 
     // detail opens an item's sheet: what the snapshot has at once, then its body read through the relay.
     function detail(item) {
+      if (activeSheet) activeSheet.close();
       var content = h('div', { class: 'work-detail-body' }, UI.loading());
       var closeBtn = UI.action('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the item' });
       var dlg = h('dialog', { class: 'modal work-sheet', 'aria-label': item.id + ' ' + (item.title || '') },
         h('div', { class: 'form' }, h('div', { class: 'work-sheet-head' }, h('h2', null, h('code', { class: 'work-id', text: item.id }), ' ', item.title || ''), closeBtn), content));
       closeBtn.addEventListener('click', function () { dlg.close(); });
       dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
-      dlg.addEventListener('close', function () { dlg.remove(); });
+      activeSheet = dlg;
+      dlg.addEventListener('close', function () { if (activeSheet === dlg) activeSheet = null; dlg.remove(); });
+      dlg.addEventListener('click', function (e) { if (e.target.closest('a[href^="#"]')) dlg.close(); });
       document.body.appendChild(dlg);
       dlg.showModal();
       fill(content, item, null);
@@ -1272,19 +1280,16 @@
     }
 
     function fill(content, item, err) {
+      var conversation = content.querySelector(".task-conversation");
       U.clear(content);
+      content.appendChild(conversation || root.LabTaskConversation.node(p, item));
       var children = (view.items || []).filter(function (x) { return x.parent === item.id; });
       var waitedBy = (view.items || []).filter(function (x) { return (x.blocked_by || []).indexOf(item.id) >= 0; });
       var reason = reasonNode(item, true);
       if (isOwnerItem(item)) content.appendChild(h('p', { class: 'work-sheet-reason' }, ownerMark(item)));
       if (reason) content.appendChild(h('p', { class: 'work-sheet-reason' }, reason));
       var requests = openRequests(item, reqState.answered);
-      if (requests.length) {
-        content.appendChild(h('div', { class: 'work-sheet-requests' }, requests.map(function (r) {
-          return h('div', { class: 'work-sheet-request' }, h('span', { class: 'sub', text: 'Asked: ' }), h('span', { text: r.question }), ' ',
-            h('button', { class: 'btn small work-answer', type: 'button', text: 'Answer', 'data-request': r.id, onclick: function (e) { answer(r, e.target); } }));
-        })));
-      } else if (isOwnerItem(item) && !isClosed(item.state)) {
+      if (!requests.length && isOwnerItem(item) && !isClosed(item.state)) {
         content.appendChild(h('p', { class: 'note work-not-asked', text: 'Not asked yet: no open request names this owner item.' }));
       }
       content.appendChild(UI.facts([
@@ -1358,7 +1363,7 @@
       },
       show: function () { shown = true; draw(); open(); },
       hide: function () { shown = false; close(); },
-      stop: function () { shown = false; close(); document.removeEventListener('visibilitychange', onVisibility); if (radar) radar.stop(); },
+      stop: function () { shown = false; close(); if (activeSheet) activeSheet.close(); document.removeEventListener('visibilitychange', onVisibility); if (radar) radar.stop(); },
     };
   }
 

@@ -132,9 +132,12 @@ type Session struct {
 	// ResumedFromLaneID is the ended observed lane a Resume here lane continues (migration 0014).
 	ResumedFromLaneID *string `db:"resumed_from_lane_id"`
 	// WorkState, WorkNote and WorkAt are what the session last said with atc_progress (migration 0018; work.md).
-	WorkState *string `db:"work_state"`
-	WorkNote  *string `db:"work_note"`
-	WorkAt    *int64  `db:"work_at"`
+	WorkState          *string `db:"work_state"`
+	WorkNote           *string `db:"work_note"`
+	WorkAt             *int64  `db:"work_at"`
+	WorkItemProjectID  *string `db:"work_item_project_id"`
+	WorkItemGeneration *int    `db:"work_item_generation"`
+	WorkItemRef        *string `db:"work_item_ref"`
 	// WorkDone and WorkTotal are the steps of atc_progress, both set or both null (migration 0021; work.md).
 	WorkDone  *int `db:"work_done"`
 	WorkTotal *int `db:"work_total"`
@@ -159,7 +162,13 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, stream_id, tier, tier_reason, escalated_from_lane_id, lead`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, stream_id, tier, tier_reason, escalated_from_lane_id, lead, work_item_project_id, work_item_generation, work_item_ref`
+
+// HasCurrentProgress reports whether progress still belongs to this task context.
+func (s Session) HasCurrentProgress() bool {
+	return s.WorkItemGeneration != nil && *s.WorkItemGeneration == s.Generation &&
+		deref(s.WorkItemProjectID) == deref(s.ProjectID) && deref(s.WorkItemRef) == deref(s.IssueRef)
+}
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -506,7 +515,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.StreamID, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID, &s.Lead); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.StreamID, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID, &s.Lead, &s.WorkItemProjectID, &s.WorkItemGeneration, &s.WorkItemRef); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -1123,6 +1132,7 @@ func (q *Queries) UpdateSession(ctx context.Context, laneID string, u SessionUpd
 		now := q.nowMs()
 		out, err = queryOne[Session](ctx, q.db, `
 UPDATE sessions SET
+  work_item_generation = CASE WHEN ($2::text IS NOT NULL AND (project_id IS NULL OR $2 <> project_id)) OR ($3::text IS NOT NULL AND (issue_ref IS NULL OR $3 <> issue_ref)) THEN NULL ELSE work_item_generation END,
   project_id = coalesce($2, project_id), issue_ref = coalesce($3, issue_ref),
   terminal_kind = coalesce($4, terminal_kind), tty = coalesce($5, tty), tmux_socket = coalesce($6, tmux_socket),
   tmux_console = coalesce($7, tmux_console), tmux_target = coalesce($8, tmux_target),
