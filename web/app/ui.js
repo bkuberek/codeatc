@@ -347,6 +347,9 @@
     expand: 'pM4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     shrink: 'pM9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
     signout: 'pM14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16l-4-4 4-4M6 12h9',
+    check: 'pM5 12.5l4.5 4.5L19 7.5',
+    down: 'pM6 9l6 6 6-6',
+    broadcasts: 'pM5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7|C12 12 1.8',
   };
   var SVG = 'http://www.w3.org/2000/svg';
 

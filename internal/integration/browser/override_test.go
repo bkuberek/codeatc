@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,7 +122,12 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	}
 	w.beat(beta, 2<<30, false)
 
-	// The inbox: a notice of the console, and 60 messages of the session that asked the seeded request.
+	// The inbox: a notice of the console, and 250 messages of the session that asked the seeded request, more than the
+	// Inbox's page of 200. The seeded request's own message is Approvals' (it leaves the inbox while approvals_in_inbox
+	// is off, its default), so it is taken out: the count below is the same with or without that rule.
+	if err := w.st.RawExec(ctx, "DELETE FROM messages WHERE address = 'owner'"); err != nil {
+		t.Fatal(err)
+	}
 	asker, err := w.st.ListSessions(ctx, store.SessionFilter{Kind: store.KindObserved, Limit: 1})
 	if err != nil || len(asker) != 1 {
 		t.Fatalf("the asking session: %v %v", asker, err)
@@ -146,8 +150,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := range 60 {
-		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %02d from the session", i))
+	for i := range 250 {
+		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %03d from the session", i))
 	}
 	send(store.FromSystem, store.SystemActor.ID, "a notice of the console")
 	// An hour old, each card says "1h" ago through every redraw below, so a card whose message did not change is not
@@ -216,122 +220,88 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		t.Errorf("the relaunch over the safety: generation %d, state %s, item %+v, %v", relaunched.Generation, relaunched.State, item, err)
 	}
 
-	// The inbox: Reply on a session's message; on the console's notice, which names no session, Reply is off.
-	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), poll(`document.querySelector("article.message") !== null`)); err != nil {
+	// The Inbox: a conversation for each of the session's messages, the open one with a composer that replies, and the
+	// console's notice in the digest, whose Reply is off since it names no session.
+	// The first page is 200 messages, newest first: the notice and 199 questions.
+	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), poll(`document.querySelectorAll('.ib-row').length === 199 && !!document.querySelector('.ib-thread .ib-input') && !!document.querySelector('.ib-more button')`)); err != nil {
 		t.Fatal(err)
 	}
-	replies := `(function(){var out=[];[].forEach.call(document.querySelectorAll('article.message'),function(a){
-		var b=[].filter.call(a.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Reply';})[0];
-		var r=!b?'none':b.disabled?'off':'on';
-		if(a.textContent.indexOf('a notice of the console')>=0)out.push('notice:'+r);
-		if(a.textContent.indexOf('question 59 from the session')>=0)out.push('session:'+r);});return out.join(',');})()`
-	if got := eval(replies); got != "session:on,notice:off" && got != "notice:off,session:on" {
-		t.Errorf("Reply on the inbox's cards = %q", got)
+	if got := eval(`String(!document.querySelector('.ib-thread .ib-input').disabled && !document.querySelector('.ib-thread .ib-send').disabled)`); got != "true" {
+		t.Errorf("the open conversation's composer is off")
 	}
-	count := `String(document.querySelectorAll('article.message').length)`
-	if got := eval(count); got != "50" {
-		t.Errorf("the inbox's first page holds %s messages, want 50", got)
+	eval(`__browserClick(document.querySelector('.ib-digest-head')); 'ok'`)
+	checkPoll(bctx, t, `(function(){var n=[].filter.call(document.querySelectorAll('li.ib-notice'),function(li){return li.textContent.indexOf('a notice of the console')>=0;})[0];
+		var b=n&&n.querySelector('button[aria-label="Reply"]');return !!b&&b.disabled;})()`)
+	// Older conversations reads the rest: the 250 questions, and no next page.
+	eval(`__browserClick(document.querySelector('.ib-more button')); 'ok'`)
+	checkPoll(bctx, t, `document.querySelectorAll('.ib-row').length === 250 && !document.querySelector('.ib-more button')`)
+	// Open the oldest conversation, from the older page, then refresh (Mark all read; a live event and the fallback
+	// timer call the same read): the older page stays, and so do the open conversation and its row.
+	oldest := `[].filter.call(document.querySelectorAll('.ib-row'),function(r){return r.textContent.indexOf('question 000 from the session')>=0;})[0]`
+	eval(`(function(){var r=` + oldest + `;r.scrollIntoView({block:'center'});window.oldest=r.getAttribute('data-thread');__browserClick(r);return 'ok';})()`)
+	checkPoll(bctx, t, `document.querySelector('.ib-thread').getAttribute('data-thread') === window.oldest && location.hash === '#/inbox?thread=' + window.oldest`)
+	markAllRead := `(function(){var m=document.querySelector('.ib-filterbar .ib-menu');m.open=true;__browserClick([].filter.call(m.querySelectorAll('.ib-menu-item'),function(b){return b.textContent==='Mark all read';})[0]);return 'ok';})()`
+	refreshMark := w.rec.count()
+	eval(`window.inboxReadMark = performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length; 'ok'`)
+	eval(markAllRead)
+	checkPoll(bctx, t, `document.querySelector('.ib-lede').textContent.endsWith(' 0 unread') && document.querySelectorAll('.ib-row').length === 250 && document.querySelector('.ib-row.active').getAttribute('data-thread') === window.oldest && document.querySelector('.ib-thread').getAttribute('data-thread') === window.oldest`,
+		`performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length > window.inboxReadMark`)
+	if !inboxReadSince(w, refreshMark) {
+		t.Error("the Inbox was not read again after Mark all read")
 	}
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Older messages';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
-		t.Fatalf("Older messages: %s", got)
-	}
-	// 61: the 60 questions and the notice; the seeded request stays on the Approvals page (approvals_in_inbox is off by default).
-	checkPoll(bctx, t, `document.querySelectorAll('article.message').length === 61`)
-
-	if got := eval(count); got != "61" {
-		t.Fatalf("after Older messages the inbox holds %s messages, want 61", got)
-	}
-	// A refresh of the view (here after "Mark all read"; a live event and the fallback timer call the same load)
-	// reads again as many messages as it has loaded, so the older page stays (it showed the first 50 only before).
+	// Dismiss far down the list, from the open conversation's menu: the list stays where it was, and the row stops
+	// waiting. Safari has no scroll anchoring, which hid such jumps in Chromium: it is turned off here as Safari has it.
+	eval(`document.querySelector('.ib-list').style.overflowAnchor = 'none'; 'ok'`)
 	reads := `performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length`
+	before := eval(`(function(){var rows=document.querySelectorAll('.ib-row.waiting');var x=rows[Math.floor(rows.length/2)];if(!x)return 'none';
+		x.scrollIntoView({block:'center'});window.dismissed=x.getAttribute('data-thread');__browserClick(x);return String(Math.round(document.querySelector('.ib-list').scrollTop));})()`)
+	if before == "none" || before == "0" {
+		t.Fatalf("no waiting row far down the Inbox (scrollTop %s)", before)
+	}
+	checkPoll(bctx, t, `document.querySelector('.ib-thread').getAttribute('data-thread') === window.dismissed`)
 	mark := w.rec.count()
 	eval(`window.inboxReadMark = ` + reads + `; 'ok'`)
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
-		t.Fatalf("Mark all read: %s", got)
-	}
-	// A completed inbox resource is the app signal; the title proves the redraw.
-	checkPoll(bctx, t, `!/ new\)/.test(document.querySelector('.page-head h1').textContent)`, reads+` > window.inboxReadMark`)
-	refreshed := inboxReadSince(w, mark)
-
-	if got := eval(count); !refreshed || got != "61" {
-		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 61", got, refreshed)
-	}
-	// Dismiss far down the list keeps the page where it was: the list is rebuilt in place, not from the top. Safari
-	// has no scroll anchoring, which hid this in Chromium: it is turned off here as Safari has it.
-	eval(`document.documentElement.style.overflowAnchor = 'none'; document.body.style.overflowAnchor = 'none'; 'ok'`)
-	before := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Dismiss';});
-		var x=b[Math.floor(b.length/2)];if(!x)return 'none';x.scrollIntoView({block:'center'});return String(Math.round(window.scrollY));})()`)
-	if before == "none" || before == "0" {
-		t.Fatalf("no Dismiss far down the inbox (scrollY %s)", before)
-	}
-	// The cards that did not change are kept, not rebuilt: mark the first one and find it again after the redraw.
-	eval(`document.querySelector('article.message').dataset.kept = 'yes'; 'ok'`)
-	mark = w.rec.count()
-	eval(`window.inboxReadMark = ` + reads + `; 'ok'`)
-	target := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Dismiss';});
-		var x=b[Math.floor(b.length/2)];var card=x.closest('article.message');var body=card.querySelector('.body').textContent;
-		if(!card.classList.contains('unread'))return 'not new: '+body;
-		var r=x.getBoundingClientRect();__browserClick(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));return body;})()`)
-	if strings.HasPrefix(target, "not new: ") {
-		t.Fatalf("the card to dismiss is not drawn as new: %s", target)
-	}
-
-	// Wait for the redraw itself: the dismissed card says so and has lost its new ring and needs-answer border.
-	settled := `(function(){var c=[].filter.call(document.querySelectorAll('article.message'),function(a){return a.querySelector('.body').textContent===` + strconv.Quote(target) + `;})[0];
-		return String(!!c && c.textContent.indexOf('dismissed')>=0 && !c.classList.contains('unread') && !c.classList.contains('needs-answer'));})()`
-	checkPoll(bctx, t, `(`+settled+`) === 'true'`, reads+` > window.inboxReadMark`)
-	reread := inboxReadSince(w, mark)
-
-	after := eval(`String(Math.round(window.scrollY))`)
-	if !reread || after == "0" || after != before {
-		t.Errorf("after Dismiss the page is at scrollY %s (reread %t), want %s", after, reread, before)
-	}
-	// The dismissed card loses its new ring and its needs-answer border at once, not after a reload.
-	if got := eval(`(function(){var c=[].filter.call(document.querySelectorAll('article.message'),function(a){return a.querySelector('.body').textContent===` + strconv.Quote(target) + `;})[0];
-		return c ? c.className : 'missing';})()`); got == "missing" || strings.Contains(got, "unread") || strings.Contains(got, "needs-answer") {
-		t.Errorf("the dismissed card's classes = %q, want neither unread nor needs-answer", got)
-	}
-	if got := eval(`String(!!document.querySelector('article.message[data-kept="yes"]'))`); got != "true" {
-		t.Errorf("after Dismiss the unchanged cards were rebuilt")
-	}
-	if got := eval(count); got != "61" {
-		t.Errorf("after Dismiss the inbox holds %s messages, want 61", got)
-	}
-	// Select a card, then Clear: the card is drawn again from the selection, unticked; the same for a card that was
-	// drawn selected and is then unticked before Clear.
-	pickState := `(function(){var a=document.querySelectorAll('article.message input.pick')[0].closest('article.message');
-		return JSON.stringify({checked:a.querySelector('input.pick').checked, selected:a.classList.contains('selected'), bar:!document.querySelector('.select-bar').classList.contains('hidden')});})()`
-	clickPick := `(function(){__browserClick(document.querySelectorAll('article.message input.pick')[0]);return 'ok';})()`
-	clickClear := `(function(){var b=document.querySelector('.select-bar .select-clear');if(!b)return 'none';__browserClick(b);return 'ok';})()`
-	eval(clickPick)
-	if got := eval(pickState); got != `{"checked":true,"selected":true,"bar":true}` {
-		t.Fatalf("after ticking a card: %s", got)
-	}
-	if got := eval(clickClear); got != "ok" {
-		t.Fatalf("Clear: %s", got)
-	}
-	if got := eval(pickState); got != `{"checked":false,"selected":false,"bar":false}` {
-		t.Errorf("after Clear the ticked card = %s, want unticked and the bar hidden", got)
-	}
-	// A card drawn selected: tick it and let the list be read and drawn again (Mark all read), then untick it, tick
-	// another so the bar stays, and Clear.
-	eval(clickPick)
-	mark = w.rec.count()
-	eval(`window.inboxReadMark = ` + reads + `; 'ok'`)
-	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];__browserClick(b);return 'ok';})()`)
-	checkPoll(bctx, t, `(`+pickState+`) === '{"checked":true,"selected":true,"bar":true}'`, reads+` > window.inboxReadMark`)
+	eval(`(function(){var m=document.querySelector('.ib-thread .ib-menu');m.open=true;var b=[].filter.call(m.querySelectorAll('.ib-menu-item'),function(b){return b.textContent==='Dismiss';})[0];__browserClick(b);return 'ok';})()`)
+	checkPoll(bctx, t, `(function(){var r=document.querySelector('.ib-row[data-thread="'+window.dismissed+'"]');return !!r && !r.classList.contains('waiting');})()`, reads+` > window.inboxReadMark`)
 	if !inboxReadSince(w, mark) {
-		t.Fatal("the selected inbox was not read again")
+		t.Error("the Inbox was not read again after Dismiss")
 	}
-
-	eval(clickPick)
-	eval(`(function(){__browserClick(document.querySelectorAll('article.message input.pick')[1]);return 'ok';})()`)
-	if got := eval(clickClear); got != "ok" {
-		t.Fatalf("Clear: %s", got)
+	if after := eval(`String(Math.round(document.querySelector('.ib-list').scrollTop))`); after != before {
+		t.Errorf("after Dismiss the list is at scrollTop %s, want %s", after, before)
 	}
-	if got := eval(`String([].some.call(document.querySelectorAll('article.message'),function(a){return a.classList.contains('selected')||(a.querySelector('input.pick')||{}).checked;}))`); got != "false" {
-		t.Errorf("after the second Clear a card is still drawn selected")
+	// Selection mode: a waiting conversation's box selects its messages, the bar names the session, and Done leaves.
+	eval(`(function(){var m=document.querySelector('.ib-filterbar .ib-menu');m.open=true;__browserClick(m.querySelectorAll('.ib-menu-item')[0]);return 'ok';})()`)
+	checkPoll(bctx, t, `!!document.querySelector('.ib-row.waiting input.ib-pick') && !document.querySelector('.select-bar').classList.contains('hidden')`)
+	eval(`__browserClick(document.querySelector('.ib-row.waiting')); 'ok'`)
+	checkPoll(bctx, t, `/^1 selected from /.test(document.querySelector('.select-bar .select-count').textContent) && !!document.querySelector('.ib-row.picked input.ib-pick:checked')`)
+	eval(`__browserClick(document.querySelector('.select-bar .select-clear')); 'ok'`)
+	checkPoll(bctx, t, `document.querySelector('.select-bar').classList.contains('hidden') && !document.querySelector('.ib-pick')`)
+	// Select two conversations of the older page, refresh, and answer them together: the selection survives the
+	// refresh, and one answer to the session closes both.
+	eval(`(function(){var m=document.querySelector('.ib-filterbar .ib-menu');m.open=true;__browserClick(m.querySelectorAll('.ib-menu-item')[0]);return 'ok';})()`)
+	pickRow := func(text string) {
+		t.Helper()
+		eval(`(function(){var r=[].filter.call(document.querySelectorAll('.ib-row'),function(r){return r.textContent.indexOf(` + jsString(text) + `)>=0;})[0];r.scrollIntoView({block:'center'});__browserClick(r);return 'ok';})()`)
 	}
+	pickRow("question 001 from the session")
+	checkPoll(bctx, t, `/^1 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
+	pickRow("question 002 from the session")
+	checkPoll(bctx, t, `/^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
+	refreshMark = w.rec.count()
+	eval(`window.inboxReadMark = performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length; 'ok'`)
+	eval(markAllRead)
+	checkPoll(bctx, t, `/^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent) && document.querySelectorAll('.ib-row.picked').length === 2 && document.querySelectorAll('.ib-row').length === 250`,
+		`performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/inbox').length > window.inboxReadMark`)
+	if !inboxReadSince(w, refreshMark) {
+		t.Error("the selected Inbox was not read again")
+	}
+	// Answer together opens on both, from the older page (this world's session cannot take a message, so the answer's
+	// own submission is TestAnswerTogetherInTheInboxInABrowser's); Cancel keeps the selection.
+	eval(`__browserClick(document.querySelector('.select-bar .btn.primary')); 'ok'`)
+	checkPoll(bctx, t, `(function(){var d=[].filter.call(document.querySelectorAll('dialog[open]'),function(d){return d.textContent.indexOf('Answer 2 messages')>=0;})[0];
+		return !!d && /question 001 from the session/.test(d.textContent) && /question 002 from the session/.test(d.textContent);})()`)
+	click("Answer 2 messages", "Cancel")
+	checkPoll(bctx, t, `!document.querySelector('dialog[open]') && /^2 selected from /.test(document.querySelector('.select-bar .select-count').textContent)`)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(errs) > 0 {

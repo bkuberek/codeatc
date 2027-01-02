@@ -28,6 +28,9 @@ const (
 	SettingUnreadBadge = "unread_badge"
 	// SettingWorkSummariesAutoRefresh reads tracker summaries while a browser is connected.
 	SettingWorkSummariesAutoRefresh = "work_summaries_auto_refresh"
+	// SettingNoticesInInbox shows the console's notices as one digest row in the owner's Inbox; off, the Inbox hides them and the
+	// unread count leaves them out (messaging.md, "Owner inbox").
+	SettingNoticesInInbox = "notices_in_inbox"
 	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
 	// (coordinators.md, "Automatic placement").
 	SettingAutoPlacement = "auto_placement"
@@ -61,7 +64,7 @@ const (
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingWorkSummariesAutoRefresh, SettingUnreadBadge, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
+	SettingDefaultCoordinatorMachine, SettingWorkSummariesAutoRefresh, SettingUnreadBadge, SettingNoticesInInbox, SettingAutoPlacement, SettingDialogOwnerGraceMinutes, SettingAnswerFirstRunDialogs,
 	SettingNewProjectEconomy, SettingNewProjectStopIdle,
 	SettingCommandWaitNoticeMinutes,
 	SettingProjectWorkerCapMax,
@@ -125,6 +128,8 @@ type Settings struct {
 	UnreadBadge bool
 	// WorkSummariesAutoRefresh enables the shared ten-minute tracker summary schedule.
 	WorkSummariesAutoRefresh bool
+	// NoticesInInbox shows the console's notices in the Inbox's digest; off, the unread count leaves them out.
+	NoticesInInbox bool
 	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
 	AutoPlacement bool
 	// NewProjectEconomy is the economy object a new project starts with, as stored: only the keys the owner set; ""
@@ -156,7 +161,7 @@ type Settings struct {
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, WorkSummariesAutoRefresh: true, AutoPlacement: true,
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, NoticesInInbox: true, WorkSummariesAutoRefresh: true, AutoPlacement: true,
 		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes, DialogOwnerGraceMinutes: DefaultDialogOwnerGraceMinutes, AnswerFirstRunDialogs: true, CommandWaitNoticeMinutes: DefaultCommandWaitNoticeMinutes, ProjectWorkerCapMax: DefaultProjectWorkerCapMax, NotificationActions: true, ShowProjectSpend: true}
 }
 
@@ -681,7 +686,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 1 || n > MaxProjectWorkerCapMax {
 			return invalid("%s is an integer from 1 to %d", key, MaxProjectWorkerCapMax)
 		}
-	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingNoticesInInbox, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -741,7 +746,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
+	case SettingWorkSummariesAutoRefresh, SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingNoticesInInbox, SettingAutoPlacement, SettingAnswerFirstRunDialogs, SettingApprovalsInInbox, SettingNotificationActions, SettingShowProjectSpend:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -789,6 +794,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.UnreadBadge = def.UnreadBadge
 		if v != nil {
 			s.UnreadBadge = v.(bool)
+		}
+	case SettingNoticesInInbox:
+		s.NoticesInInbox = def.NoticesInInbox
+		if v != nil {
+			s.NoticesInInbox = v.(bool)
 		}
 	case SettingAutoPlacement:
 		s.AutoPlacement = def.AutoPlacement
