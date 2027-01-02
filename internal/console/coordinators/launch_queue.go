@@ -75,7 +75,7 @@ func (m *Module) browserQueueLaunch(ctx context.Context, req terminal.LaunchRequ
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return protocol.LabLaunchReply{}, err
 	}
-	return m.submitQueue(ctx, newQueueRequest(req, raw, req.TTL), by, nil, "", "")
+	return m.submitQueue(ctx, newQueueRequest(req, raw, req.TTL), by, nil, ownerDecision{})
 }
 
 func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
@@ -190,7 +190,7 @@ func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLa
 		reply.Placement = placement
 		return reply, err
 	}
-	reply, err := m.submitQueue(ctx, queued, by, nil, "", "")
+	reply, err := m.submitQueue(ctx, queued, by, nil, ownerDecision{})
 	reply.Placement = placement
 	return reply, err
 }
@@ -318,7 +318,7 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 }
 
 // submitQueue is called with queueMu held. It stores either a pending session or an entry, with an approval when supplied.
-func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Actor, approval *store.Approval, decider, note string) (protocol.LabLaunchReply, error) {
+func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Actor, approval *store.Approval, decision ownerDecision) (protocol.LabLaunchReply, error) {
 	ttl, err := protocol.QueueTTL(true, req.TTL)
 	if err != nil {
 		return protocol.LabLaunchReply{}, protocol.Invalid("%s", err)
@@ -363,7 +363,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 			queued := store.QueuedLaunch{ID: m.st.NewID(), LaunchID: req.Launch.LaunchID, ProjectID: p.ID, MachineID: &target.ID,
 				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + guardTTL(blocks, ttl, m.nowMs()).Milliseconds(), LastReasons: reasons}
 			if approval != nil {
-				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Queue: &queued})
+				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decision.By, Note: decision.Note, Source: decision.Source, Queue: &queued})
 				if errors.Is(err, store.ErrApprovalExpired) {
 					closed = err
 					return nil
@@ -379,7 +379,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 			return err
 		}
 		if approval != nil {
-			_, s, err := tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Launch: prepared})
+			_, s, err := tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decision.By, Note: decision.Note, Source: decision.Source, Launch: prepared})
 			if errors.Is(err, store.ErrApprovalExpired) {
 				closed = err
 				return nil
@@ -410,11 +410,11 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	return m.launchedReply(ctx, session, created)
 }
 
-func (m *Module) approveQueued(ctx context.Context, a store.Approval, req approvalRequest, by, note string) (*store.Session, store.Approval, error) {
+func (m *Module) approveQueued(ctx context.Context, a store.Approval, req approvalRequest, decision ownerDecision) (*store.Session, store.Approval, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	actor := store.SessionActor(deref(a.RequestedByLaneID))
-	reply, err := m.submitQueue(ctx, *req.QueuedRequest, actor, &a, by, note)
+	reply, err := m.submitQueue(ctx, *req.QueuedRequest, actor, &a, decision)
 	if err != nil {
 		return nil, a, err
 	}

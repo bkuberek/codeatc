@@ -46,6 +46,9 @@ type RequestAnswered struct {
 	OptionIndex  int    `json:"option_index"`
 	CommentBytes int    `json:"comment_bytes"`
 	FromState    string `json:"from_state"`
+	// Source is where the owner answered: absent for any other answer, "notification" for a button of a
+	// Web Push alert.
+	Source string `json:"source,omitempty"`
 }
 
 // RequestExpired is the data of request.expired.

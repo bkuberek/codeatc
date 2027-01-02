@@ -53,6 +53,15 @@ type envelope struct {
 	// Inbox marks a Web Push alert whose every source is a message of the inbox, so the service worker closes it once
 	// the inbox is read and leaves the others.
 	Inbox bool `json:"inbox,omitempty"`
+	// Answer is the approval or owner request that a Web Push alert's Approve and Deny buttons answer (notifications.md,
+	// "Answering from an alert"). Only its kind and ID: never an option's label.
+	Answer *pushAnswer `json:"answer,omitempty"`
+}
+
+// pushAnswer names what an alert's buttons answer: kind approval or request, and its ID.
+type pushAnswer struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 type sendResult struct {
 	Status    int           `json:"http_status"`
