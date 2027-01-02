@@ -326,6 +326,9 @@
     var node = h('a', { class: 'ib-row' + (opts.active ? ' active' : '') + (c.unread ? ' unread' : '') + (c.waiting ? ' waiting' : '') + (picked ? ' picked' : ''),
       href: '#/inbox/' + encodeURIComponent(c.id), 'data-thread': c.id, role: 'listitem', 'aria-current': opts.active ? 'true' : null,
       onclick: function (e) {
+        // A link inside the row (its project or work item) goes where it points, not to the conversation.
+        var inner = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (inner && inner !== e.currentTarget) return;
         if (opts.selecting) { e.preventDefault(); if (c.waiting) opts.pick(c, !picked); return; }
         if (opts.onOpen && opts.desk()) { e.preventDefault(); opts.onOpen(c); }
       } },
