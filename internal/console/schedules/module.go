@@ -43,7 +43,7 @@ type Launcher interface {
 type Coordinators interface {
 	CheckScheduledStart(action json.RawMessage) error
 	StartScheduled(ctx context.Context, tx *store.Tx, p store.Project, action json.RawMessage, resume bool, scheduleID string) (store.Session, error)
-	ProjectLimits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider string) error
+	ProjectLimits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider, stream string) error
 }
 
 // The timer's bounds (schedules.md, "Timer").

@@ -16,6 +16,9 @@ func TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows(t *testing.T) {
 	st := storetest.OpenAt(t, 56, store.WithClock(clock.Now))
 	// The store reads columns that migrations after 0056 add; they are dropped again before the migration runs.
 	laterColumnsAfterStreams(t, st, true)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions ADD COLUMN lead SMALLINT NOT NULL DEFAULT 0"); err != nil { // 0060
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	f := &fixture{Store: st, clock: clock, ctx: ctx}
 	m := f.machine(t, "alpha")
@@ -67,6 +70,9 @@ func TestMigration0056DropsTheWorkerCapBoundAndKeepsTheRows(t *testing.T) {
 	}
 
 	laterColumnsAfterStreams(t, st, false)
+	if err := st.RawExec(ctx, "ALTER TABLE sessions DROP COLUMN lead"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

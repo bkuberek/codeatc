@@ -82,6 +82,13 @@ func directoryText(d protocol.Directory) string {
 				b.WriteString(", paused")
 			}
 			b.WriteString("\n")
+			for _, s := range p.Streams {
+				fmt.Fprintf(&b, "  %s (%d live)", s.Broadcast, s.Live)
+				if s.Coordinator != "" {
+					fmt.Fprintf(&b, ", %s", s.Coordinator)
+				}
+				b.WriteString("\n")
+			}
 		}
 	}
 	fmt.Fprintf(&b, "\n%s reaches the owner. `atc sessions --json` lists every address of every session.\n", d.Owner)

@@ -52,6 +52,8 @@ func adoptable(ctx context.Context, q *store.Queries, p store.Project, s store.S
 		return protocol.Invalid("lane:%s has not started yet", s.LaneID)
 	case s.ProjectID == nil || *s.ProjectID != p.ID:
 		return protocol.Invalid("lane:%s is not a session of %s: only a session of the project can be its coordinator", s.LaneID, p.Slug)
+	case s.CoordinatedStream(p) != "":
+		return protocol.Invalid("lane:%s is the coordinator of a stream of %s: release it there first", s.LaneID, p.Slug)
 	case s.Role != store.RoleWorker && s.Role != store.RoleDriven:
 		return protocol.Invalid("lane:%s is the %s of %s: release it first", s.LaneID, s.Role, p.Slug)
 	}

@@ -223,6 +223,15 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 	if err != nil {
 		return out, err
 	}
+	// The stream block the last prompt holds becomes the stream's as it is now, or goes with a stream deleted since.
+	block, err := m.relaunchStreamBlock(ctx, s, project)
+	if err != nil {
+		return out, err
+	}
+	next.openingPrompt, next.streamBlock = restream(next.openingPrompt, spec.StreamBlock, block)
+	if req.Prompt == nil && !req.Resume {
+		next.Prompt = next.openingPrompt
+	}
 	item, err := m.itemFor(ctx, next, s.LaneID, machine, project)
 	if err != nil {
 		return out, err
@@ -253,7 +262,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 				return err
 			}
 		}
-		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec}
+		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec, StreamID: deref(s.StreamID)}
 		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
 			return err
 		}

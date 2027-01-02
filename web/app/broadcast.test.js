@@ -36,11 +36,18 @@ test('the filter is sent without the fields that name nothing, and all roles is 
   assert.deepStrictEqual(B.lanesSelection(['L1', 'L2']), { lanes: ['L1', 'L2'] });
 });
 
+test('a stream goes with its project, and the description names it', () => {
+  assert.deepStrictEqual(B.selectionOf({ project: 'shop', stream: 'billing' }), { project: 'shop', stream: 'billing' });
+  assert.deepStrictEqual(B.selectionOf({ stream: 'billing' }), {}, 'a stream without its project is left out');
+  assert.strictEqual(B.normalizeFilter({ stream: 'billing' }).stream, '', 'a remembered stream needs its project');
+  assert.strictEqual(B.describe({ project: 'shop', stream: 'billing' }), 'shop · stream billing');
+});
+
 test('a remembered filter keeps only what the form can show', () => {
   assert.deepStrictEqual(B.normalizeFilter(null), B.defaultFilter());
   assert.deepStrictEqual(B.normalizeFilter('x'), B.defaultFilter());
   const f = B.normalizeFilter({ role: 'nobody', role_slug: 'x', project: 5, machine: 'beta', states: ['idle', 'pending', 'working', 'idle'], include_nested: 'yes' });
-  assert.deepStrictEqual(f, { role: 'all', role_slug: '', project: '', machine: 'beta', states: ['working', 'idle'], include_nested: false });
+  assert.deepStrictEqual(f, { role: 'all', role_slug: '', project: '', stream: '', machine: 'beta', states: ['working', 'idle'], include_nested: false });
   assert.strictEqual(B.normalizeFilter({ role: 'roles', role_slug: 'reviewer' }).role_slug, 'reviewer');
 });
 

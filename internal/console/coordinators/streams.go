@@ -1,6 +1,7 @@
 package coordinators
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,7 @@ import (
 )
 
 // The owner's routes of a project's workstreams (work.md, "Owner routes"). {stream} is a stream's ID or its slug
-// within the project. Starting, adopting and releasing a stream's coordinator come with W3.
+// within the project. Starting, adopting and releasing a stream's coordinator are in stream_coordinators.go.
 const (
 	PathStreams = "/v1/projects/{project}/streams"
 	PathStream  = "/v1/projects/{project}/streams/{stream}"
@@ -34,8 +35,25 @@ type StreamView struct {
 	Lead               string           `json:"lead"`
 	CoordinatorLaneID  *string          `json:"coordinator_lane_id"`
 	CoordinatorAdopted bool             `json:"coordinator_adopted"`
-	CreatedAt          int64            `json:"created_at"`
-	UpdatedAt          int64            `json:"updated_at"`
+	// Address is coordinator:<project>/<stream> and Broadcast project:<project>/<stream> (messaging.md, "Addressing").
+	Address   string `json:"address"`
+	Broadcast string `json:"broadcast"`
+	// LiveCoordinator is the handle that answers Address now: the stream's live coordinator, else the project's; empty
+	// while neither is live. Sessions are the stream's live sessions, oldest first.
+	// State is the state of the coordinator session the stream names, ended once it ended; empty when it names none.
+	State           string              `json:"state"`
+	LiveCoordinator string              `json:"live_coordinator"`
+	Sessions        []StreamSessionView `json:"sessions"`
+	CreatedAt       int64               `json:"created_at"`
+	UpdatedAt       int64               `json:"updated_at"`
+}
+
+// StreamSessionView is one live session of a stream.
+type StreamSessionView struct {
+	LaneID string `json:"lane_id"`
+	Handle string `json:"handle"`
+	Role   string `json:"role"`
+	State  string `json:"state"`
 }
 
 // StreamScopeView is a stream's scope: its kind, and the tracker project's ID or the label.
@@ -50,15 +68,46 @@ type StreamNotesView struct {
 	Path string `json:"path"`
 }
 
-// streamView renders one stream.
-func streamView(s store.Stream) StreamView {
+// streamView renders one stream of the project p, with the project's live sessions.
+func streamView(p store.Project, s store.Stream, live []store.Session) StreamView {
 	v := StreamView{
+		Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Broadcast: protocol.StreamProjectAddress(p.Slug, s.Slug), Sessions: []StreamSessionView{},
 		ID: s.ID, ProjectID: s.ProjectID, Slug: s.Slug, Name: s.Name, Position: s.Position,
 		Scope: StreamScopeView{Kind: s.ScopeKind, Ref: deref(s.ScopeRef)}, Paths: nonNilStrings(s.Paths), MaxWorkers: s.MaxWorkers,
 		Lead: s.Lead, CoordinatorLaneID: s.CoordinatorLaneID, CoordinatorAdopted: s.CoordinatorAdopted, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 	if s.NotesRoot != nil && s.NotesPath != nil {
 		v.Notes = &StreamNotesView{Root: *s.NotesRoot, Path: *s.NotesPath}
+	}
+	// The coordinator that answers the stream's address: the one the stream names, else its own live coordinator, else
+	// the project's (messaging.md, "Addressing").
+	var own, project string
+	for _, session := range live {
+		if session.ProjectID == nil || *session.ProjectID != p.ID {
+			continue
+		}
+		coordinated := session.CoordinatedStream(p)
+		switch {
+		case s.CoordinatorLaneID != nil && session.LaneID == *s.CoordinatorLaneID:
+			v.LiveCoordinator = session.Handle
+		case session.StreamID != nil && *session.StreamID == s.ID:
+			v.Sessions = append(v.Sessions, StreamSessionView{LaneID: session.LaneID, Handle: session.Handle, Role: session.Role, State: session.State})
+			if coordinated == s.ID && own == "" {
+				own = session.Handle
+			}
+		}
+		if session.Role == store.RoleCoordinator && coordinated == "" && (project == "" || p.CoordinatorLaneID != nil && session.LaneID == *p.CoordinatorLaneID) {
+			project = session.Handle
+		}
+	}
+	v.LiveCoordinator = cmp.Or(v.LiveCoordinator, own, project)
+	if s.CoordinatorLaneID != nil {
+		v.State = store.StateEnded
+		for _, session := range live {
+			if session.LaneID == *s.CoordinatorLaneID {
+				v.State = session.State
+			}
+		}
 	}
 	return v
 }
@@ -74,8 +123,19 @@ func (m *Module) streamViews(ctx context.Context, projects []store.Project) (map
 	if err != nil {
 		return nil, err
 	}
+	if len(streams) == 0 {
+		return out, nil
+	}
+	live, err := m.st.ListSessions(ctx, store.SessionFilter{Live: true, Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]store.Project, len(projects))
+	for _, p := range projects {
+		byID[p.ID] = p
+	}
 	for _, s := range streams {
-		out[s.ProjectID] = append(out[s.ProjectID], streamView(s))
+		out[s.ProjectID] = append(out[s.ProjectID], streamView(byID[s.ProjectID], s, live))
 	}
 	return out, nil
 }
@@ -145,7 +205,11 @@ func (m *Module) writeStream(w http.ResponseWriter, r *http.Request, status int,
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, status, map[string]any{"stream": streamView(s)})
+	live, err := m.st.ListSessions(r.Context(), store.SessionFilter{Live: true, ProjectID: p.ID, Limit: 1000})
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, status, map[string]any{"stream": streamView(p, s, live)})
 	return nil
 }
 
@@ -298,4 +362,102 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// launchStream is the stream a coordinator's atc_launch goes into (coordinators.md, "Streams"), checked before the
+// limits, before an approval is made and before a launch is queued; the terminal's launch settles it again. A stream
+// the project does not have is 404 not_found. The project's coordinator launches into the stream it names, or none; a
+// stream's coordinator launches into its own, which an omitted stream means, and naming another is 403 forbidden.
+func (m *Module) launchStream(ctx context.Context, coordinator store.Session, p store.Project, named string) (string, error) {
+	own := coordinator.CoordinatedStream(p)
+	if named == "" {
+		return own, nil
+	}
+	s, err := m.st.FindStream(ctx, p.ID, named)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", protocol.NewError(protocol.CodeNotFound, "the project %s has no stream %s", p.Slug, named)
+	}
+	if err != nil {
+		return "", err
+	}
+	if own != "" && s.ID != own {
+		return "", protocol.NewError(protocol.CodeForbidden, "a stream's coordinator launches only into its own stream, not into %s", s.Slug)
+	}
+	return named, nil
+}
+
+// inReach refuses a stream's coordinator a session of another stream, or of none (coordinators.md, "Who may call a
+// tool"): the one check atc_stop, atc_relaunch, atc_command, atc_screen and atc_answer share, after their own. The
+// launch is the session the rule reads: the session itself, or the managed lane an observed session descends from.
+// The project's coordinator reaches every session its other rules allow.
+func inReach(coordinator store.Session, p store.Project, launch store.Session, tool string) error {
+	own := coordinator.CoordinatedStream(p)
+	if own == "" || launch.StreamID != nil && *launch.StreamID == own {
+		return nil
+	}
+	return protocol.NewError(protocol.CodeForbidden, "a stream's coordinator %s only the sessions of its own stream, and %s is not one of them", tool, launch.Handle)
+}
+
+// streamCap refuses a worker's launch into a stream whose max_workers its live managed workers reach, with
+// limit_reached naming the stream (coordinators.md, "Limits"); stream is its ID or slug. It reads the stream and the count on q, so that a
+// launch transaction reads them under its lock. A stream without a cap, and no stream, refuse nothing.
+func streamCap(ctx context.Context, q *store.Queries, p store.Project, stream string) error {
+	if stream == "" {
+		return nil
+	}
+	s, err := q.FindStream(ctx, p.ID, stream)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil // the launch refuses it as not_found
+	case err != nil:
+		return err
+	case s.MaxWorkers == nil:
+		return nil
+	}
+	workers, err := q.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, StreamID: s.ID, Role: store.RoleWorker, Kind: store.KindManaged, Live: true})
+	if err != nil {
+		return err
+	}
+	if workers >= *s.MaxWorkers {
+		return protocol.NewError(protocol.CodeLimitReached, "%s: %d workers of the stream %s are live, its limit is %d; stop a finished one or wait",
+			p.Slug, workers, s.Slug, *s.MaxWorkers)
+	}
+	return nil
+}
+
+// briefStreams are the project's streams as the coordinator's brief lists them.
+func briefStreams(ctx context.Context, q *store.Queries, p store.Project) ([]briefStream, error) {
+	streams, err := q.ListStreams(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]briefStream, 0, len(streams))
+	for _, s := range streams {
+		entry := briefStream{
+			Slug: s.Slug, Name: s.Name, ScopeKind: s.ScopeKind, ScopeRef: deref(s.ScopeRef), Lead: s.Lead,
+			Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Paths: s.Paths, MaxWorkers: s.MaxWorkers,
+		}
+		if s.NotesPath != nil && s.NotesRoot != nil {
+			entry.Notes = *s.NotesPath + " in " + *s.NotesRoot
+		}
+		if entry.Paths == nil {
+			entry.Paths = []string{}
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// nameStreamScopes names each tracker project stream's Linear project from the Work view's cache, when it has read
+// the project's items; a brief never waits on the tracker.
+func (m *Module) nameStreamScopes(p store.Project, streams []briefStream) {
+	if m.work == nil || p.TrackerKind != protocol.TrackerLinear || len(streams) == 0 {
+		return
+	}
+	names := m.work.CachedLinearProjects(p.ID, deref(p.TrackerRef), p.TrackerConfig)
+	for i := range streams {
+		if streams[i].ScopeKind == protocol.StreamScopeTrackerProject {
+			streams[i].ScopeName = names[streams[i].ScopeRef]
+		}
+	}
 }

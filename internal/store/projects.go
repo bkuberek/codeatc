@@ -584,8 +584,9 @@ func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID s
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		// A request that waits on another coordinator of the project goes to the owner (owner-requests.md).
-		if err := q.escalateForProject(ctx, projectID, laneID); err != nil {
+		// A request that waits on another coordinator of the project goes to the owner (owner-requests.md), unless it
+		// waits on a stream's coordinator.
+		if err := q.escalateForProjectCoordinator(ctx, projectID, laneID); err != nil {
 			return err
 		}
 		return q.emit(ctx, by, "project.updated", Subject{SubjectProject, projectID},

@@ -200,6 +200,10 @@ func (m *Module) directory(ctx context.Context) (protocol.Directory, error) {
 	if err != nil {
 		return protocol.Directory{}, err
 	}
+	// Only the directory lists streams, so a send does not read them.
+	if b.streams, err = m.st.ListStreams(ctx, liveProjectIDs(b)...); err != nil {
+		return protocol.Directory{}, err
+	}
 	d := b.directory()
 	lanes := make([]string, len(d.Sessions))
 	for i, s := range d.Sessions {

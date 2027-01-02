@@ -283,6 +283,11 @@
     updateStream: function (id, stream, patch) { return request('PATCH', streamPath(id, stream), patch); },
     removeStream: function (id, stream) { return request('DELETE', streamPath(id, stream)); },  // {"id"}
     skipTrackerProject: function (id, trackerProject) { return post('/v1/projects/' + enc(id) + '/stream-skip', { id: trackerProject }); }, // {"stream_skip"}
+    // A standing stream's coordinator (coordinators.md, "Streams"): start, adopt, release, and its brief for an adoption.
+    startStream: function (id, stream, body) { return post(streamPath(id, stream) + '/start', body || {}); }, // {"lane_id", "handle", ...}
+    adoptStream: function (id, stream, lane, brief) { return request('PUT', streamPath(id, stream) + '/session', { lane_id: lane, brief: brief || '' }); },
+    releaseStream: function (id, stream) { return request('DELETE', streamPath(id, stream) + '/session'); },
+    streamBrief: function (id, stream, lane) { return get(streamPath(id, stream) + '/brief' + (lane ? '?lane=' + enc(lane) : '')); }, // {"brief"}
     pauseProject: function (id) { return post('/v1/projects/' + enc(id) + '/pause'); },
     resumeProject: function (id) { return post('/v1/projects/' + enc(id) + '/resume'); },
     stopProjectWorkers: function (id) { return post('/v1/projects/' + enc(id) + '/stop-workers'); },

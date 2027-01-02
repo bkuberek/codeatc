@@ -259,7 +259,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		a.waiting = append(a.waiting, CommandWaitingReport{LaneID: string(ev.LaneID), CommandWaiting: *p})
 		return nil
 	case *protocol.UsageSubscription:
-		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email)
+		return tx.DetectSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email, ev.OccurredAt)
 	case *protocol.UsageSession:
 		return a.usageSession(ctx, tx, ev, p)
 	case *protocol.UsageWindow:
@@ -425,7 +425,7 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	if p.Provider != "" && p.Provider != s.Provider {
 		key, plan = "", ""
 	}
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, s.Provider, key, plan)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, s.Provider, key, plan, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
@@ -444,7 +444,7 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 // usageWindow records a subscription window reading. Within a minute of a stored reading of the same window, the
 // store replaces it with a newer reading and drops an older one; a drop is not a refusal.
 func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageWindow) error {
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
@@ -485,7 +485,7 @@ func (a *applier) applyRollup(ctx context.Context, tx *store.Tx, ev protocol.Eve
 		_, err := a.keep(ctx, tx, ev, ev.Data)
 		return err
 	}
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
