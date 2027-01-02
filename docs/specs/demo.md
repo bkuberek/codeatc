@@ -112,6 +112,8 @@ The director runs every session's script. It learns a lane's part from the answe
 
 Everything in the scenario is invented: the machines, the five projects (Harbor, Lumen, Tidewater, Quill and Meridian, each with a colour, repositories at `example/<name>`, and a tracker of Beads-shaped issues, task files (including a table ledger), or none), their folders and roles, the items, the prompts, and every line a pane shows.
 
+On the Projects list ([console-api.md, "The Projects list"](./console-api.md#the-projects-list)) the story gives every kind of card: Lumen's launch approval waits for the owner (the amber chip, border and Needs you), Quill is paused with a held launch, Meridian is manual with no tracker, Harbor and Tidewater work under their coordinators, and the 30 days of usage give each card a week of spend by provider.
+
 The demo makes them as the owner would: the projects, repositories, checkouts, folders, roles, worker caps and settings in the store before any session starts, the schedules through `POST /v1/schedules`, the coordinators through `POST /v1/projects/{project}/coordinator`, and the other sessions through `POST /v1/launches` with `override`. Then the sessions' scripts produce the rest through the product itself: messages and threads, `atc_progress` notes, an owner request with an HTML artifact that its coordinator escalates, a supervised coordinator's launch that waits for the owner's approval, a permission prompt that waits for input, and sessions that end.
 
 ### Live story

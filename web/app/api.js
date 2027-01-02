@@ -230,7 +230,7 @@
     usageWindows: function () { return get('/v1/usage/windows'); },
 
     // --- projects, approvals and switches (console-api.md, "Projects, approvals and switches") ---
-    projects: function () { return get('/v1/projects'); },                                  // {"projects": [...]}
+    projects: function (params) { return get('/v1/projects', params); },                    // {"projects": [...]}; {with: 'summary'} asks for each project's summary
     project: function (id) { return get('/v1/projects/' + enc(id)); },                      // {"project": ...}, with its repositories
     createProject: function (p) { return post('/v1/projects', p); },                        // {"project": ...}; p.repositories inline
     updateProject: function (id, patch) { return request('PATCH', '/v1/projects/' + enc(id), patch); }, // home_repository moves the home
