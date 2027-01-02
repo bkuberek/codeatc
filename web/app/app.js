@@ -14,7 +14,7 @@
   ];
   // The tabs of a phone, and the sections of its More menu.
   var TABS = [['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/inbox', 'Inbox', 'inbox'], ['#/approvals', 'Approvals', 'approvals']];
-  var MORE = [['#/machines', 'Machines', 'machines'], ['#/threads', 'Threads', 'threads'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'],
+  var MORE = [['#/machines', 'Machines', 'machines'], ['#/broadcasts', 'Broadcasts', 'broadcasts'], ['#/threads', 'Threads', 'threads'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'],
     ['#/switches', 'Switches', 'switches'], ['#/settings', 'Settings', 'settings']];
 
   // The routes, in the order they are tried. A view is called with the main element and the named parts of the path.
@@ -34,7 +34,8 @@
     { re: /^projects\/([^/]+)\/settings$/, nav: 'projects', title: 'Settings', up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
       view: function (el, m, q) { return root.LabProjects.settingsView(el, { id: m[1], query: q }); } },
     { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
-    { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
+    { re: /^inbox$/, nav: 'inbox', wide: true, view: function (el, m, q) { return root.LabInbox.inboxView(el, q); } },
+    { re: /^inbox\/([^/]+)$/, nav: 'inbox', wide: true, title: 'Conversation', up: '#/inbox', view: function (el, m) { return root.LabInbox.conversationView(el, { id: m[1] }); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
     { re: /^threads\/([^/]+)$/, nav: 'inbox', title: 'Thread', up: '#/threads', view: function (el, m) { return root.LabMessages.threadView(el, { id: m[1] }); } },
     { re: /^broadcasts$/, nav: 'inbox', title: 'Broadcasts', up: '#/inbox', view: function (el) { return root.LabBroadcast.listView(el); } },
@@ -189,6 +190,7 @@
       if (!e.detail || !e.detail.settings) return;
       settingSeq++;
       applyUnreadSetting(e.detail.settings);
+      refreshBadges(); // notices_in_inbox changes what the inbox counts
     });
     refreshBadges();
     Live.watch({ types: ['message.', 'approval.', 'request.', 'console.'], every: 60000 }, refreshBadges);

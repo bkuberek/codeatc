@@ -171,7 +171,21 @@ func (q *Queries) CountInboxUnread(ctx context.Context) (int, error) {
 	return n, mapErr(err)
 }
 
-// MarkInboxRead marks messages of the owner's inbox read: those the IDs name, or every unread one when all is
+// CountInboxBadge counts the unread messages of the owner's inbox that the Inbox shows: every one while the
+// notices_in_inbox setting is on, and all but the console's notices while it is off, which stay unread but uncounted
+// (messaging.md, "Owner inbox"). It is the Inbox tab's badge and the count a Web Push payload carries.
+func (q *Queries) CountInboxBadge(ctx context.Context) (int, error) {
+	s, err := q.GetSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = q.db.QueryRow(ctx, `SELECT count(*) FROM messages
+		WHERE to_lane_id IS NULL AND address = 'owner' AND read_at IS NULL AND ($1::boolean OR from_kind <> 'system')`, s.NoticesInInbox).Scan(&n)
+	return n, mapErr(err)
+}
+
+// MarkInboxRead) marks messages of the owner's inbox read: those the IDs name, or every unread one when all is
 // set. It returns how many it marked.
 func (q *Queries) MarkInboxRead(ctx context.Context, ids []string, all bool) (int64, error) {
 	if ids == nil {

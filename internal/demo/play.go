@@ -199,6 +199,21 @@ func (p *play) send(to, body, kind string) {
 	}
 }
 
+// sendOwner sends the owner a message with files (absolute paths atcd uploads), in the thread of replyTo when it
+// names a message, and answers the ID of the message it stored, or "" when the send was refused.
+func (p *play) sendOwner(body, replyTo string, files []string) string {
+	req := map[string]any{"to": "owner", "body": body, "kind": "notice", "id": protocol.NewULID(), "attach": files}
+	if replyTo != "" {
+		req["reply_to"] = replyTo
+	}
+	var reply protocol.SendReply
+	if err := p.call(actor.CallSend, req, &reply); err != nil || len(reply.Messages) == 0 {
+		p.d.log.Debug("demo: a send to the owner was refused", "lane", p.l.id, "error", err)
+		return ""
+	}
+	return reply.Messages[0].ID
+}
+
 // exit ends the session's process.
 func (p *play) exit(text string) { p.show(actor.Step{Op: actor.OpExit, Text: text}) }
 

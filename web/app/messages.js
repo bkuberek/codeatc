@@ -1,9 +1,9 @@
-// The owner's inbox and the threads (messaging.md, "Owner inbox"; console-api.md, "Messages"). Message bodies are text
-// that an agent wrote: they go into the page as text, with their line breaks kept by the style, never as markup. The
-// files of a message are shown by files.js, the component that request cards use too. A message that waits for the
-// owner can be marked answered (the owner answered elsewhere) or dismissed, and the inbox selects several to mark them
-// or to answer one session's messages with one message. The message of an open owner request is none of that: its
-// card on the Approvals page answers it, and the message links there ("Answer in Approvals").
+// The threads and the parts of messaging the Inbox (inbox.js) shares: the dialogs, the attachments picker, and the
+// message card of a thread (messaging.md, "Owner inbox"; console-api.md, "Messages"). Message bodies are text that an
+// agent wrote: they go into the page as text, with their line breaks kept by the style, never as markup. The files of
+// a message are shown by files.js, the component that request cards use too. A message that waits for the owner can
+// be marked answered (the owner answered elsewhere) or dismissed. The message of an open owner request is none of
+// that: its card on the Approvals page answers it, and the message links there ("Answer in Approvals").
 (function (root) {
   'use strict';
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, Sel = root.LabSelection;
@@ -85,6 +85,11 @@
 
     return {
       node: node,
+      // list, inputs and pick serve a compact form (the Inbox's composer): the chosen files, the hidden inputs, and
+      // a press of its own attach button.
+      list: list,
+      inputs: function () { return h('span', { class: 'hidden' }, photo, any); },
+      pick: function () { any.click(); },
       files: function () { return files.slice(); },
       clear: function () { files = []; draw(); },
       mount: function (form) {
@@ -329,142 +334,6 @@
     return h('div', { class: 'toolbar' }, project, lane, h('label', { class: 'toggle' }, unread, ' Unread only'));
   }
 
-  // --- the inbox ---
-
-  // inboxView is the owner's inbox. Its messages that wait for the owner have a box that selects them; a bar at the
-  // foot of the screen (above the tab bar on a phone) then marks them answered, dismisses them, or answers them with
-  // one message when one session sent them all. A refresh keeps the selection of what is still shown and waits.
-  function inboxView(host, query) {
-    var KEY = 'lab.inbox.filter';
-    var filter = filterOf(query, KEY);
-    var waiting = false;
-    var list = h('div'), more = h('div', { class: 'btn-row' });
-    var bar = h('div', { class: 'select-bar hidden', role: 'region', 'aria-label': 'Selected messages' });
-    var title = h('h1', { text: 'Inbox' });
-    var loaded = [], next = '', reads = Sel.reads();
-    var fresh = {}; // what was unread when this view first showed it
-    var selected = {}; // the IDs of the selected messages
-    // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
-    // did not change: a dismiss replaces one card, and the rest of the page stays where it is.
-    var cards = {};
-    var selection = {
-      has: function (id) { return !!selected[id]; },
-      // A box changes its card in place, so the card drawn before no longer matches what it was drawn from: forget it,
-      // and the next redraw (Clear, a refresh) draws it again from the selection.
-      set: function (id, on) { if (on) selected[id] = true; else delete selected[id]; if (cards[id]) cards[id].sig = ''; drawBar(); },
-    };
-    host.appendChild(h('div', { class: 'page-head' }, title,
-      h('div', { class: 'btn-row wrap' },
-        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', onchange: function (e) { waiting = e.target.checked; draw(); markShown(); } }), ' Only what waits for me'),
-        UI.link('#/broadcasts', 'Broadcasts', 'btn'),
-        h('button', { class: 'btn', type: 'button', text: 'Mark all read', onclick: function () { UI.run(API.markRead(null, true)).then(read).then(load); } }),
-        h('button', { class: 'btn primary', type: 'button', text: 'New message', onclick: function () { composeDialog().then(function (r) { if (r) load(); }); } }))));
-    // A new filter starts again at the first page; a refresh keeps every page loaded.
-    host.appendChild(filterBar(filter, function () { keepFilter(KEY, 'inbox', filter); reads.reset(); loaded = []; load(); }));
-    host.appendChild(list);
-    host.appendChild(more);
-    host.appendChild(bar);
-    keepFilter(KEY, 'inbox', filter);
-
-    var PAGE = 50, MOST = 1000; // a page, and the most the route answers at once (console-api.md, GET /v1/inbox)
-    function params(cursor, limit) { return Object.assign({ limit: limit || PAGE, cursor: cursor || '' }, filter); }
-    function read() { root.dispatchEvent(new root.Event('atc:inbox-read')); }
-
-    // markShown marks what the view shows read, and only that: under "Only what waits for me" a message the view hides
-    // stays unread until the owner turns the filter off and sees it. Under "Unread only" it marks nothing, or the list
-    // would empty itself on the next refresh: the button "Mark all read" is the way there.
-    function markShown() {
-      var ids = shown().filter(function (m) { return m.unread; }).map(function (m) { fresh[m.id] = true; return m.id; });
-      if (!ids.length || filter.unread) return;
-      API.markRead(ids).then(read, function () { /* stays unread, and is tried again on the next refresh */ });
-    }
-
-    function shown() { return loaded.filter(function (m) { return !waiting || m.needs_answer; }); }
-
-    function cardFor(m) {
-      var rendered = Object.assign({}, m, { unread: !!(m.unread || fresh[m.id]) });
-      var sig = JSON.stringify(rendered) + '|' + !!selected[m.id];
-      var had = cards[m.id];
-      if (had && had.sig === sig) {
-        // A kept card's age still moves on: only its text changes, so focus and open details stay.
-        var age = had.node.querySelector('.msg-age');
-        if (age) age.textContent = ' · ' + U.ago(m.created_at) + ' ago';
-        return had.node;
-      }
-      var node = messageCard(m, load, { fresh: fresh, selection: selection });
-      cards[m.id] = { sig: sig, node: node };
-      return node;
-    }
-
-    // draw redraws the list in place, keeping the cards that did not change; the page's scroll, open details and
-    // focus come back once it is refilled, so a dismiss, a mark or a live refresh does not throw the owner back to
-    // the top.
-    function draw(r) {
-      var restore = UI.captureState(host);
-      if (r) title.textContent = 'Inbox' + (r.unread ? ' (' + r.unread + ' new)' : '') + (r.awaiting ? ' · ' + r.awaiting + ' waiting' : '');
-      U.clear(more);
-      var messages = shown();
-      selected = Sel.prune(selected, messages);
-      var keep = {};
-      var nodes = messages.map(function (m) { keep[m.id] = true; return cardFor(m); });
-      Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
-      if (!messages.length) nodes = [h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' })];
-      root.LabPlace.placeChildren(list, nodes);
-      if (next) more.appendChild(h('button', { class: 'btn', type: 'button', text: 'Older messages', onclick: loadMore }));
-      drawBar();
-      restore();
-    }
-
-    // drawBar shows what the selection can do. The answer needs one session that can still be answered; marking and
-    // dismissing take any selection.
-    function drawBar() {
-      var s = Sel.summary(selected, shown());
-      U.clear(bar);
-      bar.classList.toggle('hidden', !s.count);
-      if (!s.count) return;
-      bar.appendChild(h('span', { class: 'select-count', text: s.count + ' selected' + (s.sender ? ' from ' + party(s.sender) : '') }));
-      bar.appendChild(h('button', { class: 'btn small select-clear', type: 'button', text: 'Clear', onclick: function () { selected = {}; draw(); } }));
-      bar.appendChild(h('div', { class: 'btn-row wrap' },
-        h('button', { class: 'btn small primary', type: 'button', text: 'Answer together', disabled: !s.canAnswer, title: s.why || null,
-          onclick: function () { answerDialog(s.messages).then(function (res) { if (res) { s.ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } }); } }),
-        h('button', { class: 'btn small', type: 'button', text: 'Mark answered', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'answered'); } }),
-        h('button', { class: 'btn small', type: 'button', text: 'Dismiss', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'dismissed'); } })));
-      if (s.why) bar.appendChild(h('p', { class: 'help', text: s.why }));
-    }
-
-    function closeSelected(ids, as) {
-      mark(ids, as).then(function (ok) { if (ok) { ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } });
-    }
-
-    // load reads the inbox again, as many messages as the view has loaded (the older pages too), so a live refresh
-    // neither shrinks the list to its first page nor drops what is selected on the pages after it.
-    // Reads run one at a time (LabSelection.reads), so a live refresh and "Older messages" never drop each other.
-    function load() {
-      return reads.refresh(function () {
-        return API.inbox(params('', Sel.refreshLimit(loaded.length, PAGE, MOST))).then(function (r) {
-          loaded = r.messages || [];
-          next = r.next || '';
-          draw(r);
-          markShown();
-        }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e)); });
-      });
-    }
-    function loadMore() {
-      return reads.more(function (current) {
-        if (!next) return;
-        return API.inbox(params(next)).then(function (r) {
-          if (!current()) return;
-          loaded = loaded.concat(r.messages || []);
-          next = r.next || '';
-          draw(r);
-          markShown();
-        }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
-      });
-    }
-    load();
-    return Live.watch({ types: ['message.'], every: 30000 }, load);
-  }
-
   // --- threads ---
 
   // threadList is a table of threads that a filter keeps ({project, lane, unread}), newest change first, with a
@@ -559,8 +428,9 @@
   }
 
   root.LabMessages = {
-    inboxView: inboxView, threadsView: threadsView, threadView: threadView, threadsPanel: threadsPanel,
+    threadsView: threadsView, threadView: threadView, threadsPanel: threadsPanel,
     attachPicker: attachPicker, attachField: attachField, sendWith: sendWith, uploadAll: uploadAll, replyDialog: replyDialog,
     stateBadge: stateBadge, party: party,
+    composeDialog: composeDialog, answerDialog: answerDialog, noticeReplyNodes: noticeReplyNodes, messageCard: messageCard,
   };
 })(window);

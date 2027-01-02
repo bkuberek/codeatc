@@ -414,7 +414,7 @@ func (m *Module) getInbox(w http.ResponseWriter, r *http.Request, _ console.Owne
 	if err != nil {
 		return err
 	}
-	unread, err := m.st.CountInboxUnread(r.Context())
+	unread, err := m.st.CountInboxBadge(r.Context())
 	if err != nil {
 		return err
 	}
@@ -451,7 +451,7 @@ func (m *Module) postInboxRead(w http.ResponseWriter, r *http.Request, _ console
 	if err != nil {
 		return err
 	}
-	unread, err := m.st.CountInboxUnread(r.Context())
+	unread, err := m.st.CountInboxBadge(r.Context())
 	if err != nil {
 		return err
 	}

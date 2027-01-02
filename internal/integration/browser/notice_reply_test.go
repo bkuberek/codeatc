@@ -166,21 +166,26 @@ func TestANoticeOfTheConsoleTakesAReplyInTheInbox(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+					// The notices fold into the digest at the end of the Inbox's list, which opens in place.
+					wait(`!!document.querySelector('.ib-digest-head')`)
+					if err := chromedp.Do(ctx, clickButton(`.ib-digest-head`)); err != nil {
+						t.Fatal(err)
+					}
 					card := func(id string) string {
-						return `[...document.querySelectorAll('article.message')].find(c=>c.querySelector('a[href="#/threads/` + id + `"]'))`
+						return `document.querySelector('li.ib-notice[data-message="` + id + `"]')`
 					}
 					ended, limit := card(w.ended.ID), card(w.limit.ID)
-					wait(ended + `?.querySelector('footer button[aria-label="Reply"]:not([disabled])') && ` + limit + `?.querySelector('footer button[aria-label="Reply"][disabled]')`)
+					wait(ended + `?.querySelector('button[aria-label="Reply"]:not([disabled])') && ` + limit + `?.querySelector('button[aria-label="Reply"][disabled]')`)
 					title := "Reply to " + label
 					if note != "" {
 						title += ". " + strings.TrimSpace(note)
 					}
-					wait(ended + `.querySelector('footer button[aria-label="Reply"]').title === ` + jsQuoted(title))
+					wait(ended + `.querySelector('button[aria-label="Reply"]').title === ` + jsQuoted(title))
 					// The reason of a notice that takes no reply is text in view, not only a title a phone cannot show.
-					wait(`(()=>{const c=` + limit + `, why=c.querySelector('footer .no-reply'); if(!why) return false; c.scrollIntoView({block:'center',behavior:'instant'});
+					wait(`(()=>{const c=` + limit + `, why=c.querySelector('.no-reply'); if(!why) return false; c.scrollIntoView({block:'center',behavior:'instant'});
 					const r=why.getBoundingClientRect(); return why.textContent==='No session is linked to this notice, so a reply has nowhere to go.' &&
 					r.height>0 && r.left>=0 && r.right<=innerWidth && getComputedStyle(why).visibility==='visible' &&
-					c.querySelector('footer button[aria-label="Reply"]').getAttribute('aria-describedby')===why.id && document.documentElement.scrollWidth<=innerWidth})()`)
+					c.querySelector('button[aria-label="Reply"]').getAttribute('aria-describedby')===why.id && document.documentElement.scrollWidth<=innerWidth})()`)
 					// Render the same notice in a thread beside the inbox: each disabled Reply has its own description ID.
 					eval(`window.extraNotice=document.createElement('div'); document.body.appendChild(window.extraNotice); window.stopExtraNotice=LabMessages.threadView(window.extraNotice,{id:'` + w.limit.ThreadID + `'})`)
 					wait(`(()=>{const reasons=[...document.querySelectorAll('.no-reply')];return reasons.length===2 && new Set(reasons.map(n=>n.id)).size===2 && reasons.every(n=>n.parentElement.querySelector('button[aria-label="Reply"]').getAttribute('aria-describedby')===n.id)})()`)
@@ -188,7 +193,7 @@ func TestANoticeOfTheConsoleTakesAReplyInTheInbox(t *testing.T) {
 					eval(ended + `.scrollIntoView({block:'center',behavior:'instant'})`)
 					shot("inbox")
 
-					if err := chromedp.Do(ctx, clickButton(`article.message:has(a[href="#/threads/`+w.ended.ID+`"]) footer button[aria-label="Reply"]`)); err != nil {
+					if err := chromedp.Do(ctx, clickButton(`li.ib-notice[data-message="`+w.ended.ID+`"] button[aria-label="Reply"]`)); err != nil {
 						t.Fatal(err)
 					}
 					wait(`(()=>{const d=document.querySelector('dialog.modal[open]'); return !!d && d.querySelector('h2').textContent===` + jsQuoted("Reply to "+label) + ` &&
@@ -203,7 +208,7 @@ func TestANoticeOfTheConsoleTakesAReplyInTheInbox(t *testing.T) {
 					}
 					wait(`!document.querySelector('dialog.modal[open]') && [...document.querySelectorAll('.toast')].some(n=>n.textContent===` + jsQuoted("Reply sent to "+label+".") + `)`)
 					// The replied notice shows the owner's text, not the quote of itself, and still takes a reply.
-					wait(ended + `?.querySelector('p.note')?.textContent==='Reply: Pick up its worktree and finish the branch.' && !!` + ended + `.querySelector('footer button[aria-label="Reply"]:not([disabled])')`)
+					wait(ended + `?.querySelector('.help')?.textContent==='Reply: Pick up its worktree and finish the branch.' && !!` + ended + `.querySelector('button[aria-label="Reply"]:not([disabled])')`)
 
 					thread, err := w.st.ListThread(t.Context(), w.ended.ThreadID)
 					if err != nil || len(thread) != 2 {
