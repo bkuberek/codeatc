@@ -668,6 +668,7 @@ func TestTheProjectViewListsTheCheckouts(t *testing.T) {
 // A supervised project's launch waits for the owner, who approves it from the inbox; the coordinator is told.
 func TestSupervisedLaunchWaitsForApproval(t *testing.T) {
 	r := newRig(t)
+	r.approvalsInInbox(true)
 	alpha, _ := r.machine("alpha"), r.machine("beta")
 	p := r.project(map[string]any{"slug": "vega", "name": "Vega", "repositories": []map[string]any{{"repo_url": "https://github.com/example/vega"}}, "autonomy": "supervised"})
 	coord := r.coordinator(alpha, p.ID)

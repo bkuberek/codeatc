@@ -808,7 +808,7 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	t.Helper()
 	read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); return ''; })()`)
 	waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && !document.querySelector('.radar-panel').hidden`)
-	read(`window.__ownerWant = null; Promise.all([LabAPI.inbox(1), LabAPI.approvals('pending')]).then((r) => { window.__ownerWant = {awaiting: r[0].awaiting || 0, approvals: (r[1].approvals || []).length, rows: LabRadar.inboxRows(r[0].awaiting || 0, (r[1].approvals || []).length)}; }); ''`)
+	read(`window.__ownerWant = null; Promise.all([LabAPI.inbox(1), LabAPI.approvals('pending'), LabAPI.requests({limit: 1})]).then((r) => { window.__ownerWant = {awaiting: r[0].awaiting || 0, approvals: (r[1].approvals || []).length, requests: r[2].at_owner || 0, rows: LabRadar.inboxRows(r[0].awaiting || 0, (r[1].approvals || []).length, r[2].at_owner || 0)}; }); ''`)
 	waitFor(`window.__ownerWant !== null`)
 	if got := read(`String(window.__ownerWant.rows.length)`); got == "0" {
 		t.Fatalf("the world has no message or launch waiting for the owner: %s", read(`JSON.stringify(window.__ownerWant)`))
@@ -862,8 +862,8 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	read(`__browserClick(window.__attn), ''`)
 	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && ` + attentionControlIs("shown") + ` && window.__details.getAttribute('aria-label') === 'Details' &&
 		window.__details.getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('.radar-attention > .radar-attention-item')`)
-	// A request the owner has not answered adds to the inbox's count: the Inbox row keeps its node and its text node and says so.
-	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=inbox]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)
+	// A request the owner has not answered adds to the count of the requests row: it keeps its node and its text node and says so.
+	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=requests]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)
 	live, err := w.st.ListSessions(t.Context(), store.SessionFilter{Live: true})
 	if err != nil || len(live) == 0 {
 		t.Fatalf("the live sessions = %v, %v", live, err)
@@ -872,5 +872,5 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 		Kind: protocol.RequestApproval, Question: "Does the example look right?", Options: []string{"Yes", "No"}, ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(`(() => { const n = document.querySelector('.radar-attention-owner[data-owner=inbox]'); return n === window.__inbox && n.querySelector('.radar-attention-name') === window.__inboxName && window.__inboxName.textContent !== window.__inboxText && /^[0-9]+ messages wait for your answer$/.test(window.__inboxName.textContent); })()`)
+	waitFor(`(() => { const n = document.querySelector('.radar-attention-owner[data-owner=requests]'); return n === window.__inbox && n.querySelector('.radar-attention-name') === window.__inboxName && window.__inboxName.textContent !== window.__inboxText && /^[0-9]+ requests wait for your answer$/.test(window.__inboxName.textContent); })()`)
 }

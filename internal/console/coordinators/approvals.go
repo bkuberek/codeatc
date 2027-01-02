@@ -27,6 +27,7 @@ type approvalRequest struct {
 	MachineName       string `json:"machine_name"`
 	ProjectID         string `json:"project_id"`
 	CoordinatorLaneID string `json:"coordinator_lane_id"`
+	InheritedStream   string `json:"inherited_stream,omitempty"`
 }
 
 // promptExcerpt bounds how much of an opening prompt the approval's inbox message quotes.
@@ -43,9 +44,14 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	inheritedStream := ""
+	if stream != nil && in.Stream == "" {
+		inheritedStream = stream.Name
+	}
 	raw, err := json.Marshal(approvalRequest{
-		QueuedRequest: queuedRequest,
-		LabLaunch:     in, MachineID: target.ID, MachineName: target.Name, ProjectID: p.ID, CoordinatorLaneID: lane.LaneID,
+		InheritedStream: inheritedStream,
+		QueuedRequest:   queuedRequest,
+		LabLaunch:       in, MachineID: target.ID, MachineName: target.Name, ProjectID: p.ID, CoordinatorLaneID: lane.LaneID,
 	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -60,15 +66,7 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 		if err != nil || !created {
 			return err
 		}
-		seq, err := tx.NextSenderSeq(ctx, store.FromSession, lane.LaneID)
-		if err != nil {
-			return err
-		}
-		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
-			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: redactedBody(approvalText(p, target, a, in, stream) + queueApprovalText(in)),
-		})
-		return err
+		return writeInboxCopy(ctx, tx, a, lane, redactedBody(approvalText(p, target, a, in, stream)+queueApprovalText(in)))
 	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -138,7 +136,7 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 
 // approvalStream is the stream of a launch the owner is asked to approve: the one it names, which the stored request
 // then names by its slug, never its ID, since a slug never changes and the approval card and the inbox show it; or, for
-// a role launch that serves a lane, that lane's, which the launch inherits and only the inbox text names. nil for none.
+// a role launch that serves a lane, that lane's, which the launch inherits and the stored request names separately. nil for none.
 func (m *Module) approvalStream(ctx context.Context, p store.Project, in protocol.LabLaunch) (protocol.LabLaunch, *store.Stream, error) {
 	id := ""
 	switch {
@@ -458,15 +456,27 @@ func (m *Module) settleNotices(ctx context.Context) {
 		}
 		return
 	}
+	if m.noticesRead != nil {
+		m.noticesRead()
+	}
 	for _, a := range approvals {
 		outcome := outcomeText(a)
-		if _, _, err := m.st.TransitionMessage(ctx, a.ID, store.MsgReplied, store.Transition{Reply: outcome, Actor: store.SystemActor}); err != nil {
+		// An approval has an inbox message only when approvals_in_inbox was on when it was asked, or it was settled
+		// as hidden already: a message that is missing or moved is no reason to hold the coordinator's notice back.
+		if _, _, err := m.st.TransitionMessage(ctx, a.ID, store.MsgReplied, store.Transition{Reply: outcome, Actor: store.SystemActor}); err != nil && !errors.Is(err, store.ErrNotFound) {
 			if ctx.Err() == nil {
 				m.log.Warn("an approval's inbox message could not be answered", "approval", a.ID, "error", err)
 			}
 			continue
 		}
-		if a.RequestedByLaneID == nil {
+		noticed, err := m.st.MarkApprovalNoticed(ctx, a.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				m.log.Warn("an approval's notice could not be recorded", "approval", a.ID, "error", err)
+			}
+			continue
+		}
+		if !noticed || a.RequestedByLaneID == nil {
 			continue
 		}
 		coordinator, err := m.st.GetSession(ctx, *a.RequestedByLaneID)
@@ -524,6 +534,25 @@ func queueApprovalText(in protocol.LabLaunch) string {
 	}
 	ttl, _ := protocol.QueueTTL(true, in.TTL)
 	return fmt.Sprintf("\n\nIf approved while capacity or limits block it, queue this launch for up to %s. The wait starts after approval.", ttl)
+}
+
+// writeInboxCopy puts the message that asks the owner to decide an approval in the owner's inbox, with the approval's
+// ID, when the approvals_in_inbox setting is on. With it off the approval shows on the Approvals page alone
+// (owner-requests.md, "Where an approval shows").
+func writeInboxCopy(ctx context.Context, tx *store.Tx, a store.Approval, lane store.Session, body string) error {
+	on, err := tx.ApprovalsInInboxNow(ctx)
+	if err != nil || !on {
+		return err
+	}
+	seq, err := tx.NextSenderSeq(ctx, store.FromSession, lane.LaneID)
+	if err != nil {
+		return err
+	}
+	_, _, err = tx.CreateMessage(ctx, store.NewMessage{
+		ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
+		Kind: store.MsgInstruction, Body: body,
+	})
+	return err
 }
 
 // redactedBody is the body of an approval's inbox message as it is stored: a message of the coordinator's session
