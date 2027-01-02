@@ -2,8 +2,8 @@
 // whether it is healthy, whether it needs the owner, whether work moves and what it costs, with the filters All, Needs
 // you, Working and Paused, a search, Refresh work and New project. The first half is the logic that node tests (the
 // model of a project's card from the console's reads); the second half draws it. read() is the one place the list's
-// data comes from: it takes GET /v1/projects?with=summary's per-project summary when the console sends one (slice P4),
-// and otherwise reads the waiting counts and the week's spend route by route.
+// data comes from: GET /v1/projects?with=summary's per-project summary (slice P4), which carries the exact waiting
+// counts, the week's spend and the work, and GET /v1/sessions?live=1.
 (function (root) {
   'use strict';
 
@@ -13,7 +13,6 @@
     ['blocked', 'blocked'], ['done', 'done']];
   var FILTERS = [['all', 'All'], ['needs', 'Needs you'], ['working', 'Working'], ['paused', 'Paused']];
   var FILTER_KEY = 'lab-ui-projects-filter';
-  var DAY = 86400000;
   // MARKS is the most session marks and free places a card draws; the count beside them says the rest.
   var MARKS = 10;
 
@@ -53,27 +52,7 @@
     return t;
   }
 
-  // spendFromStats is the week of a project's stats answer (GET /v1/stats/projects/{id}?range=7d) as the card draws
-  // it: the total and seven days, oldest first, each with its API-equivalent estimate by provider.
-  function spendFromStats(stats) {
-    if (!stats || !stats.usage) return null;
-    var step = stats.step_ms || DAY, from = stats.from || 0;
-    var days = [];
-    for (var i = 0; i < 7; i++) days.push({ day: from + i * step, by_provider: {} });
-    (stats.usage.cost || []).forEach(function (series) {
-      (series.points || []).forEach(function (pt) {
-        var at = Math.round((pt[0] - from) / step);
-        if (at < 0 || at > 6 || pt[1] === undefined) return;
-        // A null is usage with no estimate: kept as null, so the card says "no estimate" rather than $0.
-        var was = days[at].by_provider[series.key];
-        days[at].by_provider[series.key] = pt[1] === null ? (was === undefined ? null : was) : (was || 0) + pt[1];
-      });
-    });
-    var week = stats.usage.totals && stats.usage.totals.cost_usd;
-    if (week === undefined) week = null;
-    return { week: weekOf(week, days), days: days };
-  }
-  // spendFromSummary is the same from a project's summary (slice P4): {week_usd, days: [{day, by_provider}]}.
+  // spendFromSummary is a project summary's week (slice P4): {week_usd, days: [{day, by_provider}]}, as the card draws it.
   function spendFromSummary(spend) {
     if (!spend) return null;
     var days = (spend.days || []).slice(-7).map(function (d) { return { day: d.day, by_provider: d.by_provider || {} }; });
@@ -95,35 +74,22 @@
     return t;
   }
 
-  // entry is the model of one project's card. reads holds the fleet-wide reads (sessions, approvals, requests, launch
-  // queue, work summaries) and per-project ones (stats, inbox) by project ID; a project's summary, when the console sent
-  // one, replaces the per-project reads.
+  // entry is the model of one project's card. reads holds the live sessions; what waits, the week's spend and the Work
+  // line come from the project's summary (slice P4), which counts exactly, whatever the size of the inbox. A project
+  // without a summary (the console always sends one) has its card without those parts, never guessed numbers.
   function entry(p, reads) {
     var sessions = (reads.sessions || []).filter(function (s) { return s.project_id === p.id; });
     var coordinator = p.coordinator_lane_id ? sessions.filter(function (s) { return s.lane_id === p.coordinator_lane_id; })[0] || null : null;
     var workers = sessions.filter(function (s) { return s.role === 'worker'; });
     var summary = p.summary || null;
-    var waiting;
-    if (summary && summary.waiting) {
-      waiting = { requests: summary.waiting.requests || 0, threads: summary.waiting.threads || 0, launches: summary.waiting.launch_approvals || 0, held: summary.waiting.held_launches || 0 };
-    } else {
-      var inbox = (reads.inbox || {})[p.id] || [];
-      waiting = {
-        requests: (reads.requests || []).filter(function (r) { return r.project_id === p.id && r.state === 'at_owner'; }).length,
-        // A conversation waits on the owner while a coordinator's instruction in the inbox has no answer; a request's
-        // message is counted with the request, and an approval's with the approval.
-        threads: inbox.filter(function (m) { return m.needs_answer && !m.request_id && !m.approval_pending; }).length,
-        launches: (reads.approvals || []).filter(function (a) { return a.project_id === p.id; }).length,
-        held: (reads.queue || []).filter(function (q) { return q.project_id === p.id; }).length,
-      };
-    }
-    // The Work line: the summary's stored row (null before the first read), else GET /v1/work/summaries's.
-    var row = summary && summary.work !== undefined ? summary.work : (reads.summaries || []).filter(function (w) { return w.project_id === p.id; })[0] || null;
-    var spend = summary && summary.spend ? spendFromSummary(summary.spend) : spendFromStats((reads.stats || {})[p.id]);
+    var w = (summary && summary.waiting) || {};
+    var waiting = { requests: w.requests || 0, threads: w.threads || 0, launches: w.launch_approvals || 0, held: w.held_launches || 0 };
+    // The Work line: the summary's stored row (null before the first read).
+    var row = summary && summary.work ? summary.work : null;
     return {
       project: p, sessions: sessions, coordinator: coordinator, workers: workers, waiting: waiting,
       waits: waiting.requests + waiting.threads + waiting.launches,
-      work: row, counts: workCounts(row), spend: spend,
+      work: row, counts: workCounts(row), spend: summary && summary.spend ? spendFromSummary(summary.spend) : null,
       lastActivity: sessions.reduce(function (a, s) { return Math.max(a, s.last_activity_at || 0); }, 0),
     };
   }
@@ -157,11 +123,13 @@
     entries.forEach(function (e) { busy += e.sessions.filter(function (s) { return stateTone(s) === 'work'; }).length; waits += e.waits; });
     return { text: plural(entries.length, 'project') + ' · ' + plural(busy, 'session') + ' working', waits: waits ? waitsText(waits) : '' };
   }
-  // alert is the chip at the card's top right: what waits on the owner (a link to the tab that answers it), else the
-  // held launches, else a missing coordinator.
+  // alert is the chip at the card's top right: what waits on the owner (a link to the page that answers it), else the
+  // held launches, else a missing coordinator. Until the project page has its Approvals and Inbox tabs (slices P1 and
+  // 0016's S4) the chip opens the console's Approvals page for requests and launch approvals (it has no project filter)
+  // and the Inbox filtered to the project for conversations.
   function alert(e) {
     var base = '#/projects/' + encodeURIComponent(e.project.id);
-    if (e.waits) return { kind: 'waits', text: waitsText(e.waits), href: base + '?tab=' + (e.waiting.requests || e.waiting.launches ? 'approvals' : 'inbox') };
+    if (e.waits) return { kind: 'waits', text: waitsText(e.waits), href: e.waiting.requests || e.waiting.launches ? '#/approvals' : '#/inbox?project=' + encodeURIComponent(e.project.slug) };
     if (e.waiting.held) return { kind: 'queued', text: plural(e.waiting.held, 'launch', 'launches') + ' queued', href: base };
     if (needsCoordinator(e)) return { kind: 'queued', text: 'No coordinator', href: base };
     return null;
@@ -188,7 +156,7 @@
   var X = {
     AUTONOMY: AUTONOMY, WORK_ORDER: WORK_ORDER, FILTERS: FILTERS, FILTER_KEY: FILTER_KEY,
     plural: plural, money: money, stateTone: stateTone, workCounts: workCounts, workTotal: workTotal,
-    spendFromStats: spendFromStats, spendFromSummary: spendFromSummary, dayTotal: dayTotal, unestimated: unestimated,
+    spendFromSummary: spendFromSummary, dayTotal: dayTotal, unestimated: unestimated,
     entry: entry, needsYou: needsYou, working: working, groups: groups, shown: shown, lede: lede, alert: alert, activity: activity, crew: crew,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -199,34 +167,12 @@
   var h = U.h;
   var SVG = 'http://www.w3.org/2000/svg';
 
-  // read is the list's data: the projects and the fleet-wide reads, then per project what its summary does not carry.
-  // With slice P4's summary it is one read of the projects and the fleet-wide ones; without it, a stats read per
-  // project for the week's spend, and, while a coordinator's instruction waits in the inbox, an inbox read per project.
-  function read(opts) {
-    var none = function () { return []; };
-    var sessions = API.sessions({ live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }, none);
-    return API.projects({ with: 'summary' }).then(function (r) {
-      var projects = (r.projects || []).filter(function (p) { return !p.archived_at; });
-      var summed = projects.length > 0 && projects.every(function (p) { return p.summary; });
-      var zero = function () { return summed ? Promise.resolve([]) : null; };
-      return Promise.all([
-        projects, sessions,
-        zero() || API.approvals('pending').then(function (x) { return x.approvals || []; }, none),
-        zero() || API.requests({ state: 'at_owner', limit: 1000 }).then(function (x) { return x.requests || []; }, none),
-        zero() || API.launchQueue({}).then(function (x) { return x.entries || []; }, none),
-        zero() || API.workSummaries().then(function (x) { return x.summaries || []; }, none),
-        summed ? 0 : API.inbox({ limit: 1 }).then(function (x) { return x.awaiting || 0; }, function () { return 0; }),
-      ]);
-    }).then(function (r) {
-      var projects = r[0];
-      var reads = { sessions: r[1], approvals: r[2], requests: r[3], queue: r[4], summaries: r[5], stats: {}, inbox: {} };
-      var plain = projects.filter(function (p) { return !p.summary; });
-      return Promise.all(plain.map(function (p) {
-        return Promise.all([
-          opts.spend ? API.projectStats(p.id, '7d').catch(function () { return null; }) : null,
-          r[6] ? API.inbox({ project: p.id, limit: 100 }).then(function (x) { return x.messages || []; }, none) : [],
-        ]).then(function (both) { reads.stats[p.id] = both[0]; reads.inbox[p.id] = both[1]; });
-      })).then(function () { return { entries: projects.map(function (p) { return entry(p, reads); }), now: Date.now() }; });
+  // read is the list's data: one read of the projects with their summaries and one of the live sessions.
+  function read() {
+    var sessions = API.sessions({ live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }, function () { return []; });
+    return Promise.all([API.projects({ with: 'summary' }), sessions]).then(function (r) {
+      var projects = (r[0].projects || []).filter(function (p) { return !p.archived_at; });
+      return { entries: projects.map(function (p) { return entry(p, { sessions: r[1] }); }), now: Date.now() };
     });
   }
 
@@ -383,7 +329,7 @@
       var mine = ++version;
       return API.settings().then(function (r) { return !(r.settings && r.settings.show_project_spend === false); }, function () { return spendOn; }).then(function (on) {
         spendOn = on;
-        return read({ spend: on });
+        return read();
       }).then(function (d) {
         if (gone || mine !== version) return;
         data = d;

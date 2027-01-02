@@ -2,6 +2,9 @@
 // Run with `node --test web/app`.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const L = require('./project-list.js');
 
 const DAY = 86400000;
@@ -41,91 +44,122 @@ test('the work counts split ready items from the other items to do', () => {
   assert.equal(L.workTotal(c), 11);
 });
 
-test('the spend of a stats answer is seven days by provider, with a null kept as no estimate', () => {
-  const stats = { from: FROM, step_ms: DAY, usage: { totals: { cost_usd: 30 }, cost: [
-    { key: 'claude', points: [[FROM, 10], [FROM + 6 * DAY, 5]] },
-    { key: 'codex', points: [[FROM, 15], [FROM + 2 * DAY, null], [FROM + 9 * DAY, 99]] },
-  ] } };
-  const s = L.spendFromStats(stats);
+test('the spend of a summary is seven days by provider, with a null kept as no estimate', () => {
+  const s = L.spendFromSummary({ week_usd: 30, days: [
+    { day: FROM, by_provider: { claude: 10, codex: 15 } }, { day: FROM + DAY, by_provider: {} }, { day: FROM + 2 * DAY, by_provider: { codex: null } },
+  ] });
   assert.equal(s.week, 30);
-  assert.equal(s.days.length, 7);
   assert.deepEqual(s.days[0].by_provider, { claude: 10, codex: 15 });
-  assert.deepEqual(s.days[2].by_provider, { codex: null });
   assert.equal(L.unestimated(s.days[2]), true);
   assert.equal(L.dayTotal(s.days[2]), 0);
-  assert.deepEqual(s.days[1].by_provider, {});
   assert.equal(L.unestimated(s.days[1]), false, 'a day with no usage is not one with no estimate');
-  assert.equal(L.dayTotal(s.days[6]), 5);
-  assert.equal(L.spendFromStats(null), null);
+  assert.equal(L.spendFromSummary(null), null);
+  assert.equal(L.spendFromSummary({ week_usd: 1, days: Array.from({ length: 9 }, (_, i) => ({ day: FROM + i * DAY, by_provider: {} })) }).days.length, 7, 'the last seven days');
 });
 
 test('a week with usage and no estimate at all has no total', () => {
-  const s = L.spendFromStats({ from: FROM, step_ms: DAY, usage: { totals: { cost_usd: null }, cost: [{ key: 'codex', points: [[FROM, null]] }] } });
-  assert.equal(s.week, null);
-  const some = L.spendFromStats({ from: FROM, step_ms: DAY, usage: { totals: { cost_usd: null }, cost: [{ key: 'codex', points: [[FROM, null], [FROM + DAY, 4]] }] } });
-  assert.equal(some.week, 4);
-  const quiet = L.spendFromStats({ from: FROM, step_ms: DAY, usage: { totals: { cost_usd: null }, cost: [] } });
-  assert.equal(quiet.week, 0, 'a week with no usage is $0, not "no estimate"');
-  assert.equal(L.spendFromSummary({ week_usd: null, days: [{ day: FROM, by_provider: {} }] }).week, 0);
   assert.equal(L.spendFromSummary({ week_usd: null, days: [{ day: FROM, by_provider: { codex: null } }] }).week, null);
+  assert.equal(L.spendFromSummary({ week_usd: null, days: [{ day: FROM, by_provider: { codex: null } }, { day: FROM + DAY, by_provider: { codex: 4 } }] }).week, 4);
+  assert.equal(L.spendFromSummary({ week_usd: null, days: [{ day: FROM, by_provider: {} }] }).week, 0, 'a week with no usage is $0, not "no estimate"');
 });
 
-test('a summary (slice P4) replaces the per-project reads for what waits, the spend and the work', () => {
+test('a summary (slice P4) gives what waits, the spend and the work', () => {
   const p = project({ summary: {
     waiting: { requests: 1, threads: 2, launch_approvals: 1, held_launches: 3 },
     spend: { today_usd: 4, week_usd: 40, days: [{ day: FROM, by_provider: { claude: 4, codex: null } }] },
     work: { project_id: 'p-alpha', summary: { counts: { in_progress: 1 }, ready: 0 } },
   } });
-  const e = L.entry(p, { sessions: [], requests: [{ project_id: 'p-alpha', state: 'at_owner' }, { project_id: 'p-alpha', state: 'at_owner' }],
-    summaries: [{ project_id: 'p-alpha', summary: { counts: { in_progress: 9 } } }] });
+  const e = L.entry(p, { sessions: [coordinator(), session(), session({ lane_id: 'lane-x', project_id: 'p-other' })] });
   assert.equal(e.waits, 4, 'requests, threads and launch approvals from the summary; held launches apart');
-  assert.equal(e.waiting.held, 3);
+  assert.deepEqual(e.waiting, { requests: 1, threads: 2, launches: 1, held: 3 });
   assert.equal(e.spend.week, 40);
   assert.equal(e.spend.days[0].by_provider.codex, null);
-  assert.equal(e.counts.in_progress, 1, 'the work from the summary, not the summaries read');
-  const unread = L.entry(project({ summary: { waiting: {}, spend: null, work: null } }), { sessions: [], summaries: [{ project_id: 'p-alpha', summary: { counts: {} } }] });
-  assert.equal(unread.work, null, 'a summary whose work is null has not been read');
-});
-
-test('without a summary, what waits comes from the requests, the inbox, the approvals and the launch queue', () => {
-  const reads = {
-    sessions: [coordinator(), session(), session({ lane_id: 'lane-x', project_id: 'p-other' })],
-    requests: [{ project_id: 'p-alpha', state: 'at_owner' }, { project_id: 'p-alpha', state: 'at_coordinator' }, { project_id: 'p-other', state: 'at_owner' }],
-    approvals: [{ project_id: 'p-alpha' }],
-    queue: [{ project_id: 'p-alpha' }, { project_id: 'p-other' }],
-    inbox: { 'p-alpha': [{ needs_answer: true }, { needs_answer: true, request_id: 'r1' }, { needs_answer: false }, { needs_answer: true, approval_pending: true }] },
-    summaries: [], stats: {},
-  };
-  const e = L.entry(project(), reads);
-  assert.deepEqual(e.waiting, { requests: 1, threads: 1, launches: 1, held: 1 });
-  assert.equal(e.waits, 3);
+  assert.equal(e.counts.in_progress, 1);
   assert.equal(e.coordinator.lane_id, 'lane-c');
   assert.equal(e.workers.length, 1);
   assert.equal(e.sessions.length, 2);
-  const a = L.alert(e);
-  assert.equal(a.kind, 'waits');
-  assert.equal(a.text, '3 wait for you');
-  assert.equal(a.href, '#/projects/p-alpha?tab=approvals');
+  const unread = L.entry(project({ summary: { waiting: {}, spend: null, work: null } }), { sessions: [] });
+  assert.equal(unread.work, null, 'a summary whose work is null has not been read');
+  assert.equal(unread.waits, 0);
 });
 
-test('the alert opens the inbox for conversations alone, then says held launches, then a missing coordinator', () => {
-  const base = { sessions: [coordinator()], requests: [], approvals: [], queue: [], summaries: [], stats: {} };
-  const threads = L.entry(project(), Object.assign({}, base, { inbox: { 'p-alpha': [{ needs_answer: true }] } }));
-  assert.deepEqual(L.alert(threads), { kind: 'waits', text: '1 waits for you', href: '#/projects/p-alpha?tab=inbox' });
-  const held = L.entry(project(), Object.assign({}, base, { queue: [{ project_id: 'p-alpha' }, { project_id: 'p-alpha' }] }));
-  assert.equal(L.alert(held).text, '2 launches queued');
-  const alone = L.entry(project(), Object.assign({}, base, { sessions: [] }));
+test('a project without a summary shows no waits, no spend and no work, never guessed numbers', () => {
+  const e = L.entry(project(), { sessions: [coordinator()] });
+  assert.deepEqual(e.waiting, { requests: 0, threads: 0, launches: 0, held: 0 });
+  assert.equal(e.waits, 0);
+  assert.equal(e.spend, null);
+  assert.equal(e.work, null);
+  assert.equal(e.counts, null);
+  assert.equal(L.alert(e), null);
+});
+
+// read() is the browser half of the file: it runs in a context with a fake console API that records every call.
+function readIn(api) {
+  const ctx = { LabUtil: { h() {} }, LabUI: {}, LabAPI: api, LabLive: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'project-list.js'), 'utf8'), ctx);
+  return ctx.LabProjectList.read();
+}
+function recordingAPI(projects, sessions) {
+  const calls = [];
+  const api = { calls };
+  ['projects', 'sessions', 'inbox', 'approvals', 'requests', 'launchQueue', 'workSummaries', 'projectStats'].forEach((name) => {
+    api[name] = (q) => {
+      calls.push(name + (q && q.with ? '?with=' + q.with : ''));
+      if (name === 'projects') return Promise.resolve({ projects });
+      if (name === 'sessions') return Promise.resolve({ sessions });
+      return Promise.reject(new Error(name + ' is not read by the list'));
+    };
+  });
+  return api;
+}
+
+test('read() is one read of the projects with their summaries, so a waiting instruction behind 100 notices counts', async () => {
+  // A manual project with one unanswered coordinator instruction followed by 100 notices: the console's exact count is
+  // in the summary, and no page of the inbox stands in for it.
+  const waiting = { requests: 0, threads: 1, launch_approvals: 0, held_launches: 0 };
+  const api = recordingAPI([
+    project({ id: 'p-manual', slug: 'manual', name: 'Manual', autonomy: 'manual', coordinator_lane_id: '', summary: { waiting, spend: null, work: null } }),
+    project({ id: 'p-old', slug: 'old', archived_at: 5 }),
+  ], [coordinator()]);
+  const d = await readIn(api);
+  assert.deepEqual(api.calls.sort(), ['projects?with=summary', 'sessions']);
+  assert.equal(d.entries.length, 1, 'archived projects are left out');
+  assert.equal(d.entries[0].waits, 1);
+  assert.deepEqual(L.groups(d.entries).needs.map((e) => e.project.slug), ['manual']);
+  assert.equal(L.alert(d.entries[0]).text, '1 waits for you');
+});
+
+test('read() shows a project that lacks a summary without those parts', async () => {
+  const api = recordingAPI([project({ coordinator_lane_id: '' , autonomy: 'manual' })], []);
+  const d = await readIn(api);
+  assert.deepEqual(api.calls.sort(), ['projects?with=summary', 'sessions']);
+  assert.equal(d.entries[0].waits, 0);
+  assert.equal(d.entries[0].spend, null);
+  assert.equal(d.entries[0].work, null);
+});
+
+test('the chip opens the Approvals page for requests and launch approvals, the Inbox of the project for conversations alone', () => {
+  const summary = (w) => project({ summary: { waiting: w, spend: null, work: null } });
+  const reads = { sessions: [coordinator()] };
+  assert.deepEqual(L.alert(L.entry(summary({ requests: 1, threads: 1, launch_approvals: 1 }), reads)), { kind: 'waits', text: '3 wait for you', href: '#/approvals' });
+  assert.equal(L.alert(L.entry(summary({ launch_approvals: 1 }), reads)).href, '#/approvals');
+  assert.deepEqual(L.alert(L.entry(summary({ threads: 1 }), reads)), { kind: 'waits', text: '1 waits for you', href: '#/inbox?project=alpha' });
+  const held = L.alert(L.entry(summary({ held_launches: 2 }), reads));
+  assert.equal(held.text, '2 launches queued');
+  assert.equal(held.href, '#/projects/p-alpha');
+  const alone = L.entry(project(), { sessions: [] });
   assert.equal(L.alert(alone).text, 'No coordinator');
-  assert.equal(L.alert(L.entry(project({ autonomy: 'manual' }), Object.assign({}, base, { sessions: [] }))), null, 'a manual project needs no coordinator');
-  assert.equal(L.alert(L.entry(project(), base)), null);
+  assert.equal(L.alert(L.entry(project({ autonomy: 'manual' }), { sessions: [] })), null, 'a manual project needs no coordinator');
+  assert.equal(L.alert(L.entry(project(), reads)), null);
 });
 
 test('the filters group the projects, and the list is by name', () => {
-  const reads = { sessions: [coordinator(), session(), session({ lane_id: 'w-b', project_id: 'p-b', state: 'idle' })], requests: [], approvals: [{ project_id: 'p-c' }], queue: [], summaries: [], stats: {} };
+  const reads = { sessions: [coordinator(), session(), session({ lane_id: 'w-b', project_id: 'p-b', state: 'idle' })] };
   const entries = [
     L.entry(project(), reads), // working, with a coordinator
     L.entry(project({ id: 'p-b', slug: 'beta', name: 'Beta', autonomy: 'manual', coordinator_lane_id: '' }), reads), // idle
-    L.entry(project({ id: 'p-c', slug: 'gamma', name: 'Gamma', paused: true, coordinator_lane_id: '' }), reads), // paused, waits
+    L.entry(project({ id: 'p-c', slug: 'gamma', name: 'Gamma', paused: true, coordinator_lane_id: '', summary: { waiting: { launch_approvals: 1 } } }), reads), // paused, waits
   ];
   const g = L.groups(entries);
   assert.deepEqual(g.needs.map((e) => e.project.slug), ['gamma']);
@@ -140,7 +174,7 @@ test('the filters group the projects, and the list is by name', () => {
 test('the crew is the coordinator, the other sessions and the free worker places, at most ten marks', () => {
   const sessions = [coordinator()];
   for (let i = 0; i < 12; i++) sessions.push(session({ lane_id: 'w' + i }));
-  const e = L.entry(project({ max_workers: 20 }), { sessions, summaries: [], stats: {} });
+  const e = L.entry(project({ max_workers: 20 }), { sessions });
   const c = L.crew(e);
   assert.equal(c.lead.name, 'Coordinator');
   assert.equal(c.lead.sub, 'idle on alpha');
@@ -148,17 +182,17 @@ test('the crew is the coordinator, the other sessions and the free worker places
   assert.equal(c.more, 2);
   assert.equal(c.free, 0);
   assert.equal(c.count, '12 / 20 workers');
-  const small = L.crew(L.entry(project(), { sessions: [coordinator(), session()], summaries: [], stats: {} }));
+  const small = L.crew(L.entry(project(), { sessions: [coordinator(), session()] }));
   assert.equal(small.free, 3);
-  assert.equal(L.crew(L.entry(project({ autonomy: 'manual' }), { sessions: [], summaries: [], stats: {} })).lead.name, 'You drive it');
-  assert.equal(L.crew(L.entry(project(), { sessions: [], summaries: [], stats: {} })).lead.name, 'No coordinator');
+  assert.equal(L.crew(L.entry(project({ autonomy: 'manual' }), { sessions: [] })).lead.name, 'You drive it');
+  assert.equal(L.crew(L.entry(project(), { sessions: [] })).lead.name, 'No coordinator');
 });
 
 test('activity says active now while a session works, else how long ago', () => {
   const ago = (ms, now) => Math.round((now - ms) / 60000) + 'm';
-  const working = L.entry(project(), { sessions: [session({ last_activity_at: 0 })], summaries: [], stats: {} });
+  const working = L.entry(project(), { sessions: [session({ last_activity_at: 0 })] });
   assert.equal(L.activity(working, 600000, ago), 'active now');
-  const idle = L.entry(project(), { sessions: [session({ state: 'idle', last_activity_at: 1 })], summaries: [], stats: {} });
+  const idle = L.entry(project(), { sessions: [session({ state: 'idle', last_activity_at: 1 })] });
   assert.equal(L.activity(idle, 720001, ago), 'active 12m ago');
-  assert.equal(L.activity(L.entry(project(), { sessions: [], summaries: [], stats: {} }), 1, ago), '');
+  assert.equal(L.activity(L.entry(project(), { sessions: [] }), 1, ago), '');
 });

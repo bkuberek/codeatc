@@ -98,6 +98,11 @@ func TestTheProjectsListInABrowser(t *testing.T) {
 	// The seed's project and Sample have a tracker; only the first was read.
 	storetest.Exec(t, w.url, `UPDATE projects SET tracker_kind = 'files', tracker_ref = 'odd/tasks/*.md' WHERE slug IN ('codeatc', 'sample')`)
 	cookie := w.signIn()
+	// The seeded tracker row stays as it is: the scheduled tracker reads of slice P4 would replace it with a read that
+	// finds no tracker machine.
+	if code, body := w.ownerCall(cookie, "PATCH", "/v1/settings", map[string]any{store.SettingWorkSummariesAutoRefresh: false}); code != 200 {
+		t.Fatalf("auto refresh off: %d %s", code, body)
+	}
 	shots := os.Getenv(EnvShots)
 	if shots != "" {
 		if err := os.MkdirAll(shots, 0o755); err != nil {
@@ -169,7 +174,7 @@ func TestTheProjectsListInABrowser(t *testing.T) {
 					t.Fatalf("the cards = %v, want by name", names)
 				}
 				c, e, s := cards[0], cards[1], cards[2]
-				if c.Chip != "2 wait for you" || c.ChipHref != "#/projects/"+p.ID+"?tab=approvals" || !c.Waits || c.Paused {
+				if c.Chip != "2 wait for you" || c.ChipHref != "#/approvals" || !c.Waits || c.Paused {
 					t.Errorf("the chip of what waits = %q %q, waits %v", c.Chip, c.ChipHref, c.Waits)
 				}
 				if c.Work != "2 in progress · 3 ready · 1 blocked" || c.Bars != 5 {
