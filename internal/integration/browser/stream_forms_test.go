@@ -78,6 +78,8 @@ func TestStreamForms(t *testing.T) {
 
 			// The approval card names the stream.
 			p.navigate(w.base + "/#/approvals")
+			// The launch approval is a decision of the queue (owner-requests.md, "The Approvals page"): open it to read its facts.
+			p.waitFor(`(()=>{if(document.querySelector('.apv-decision .apv-facts'))return true;const k=document.querySelector('.apv-row .apv-kind-launch');if(k)__browserClick(k.closest('.apv-row'));return false})()`)
 			p.waitFor(`(()=>{const dt=[...document.querySelectorAll('dl.facts dt')].find(d=>d.textContent==='Stream');return dt && dt.nextElementSibling.textContent==='billing'})()`)
 			p.shoot("approval-stream")
 

@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +177,49 @@ func TestExpireApprovals(t *testing.T) {
 	if n, _ := f.ExpireApprovals(f.ctx); n != 0 {
 		t.Fatalf("second run expired %d", n)
 	}
+}
+
+func TestListApprovalsNewestFirstAndSettledSince(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "one")
+	old := newApproval(t, f, p, "n1", "")
+	f.clock.Advance(time.Minute)
+	mid := newApproval(t, f, p, "n2", "")
+	f.clock.Advance(time.Minute)
+	latest := newApproval(t, f, p, "n3", "")
+	f.clock.Advance(time.Minute)
+	pending := newApproval(t, f, p, "n4", "")
+	if _, _, err := f.DecideApproval(f.ctx, old.ID, store.Decision{By: owner}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	since := f.ms()
+	f.clock.Advance(time.Minute)
+	if _, _, err := f.DecideApproval(f.ctx, latest.ID, store.Decision{By: owner}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(filter store.ApprovalFilter) []string {
+		got, err := f.ListApprovals(f.ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(got))
+		for _, a := range got {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	want := func(name string, got []string, ids ...string) {
+		t.Helper()
+		if strings.Join(got, ",") != strings.Join(ids, ",") {
+			t.Fatalf("%s = %v, want %v", name, got, ids)
+		}
+	}
+	want("oldest first", ids(store.ApprovalFilter{}), old.ID, mid.ID, latest.ID, pending.ID)
+	want("newest first", ids(store.ApprovalFilter{Newest: true}), pending.ID, latest.ID, mid.ID, old.ID)
+	want("newest first, limited", ids(store.ApprovalFilter{Newest: true, Limit: 2}), pending.ID, latest.ID)
+	want("settled since, newest first", ids(store.ApprovalFilter{Newest: true, SettledSince: since}), latest.ID)
+	want("settled since the start", ids(store.ApprovalFilter{Newest: true, SettledSince: 1}), latest.ID, old.ID)
 }
 
 func TestListApprovals(t *testing.T) {

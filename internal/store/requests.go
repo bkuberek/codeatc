@@ -833,6 +833,9 @@ type RequestFilter struct {
 	States []string
 	// ClosedSince adds the requests closed since this time, when it is set.
 	ClosedSince int64
+	// ClosedOnly lists the closed requests alone (answered, expired, canceled), those closed since ClosedSince when
+	// that is set, whatever States says.
+	ClosedOnly  bool
 	ProjectID   string
 	AskerLaneID string
 	Kind        string
@@ -852,9 +855,15 @@ func (q *Queries) ListRequests(ctx context.Context, f RequestFilter) ([]Request,
 	if limit <= 0 {
 		limit = 100
 	}
+	// A list of the closed ones only keeps those closed since ClosedSince; otherwise ClosedSince adds them to the states.
+	stateWhere := "(state = ANY($1::text[]) OR ($2::bigint > 0 AND closed_at >= $2::bigint))"
+	if f.ClosedOnly {
+		states = []string{RequestAnswered, RequestExpired, RequestCanceled}
+		stateWhere = "(state = ANY($1::text[]) AND ($2::bigint = 0 OR closed_at >= $2::bigint))"
+	}
 	return queryAll[Request](ctx, q.db, `
 SELECT `+requestCols+` FROM owner_requests
-WHERE (state = ANY($1::text[]) OR ($2::bigint > 0 AND closed_at >= $2::bigint))
+WHERE `+stateWhere+`
   AND ($3 = '' OR project_id = $3) AND ($4 = '' OR asker_lane_id = $4) AND ($5 = '' OR kind = $5)
   AND ($9 = '' OR item = $9)
   AND ($6::bigint = 0 OR (created_at, id) > ($6::bigint, $7))

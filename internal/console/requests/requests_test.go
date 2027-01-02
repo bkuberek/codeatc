@@ -263,6 +263,17 @@ func TestEscalateThenTheOwnerAnswersInTheBrowser(t *testing.T) {
 	if missing := r.owner.get(protocol.PathRequests + "/" + protocol.NewULID()); missing.StatusCode != http.StatusNotFound {
 		t.Fatalf("a missing request = %d", missing.StatusCode)
 	}
+
+	// The open read leaves the answered one out; the closed read lists it alone, and only when it closed since the time given.
+	var open, closed, later struct {
+		Requests []struct{ ID string }
+	}
+	r.owner.get(protocol.PathRequests+"?state=open").json(t, &open)
+	r.owner.get(protocol.PathRequests+"?state=closed&closed_since=1").json(t, &closed)
+	r.owner.get(protocol.PathRequests+"?state=closed&closed_since=9999999999999").json(t, &later)
+	if len(open.Requests) != 0 || len(closed.Requests) != 1 || closed.Requests[0].ID != asked.RequestID || len(later.Requests) != 0 {
+		t.Fatalf("open = %+v, closed = %+v, closed later = %+v", open, closed, later)
+	}
 }
 
 func TestTheOwnerAnswersInTheCoordinatorsPlace(t *testing.T) {
